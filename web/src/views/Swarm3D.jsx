@@ -1,0 +1,325 @@
+import React, { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { statusColor } from "../App.jsx";
+
+const PRESETS = {
+  iso: { pos: [18, 14, 22], target: [0, 0, 0] },
+  top: { pos: [0, 34, 0.01], target: [0, 0, 0] },
+  front: { pos: [0, 3, 30], target: [0, 0, 0] },
+};
+
+function glowTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, "rgba(255,255,255,1)");
+  grd.addColorStop(0.25, "rgba(255,255,255,0.45)");
+  grd.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+
+export default function Swarm3D({ state, setSelected }) {
+  const mountRef = useRef(null);
+  const world = useRef(null);
+  const stateRef = useRef(state);
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [hover, setHover] = useState(null);
+  stateRef.current = state;
+
+  // init scene once
+  useEffect(() => {
+    const mount = mountRef.current;
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x07080b, 0.018);
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
+    camera.position.set(...PRESETS.iso.pos);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    mount.appendChild(renderer.domElement);
+    const labels = new CSS2DRenderer();
+    labels.domElement.style.position = "absolute";
+    labels.domElement.style.inset = "0";
+    labels.domElement.style.pointerEvents = "none";
+    mount.appendChild(labels.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.autoRotateSpeed = 0.6;
+    controls.maxDistance = 80;
+    controls.minDistance = 4;
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    const key = new THREE.PointLight(0xff5500, 120, 120);
+    key.position.set(0, 10, 0);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0x88aaff, 0.6);
+    fill.position.set(-10, 20, 10);
+    scene.add(fill);
+
+    const grid = new THREE.GridHelper(90, 45, 0x2a2d38, 0x15171e);
+    grid.position.y = -6;
+    scene.add(grid);
+
+    // starfield
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(900 * 3);
+    for (let i = 0; i < 900; i++) { starPos[i * 3] = (Math.random() - 0.5) * 220; starPos[i * 3 + 1] = (Math.random() - 0.5) * 140; starPos[i * 3 + 2] = (Math.random() - 0.5) * 220; }
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x556, size: 0.35, transparent: true, opacity: 0.7 })));
+
+    const graph = new THREE.Group();
+    scene.add(graph);
+
+    const resize = () => {
+      const w = mount.clientWidth, h = mount.clientHeight;
+      renderer.setSize(w, h); labels.setSize(w, h);
+      camera.aspect = w / h; camera.updateProjectionMatrix();
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(mount);
+
+    const ray = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    let downAt = null;
+    const pick = (ev) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      ray.setFromCamera(mouse, camera);
+      const hits = ray.intersectObjects(graph.children.filter((o) => o.userData.pick), true);
+      for (const h of hits) { let o = h.object; while (o && !o.userData.pick) o = o.parent; if (o) return o.userData.pick; }
+      return null;
+    };
+    const onDown = (e) => { downAt = [e.clientX, e.clientY]; };
+    const onUp = (e) => {
+      if (!downAt) return;
+      const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
+      downAt = null;
+      if (moved > 5) return;
+      const p = pick(e);
+      if (p && p.kind !== "project") world.current?.onSelect(p);
+    };
+    const onMove = (e) => { const p = pick(e); renderer.domElement.style.cursor = p ? "pointer" : "grab"; setHover(p); };
+    renderer.domElement.addEventListener("pointerdown", onDown);
+    renderer.domElement.addEventListener("pointerup", onUp);
+    renderer.domElement.addEventListener("pointermove", onMove);
+
+    const clock = new THREE.Clock();
+    let raf;
+    const animate = () => {
+      raf = requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      controls.update();
+      for (const o of graph.children) {
+        const u = o.userData;
+        if (u.ring) {
+          const s = u.pulse ? 1 + 0.18 * Math.sin(t * 4 + u.phase) : 1 + 0.04 * Math.sin(t * 1.5 + u.phase);
+          u.ring.scale.setScalar(s);
+          u.ring.material.opacity = u.pulse ? 0.55 + 0.35 * Math.sin(t * 4 + u.phase) : 0.5;
+        }
+        if (u.halo) u.halo.material.rotation = t * 0.3;
+        if (u.bob) o.position.y = u.baseY + Math.sin(t * 0.8 + u.phase) * 0.25;
+        if (u.core) { u.core.rotation.y = t * 0.25; u.core.rotation.x = t * 0.1; }
+      }
+      for (const p of world.current?.particles || []) {
+        p.t = (p.t + p.speed) % 1;
+        const pt = p.curve.getPoint(p.t);
+        p.sprite.position.copy(pt);
+      }
+      renderer.render(scene, camera);
+      labels.render(scene, camera);
+    };
+    animate();
+
+    world.current = { scene, camera, controls, graph, glow: glowTexture(), particles: [], signature: "", onSelect: (p) => setSelected(p) };
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      renderer.domElement.removeEventListener("pointerdown", onDown);
+      renderer.domElement.removeEventListener("pointerup", onUp);
+      renderer.domElement.removeEventListener("pointermove", onMove);
+      controls.dispose();
+      renderer.dispose();
+      mount.removeChild(renderer.domElement);
+      mount.removeChild(labels.domElement);
+      world.current = null;
+    };
+  }, []);
+
+  useEffect(() => { if (world.current) world.current.controls.autoRotate = autoRotate; }, [autoRotate]);
+
+  // rebuild graph when topology/status changes
+  useEffect(() => {
+    const w = world.current;
+    if (!w || !state) return;
+    const sig = JSON.stringify({
+      p: state.projects.map((p) => [p.id, p.name]),
+      a: state.agents.map((a) => [a.id, a.name, a.status, a.reportsTo, a.currentIssue?.id, a.projectIds]),
+      i: state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).map((i) => [i.id, i.status, i.assigneeAgentId, i.projectId, i.parentId]),
+    });
+    if (sig === w.signature) return;
+    w.signature = sig;
+
+    const g = w.graph;
+    while (g.children.length) {
+      const o = g.children.pop();
+      o.traverse?.((c) => { c.geometry?.dispose?.(); if (c.element?.parentNode) c.element.parentNode.removeChild(c.element); });
+    }
+    w.particles = [];
+
+    const addLabel = (parent, html, cls, y) => {
+      const el = document.createElement("div");
+      el.className = "node-label " + (cls || "");
+      el.innerHTML = html;
+      const lab = new CSS2DObject(el);
+      lab.position.set(0, y, 0);
+      parent.add(lab);
+    };
+    const esc = (s) => String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+    // hubs
+    const projects = state.projects.length ? state.projects : [{ id: "_company", name: state.company?.name || "Company" }];
+    const hubPos = new Map();
+    const hubR = projects.length > 1 ? 7 : 0;
+    projects.forEach((p, idx) => {
+      const ang = (idx / projects.length) * Math.PI * 2;
+      const pos = new THREE.Vector3(Math.cos(ang) * hubR, 0, Math.sin(ang) * hubR);
+      hubPos.set(p.id, pos);
+      const hub = new THREE.Group();
+      hub.position.copy(pos);
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 1), new THREE.MeshStandardMaterial({ color: 0xff5500, emissive: 0xff5500, emissiveIntensity: 0.55, wireframe: true }));
+      hub.add(core);
+      const inner = new THREE.Mesh(new THREE.IcosahedronGeometry(0.9, 2), new THREE.MeshStandardMaterial({ color: 0xff7a33, emissive: 0xff5500, emissiveIntensity: 0.9 }));
+      hub.add(inner);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: 0xff5500, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      halo.scale.setScalar(7);
+      hub.add(halo);
+      hub.userData.core = core;
+      addLabel(hub, esc(p.name.toUpperCase()), "hub", -2.6);
+      g.add(hub);
+    });
+
+    const agentProject = (a) => {
+      if (a.currentIssue?.projectId && hubPos.has(a.currentIssue.projectId)) return a.currentIssue.projectId;
+      const pid = a.projectIds.find((x) => hubPos.has(x));
+      if (pid) return pid;
+      const mm = projects.find((p) => /multimodal/i.test(p.name));
+      if (mm && /multimodal/i.test(a.name)) return mm.id;
+      return projects[0].id;
+    };
+
+    const agentPos = new Map();
+    const byHub = new Map();
+    state.agents.forEach((a) => { const hp = agentProject(a); if (!byHub.has(hp)) byHub.set(hp, []); byHub.get(hp).push(a); });
+    const edges = [];
+    for (const [hp, list] of byHub) {
+      const center = hubPos.get(hp);
+      const R = 6.5 + Math.max(0, list.length - 6) * 0.6;
+      list.forEach((a, idx) => {
+        const ang = (idx / list.length) * Math.PI * 2 + 0.4;
+        const pos = new THREE.Vector3(center.x + Math.cos(ang) * R, (idx % 2 ? 1.2 : -0.6), center.z + Math.sin(ang) * R);
+        agentPos.set(a.id, pos);
+        const col = new THREE.Color(statusColor(a.status));
+        const node = new THREE.Group();
+        node.position.copy(pos);
+        node.userData = { pick: { kind: "agent", id: a.id, name: a.name }, bob: true, baseY: pos.y, phase: idx };
+        const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.75, 32, 32), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: a.status === "running" ? 1.1 : 0.45, roughness: 0.35 }));
+        node.add(sphere);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.045, 12, 64), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.6 }));
+        ring.rotation.x = Math.PI / 2.3;
+        node.add(ring);
+        node.userData.ring = ring;
+        node.userData.pulse = a.status === "running";
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: col, transparent: true, opacity: a.status === "running" ? 0.7 : 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
+        glow.scale.setScalar(3.2);
+        node.add(glow);
+        addLabel(node, esc(a.name) + "<small>" + esc(a.status) + (a.currentIssue ? " · " + esc(a.currentIssue.identifier) : "") + "</small>", "", -1.9);
+        g.add(node);
+        edges.push({ from: center, to: pos, active: a.status === "running", color: col });
+      });
+    }
+
+    // task nodes orbiting their assignee (or hub if unassigned)
+    const openIssues = state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).slice(0, 80);
+    const issuePos = new Map();
+    const perAgent = new Map();
+    openIssues.forEach((i) => {
+      const anchorId = i.assigneeAgentId && agentPos.has(i.assigneeAgentId) ? i.assigneeAgentId : null;
+      const anchor = anchorId ? agentPos.get(anchorId) : hubPos.get(i.projectId) || hubPos.get(projects[0].id);
+      const k = anchorId || "hub:" + (i.projectId || "");
+      const n = perAgent.get(k) || 0; perAgent.set(k, n + 1);
+      const ang = n * 1.1 + 0.3;
+      const rr = anchorId ? 2.4 : 3.6;
+      const pos = new THREE.Vector3(anchor.x + Math.cos(ang) * rr, anchor.y + 1.6 + (n % 3) * 0.5, anchor.z + Math.sin(ang) * rr);
+      issuePos.set(i.id, pos);
+      const col = new THREE.Color(statusColor(i.status));
+      const node = new THREE.Group();
+      node.position.copy(pos);
+      node.userData = { pick: { kind: "issue", id: i.id }, bob: true, baseY: pos.y, phase: n };
+      const running = state.runs.some((r) => r.issueId === i.id && ["running", "queued"].includes(r.status));
+      const box = new THREE.Mesh(new THREE.OctahedronGeometry(running ? 0.42 : 0.32, 0), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: running ? 1 : 0.35 }));
+      node.add(box);
+      if (running || openIssues.length <= 24) addLabel(node, esc(i.identifier), "", -0.9);
+      g.add(node);
+      if (anchorId) edges.push({ from: anchor, to: pos, active: running, color: col, thin: true });
+    });
+    // parent → child links
+    openIssues.forEach((i) => { if (i.parentId && issuePos.has(i.parentId) && issuePos.has(i.id)) edges.push({ from: issuePos.get(i.parentId), to: issuePos.get(i.id), active: false, color: new THREE.Color(0x666a78), thin: true }); });
+    // dependency relations
+    state.relations.filter((r) => r.type === "blocks").forEach((r) => { if (issuePos.has(r.issueId) && issuePos.has(r.relatedIssueId)) edges.push({ from: issuePos.get(r.issueId), to: issuePos.get(r.relatedIssueId), active: true, color: new THREE.Color(0xf5c542), thin: true }); });
+
+    // reporting lines between agents
+    state.agents.forEach((a) => { if (a.reportsTo && agentPos.has(a.reportsTo) && agentPos.has(a.id)) edges.push({ from: agentPos.get(a.reportsTo), to: agentPos.get(a.id), active: a.status === "running", color: new THREE.Color(0xff5500), report: true }); });
+
+    edges.forEach((e, idx) => {
+      const mid = e.from.clone().add(e.to).multiplyScalar(0.5);
+      mid.y += e.thin ? 0.3 : 1.2;
+      const curve = new THREE.QuadraticBezierCurve3(e.from, mid, e.to);
+      const pts = curve.getPoints(32);
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: e.color, transparent: true, opacity: e.active ? 0.75 : e.thin ? 0.18 : 0.3 }));
+      g.add(line);
+      if (e.active) {
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        sprite.scale.setScalar(0.9);
+        g.add(sprite);
+        w.particles.push({ curve, sprite, t: (idx * 0.37) % 1, speed: 0.004 + Math.random() * 0.004 });
+        const sprite2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        sprite2.scale.setScalar(0.6);
+        g.add(sprite2);
+        w.particles.push({ curve, sprite: sprite2, t: ((idx * 0.37) + 0.5) % 1, speed: 0.004 + Math.random() * 0.004 });
+      }
+    });
+  }, [state]);
+
+  const preset = (name) => {
+    const w = world.current; if (!w) return;
+    w.camera.position.set(...PRESETS[name].pos);
+    w.controls.target.set(...PRESETS[name].target);
+  };
+
+  return (
+    <div className="h-full relative">
+      <div ref={mountRef} className="absolute inset-0" />
+      <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-10">
+        <button onClick={() => setAutoRotate((v) => !v)} className={"mono text-[11px] px-2.5 py-1 rounded-lg border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60")}>auto-rotate {autoRotate ? "on" : "off"}</button>
+        {Object.keys(PRESETS).map((p) => <button key={p} onClick={() => preset(p)} className="mono text-[11px] px-2.5 py-1 rounded-lg glass text-white/60 hover:text-white">{p}</button>)}
+        <button onClick={() => preset("iso")} className="mono text-[11px] px-2.5 py-1 rounded-lg glass text-white/60 hover:text-white">reset</button>
+      </div>
+      <div className="absolute bottom-3 left-3 glass px-3 py-2 mono text-[10px] text-white/50 z-10 space-y-0.5">
+        <div><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#ff5500" }} />running · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#3ddc97" }} />idle · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#f5c542" }} />paused · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#ff3b5c" }} />error</div>
+        <div>hub = project · sphere = agent · octahedron = open issue · drag to orbit · scroll to zoom · click a node</div>
+      </div>
+      {hover && <div className="absolute top-3 right-3 glass px-3 py-1.5 mono text-[11px] z-10">{hover.kind}: {hover.name || state.issues.find((i) => i.id === hover.id)?.identifier}</div>}
+      {state.mode === "idle" && <div className="absolute bottom-3 right-3 glass px-3 py-1.5 mono text-[10px] text-white/45 z-10">swarm idle — live Paperclip topology</div>}
+    </div>
+  );
+}
