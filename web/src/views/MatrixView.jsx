@@ -58,7 +58,7 @@ export default function MatrixView({ state, logs, setSelected }) {
         <div className="flex-1 min-h-0 overflow-auto scroll-thin">
           <div className="grid gap-2 h-full" style={{ gridTemplateColumns: "repeat(" + cols.length + ", minmax(170px, 1fr))" }}>
             {cols.map((c) => (
-              <div key={c.key} className="bg-black/25 rounded-xl p-2 flex flex-col min-h-0">
+              <div key={c.key} className="bg-black/25 rounded-md p-2 flex flex-col min-h-0">
                 <div className="flex items-center justify-between mono text-[10px] uppercase tracking-wider mb-2 px-1">
                   <span style={{ color: statusColor(c.key) }}>{c.label}</span><span className="text-white/35">{c.items.length}</span>
                 </div>
@@ -68,7 +68,7 @@ export default function MatrixView({ state, logs, setSelected }) {
                     const children = state.issues.filter((x) => x.parentId === i.id).length;
                     const running = state.runs.some((r) => r.issueId === i.id && ["running", "queued"].includes(r.status));
                     return (
-                      <button key={i.id} onClick={() => setSelected({ kind: "issue", id: i.id })} className={"w-full text-left rounded-lg border px-2 py-1.5 bg-white/[0.02] hover:border-accent/50 transition " + (running ? "border-accent/50 glow-running" : "border-white/5")}>
+                      <button key={i.id} onClick={() => setSelected({ kind: "issue", id: i.id })} className={"w-full text-left rounded-md border px-2 py-1.5 bg-white/[0.02] hover:border-accent/50 transition " + (running ? "border-accent/50 glow-running" : "border-white/5")}>
                         <div className="flex justify-between mono text-[10px]"><span className="text-accent/90">{i.identifier}</span><span className="text-white/35">{i.priority}</span></div>
                         <div className="text-[11.5px] leading-snug line-clamp-2 text-white/85">{i.title}</div>
                         <div className="mono text-[9.5px] text-white/35 truncate mt-0.5">{agentName(i.assigneeAgentId)}{children ? " · " + children + " sub" : ""}{blockedBy.length ? " · ⇠ " + blockedBy.join(",") : ""}</div>
@@ -86,9 +86,9 @@ export default function MatrixView({ state, logs, setSelected }) {
         <div className="glass p-3 flex flex-col min-h-0">
           <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 mb-2">Runs</div>
           <div className="flex-1 overflow-y-auto scroll-thin space-y-1">
-            <button onClick={() => setRunFilter("all")} className={"w-full text-left mono text-[11px] px-2 py-1 rounded-lg " + (runFilter === "all" ? "bg-accent/15 text-orange-300" : "text-white/60 hover:bg-white/5")}>all recent runs</button>
+            <button onClick={() => setRunFilter("all")} className={"w-full text-left mono text-[11px] px-2 py-1 rounded-md " + (runFilter === "all" ? "bg-accent/15 text-orange-300" : "text-white/60 hover:bg-white/5")}>all recent runs</button>
             {state.runs.slice(0, 25).map((r) => (
-              <button key={r.id} onClick={() => setRunFilter(r.id)} className={"w-full text-left rounded-lg px-2 py-1.5 border " + (runFilter === r.id ? "border-accent/50 bg-accent/10" : "border-transparent hover:bg-white/5")}>
+              <button key={r.id} onClick={() => setRunFilter(r.id)} className={"w-full text-left rounded-md px-2 py-1.5 border " + (runFilter === r.id ? "border-accent/50 bg-accent/10" : "border-transparent hover:bg-white/5")}>
                 <div className="flex items-center justify-between mono text-[10.5px]"><span className="truncate">{agentName(r.agentId)}</span><span style={{ color: statusColor(r.status) }}>{r.status}</span></div>
                 <div className="mono text-[9.5px] text-white/35 truncate">{r.issueIdentifier || ""} · {fmtDur(r.startedAt || r.createdAt, r.finishedAt)} · {ago(r.createdAt)}</div>
               </button>
@@ -104,10 +104,10 @@ export default function MatrixView({ state, logs, setSelected }) {
           </div>
           <div className="flex-1 min-h-0"><LogTerminal logs={shownLogs} agents={state.agents} runs={state.runs} /></div>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <select value={targetIssue?.id || ""} onChange={(e) => setTarget(e.target.value)} className="bg-black/40 border border-white/10 rounded-lg px-2 py-1.5 mono text-[11px] max-w-[260px] outline-none">
+            <select value={targetIssue?.id || ""} onChange={(e) => setTarget(e.target.value)} className="bg-black/40 border border-white/10 rounded-md px-2 py-1.5 mono text-[11px] max-w-[260px] outline-none">
               {candidates.map((i) => <option key={i.id} value={i.id} className="bg-[#0d0f14]">{i.identifier} · {i.title.slice(0, 48)}</option>)}
             </select>
-            <input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer message…" className="flex-1 min-w-[160px] bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 text-xs mono outline-none focus:border-accent" />
+            <input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer message…" className="flex-1 min-w-[160px] bg-black/40 border border-white/10 rounded-md px-3 py-1.5 text-xs mono outline-none focus:border-accent" />
             <Btn tone="accent" disabled={busy || !steer.trim() || !targetIssue} onClick={sendSteer}>Steer</Btn>
             <Btn disabled={busy || !targetIssue || targetIssue.status !== "in_review"} title="Approve issue in review (marks done)" onClick={() => run("approve", "/api/control/issues/" + targetIssue.id + "/approve")}>Approve</Btn>
             {activeRuns.length > 0 && <Btn tone="danger" disabled={busy} onClick={() => run("stop", "/api/control/runs/" + activeRuns[0].id + "/stop")}>Stop</Btn>}

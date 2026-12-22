@@ -14,17 +14,14 @@ body {
   color: #e6e8ee;
   font-family: var(--font-sans);
   background-image:
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(255, 85, 0, 0.10), transparent 60%),
-    linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
-  background-size: auto, 48px 48px, 48px 48px;
+    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(255, 85, 0, 0.10), transparent 60%);
 }
 .mono { font-family: var(--font-mono); }
 .glass {
   background: linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.015));
   border: 1px solid rgba(255,255,255,0.07);
   backdrop-filter: blur(14px);
-  border-radius: 16px;
+  border-radius: 6px;
 }
 .glass-hover { transition: border-color .2s, transform .2s, box-shadow .2s; }
 .glass-hover:hover { border-color: rgba(255,85,0,0.35); box-shadow: 0 10px 40px -20px rgba(255,85,0,0.45); }
@@ -47,3 +44,12 @@ body {
 }
 .node-label small { color: #8b90a0; display: block; font-size: 9.5px; }
 .node-label.hub { color: #ff7a33; border-color: rgba(255,85,0,0.45); font-weight: 700; letter-spacing: .08em; }
+
+/* 3D Swarm: opaque deep background, no 2D page grid behind the canvas */
+.swarm3d-bg {
+  background-color: #07080b;
+  background-image:
+    radial-gradient(ellipse 55% 45% at 50% 48%, rgba(255, 85, 0, 0.07), transparent 70%),
+    radial-gradient(ellipse 90% 70% at 50% 110%, rgba(56, 120, 255, 0.05), transparent 70%);
+}
+.swarm3d-bg canvas { background: transparent; }

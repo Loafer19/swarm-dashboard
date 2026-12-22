@@ -5,7 +5,7 @@ import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRe
 import { statusColor } from "../App.jsx";
 
 const PRESETS = {
-  iso: { pos: [18, 14, 22], target: [0, 0, 0] },
+  iso: { pos: [6, 17, 30], target: [0, 0, 0] },
   top: { pos: [0, 34, 0.01], target: [0, 0, 0] },
   front: { pos: [0, 3, 30], target: [0, 0, 0] },
 };
@@ -62,9 +62,21 @@ export default function Swarm3D({ state, setSelected }) {
     fill.position.set(-10, 20, 10);
     scene.add(fill);
 
-    const grid = new THREE.GridHelper(90, 45, 0x2a2d38, 0x15171e);
-    grid.position.y = -6;
-    scene.add(grid);
+    // Subtle faded floor disc instead of a grid: gives depth without busy lines.
+    const floorTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 512;
+      const g = c.getContext("2d");
+      const grd = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+      grd.addColorStop(0, "rgba(255, 120, 60, 0.10)");
+      grd.addColorStop(0.35, "rgba(90, 110, 160, 0.05)");
+      grd.addColorStop(1, "rgba(7, 8, 11, 0)");
+      g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
+      return new THREE.CanvasTexture(c);
+    })();
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(34, 96), new THREE.MeshBasicMaterial({ map: floorTex, transparent: true, depthWrite: false }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -6;
+    scene.add(floor);
 
     // starfield
     const starGeo = new THREE.BufferGeometry();
@@ -222,9 +234,9 @@ export default function Swarm3D({ state, setSelected }) {
     const edges = [];
     for (const [hp, list] of byHub) {
       const center = hubPos.get(hp);
-      const R = 6.5 + Math.max(0, list.length - 6) * 0.6;
+      const R = 7.5 + Math.max(0, list.length - 6) * 0.6;
       list.forEach((a, idx) => {
-        const ang = (idx / list.length) * Math.PI * 2 + 0.4;
+        const ang = (idx / list.length) * Math.PI * 2 + (list.length === 4 ? Math.PI / 4 : 0.4);
         const pos = new THREE.Vector3(center.x + Math.cos(ang) * R, (idx % 2 ? 1.2 : -0.6), center.z + Math.sin(ang) * R);
         agentPos.set(a.id, pos);
         const col = new THREE.Color(statusColor(a.status));
@@ -307,12 +319,12 @@ export default function Swarm3D({ state, setSelected }) {
   };
 
   return (
-    <div className="h-full relative">
+    <div className="h-full relative swarm3d-bg">
       <div ref={mountRef} className="absolute inset-0" />
       <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-10">
-        <button onClick={() => setAutoRotate((v) => !v)} className={"mono text-[11px] px-2.5 py-1 rounded-lg border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60")}>auto-rotate {autoRotate ? "on" : "off"}</button>
-        {Object.keys(PRESETS).map((p) => <button key={p} onClick={() => preset(p)} className="mono text-[11px] px-2.5 py-1 rounded-lg glass text-white/60 hover:text-white">{p}</button>)}
-        <button onClick={() => preset("iso")} className="mono text-[11px] px-2.5 py-1 rounded-lg glass text-white/60 hover:text-white">reset</button>
+        <button onClick={() => setAutoRotate((v) => !v)} className={"mono text-[11px] px-2.5 py-1 rounded-md border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60")}>auto-rotate {autoRotate ? "on" : "off"}</button>
+        {Object.keys(PRESETS).map((p) => <button key={p} onClick={() => preset(p)} className="mono text-[11px] px-2.5 py-1 rounded-md glass text-white/60 hover:text-white">{p}</button>)}
+        <button onClick={() => preset("iso")} className="mono text-[11px] px-2.5 py-1 rounded-md glass text-white/60 hover:text-white">reset</button>
       </div>
       <div className="absolute bottom-3 left-3 glass px-3 py-2 mono text-[10px] text-white/50 z-10 space-y-0.5">
         <div><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#ff5500" }} />running · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#3ddc97" }} />idle · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#f5c542" }} />paused · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#ff3b5c" }} />error</div>

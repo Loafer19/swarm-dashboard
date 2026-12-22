@@ -13,7 +13,7 @@ export default function LogTerminal({ logs, agents, runs, height = "h-full", sho
   };
   const nameOf = (agentId) => agents.find((a) => a.id === agentId)?.name || "agent";
   return (
-    <div className={"relative bg-black/50 border border-white/5 rounded-xl " + height}>
+    <div className={"relative bg-black/50 border border-white/5 rounded-md " + height}>
       <div ref={ref} onScroll={(e) => { const el = e.currentTarget; setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 30); }} className="absolute inset-0 overflow-y-auto scroll-thin p-3 mono text-[11px] leading-[1.55]">
         {logs.length === 0 && <div className="text-white/30">— no log events yet —</div>}
         {logs.map((l) => {

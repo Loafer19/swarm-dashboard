@@ -49,9 +49,9 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               <StatusPill status={agent.status} />
             </div>
             <div className="grid grid-cols-3 gap-2 mono text-[11px]">
-              <div className="bg-black/30 rounded-lg p-2"><div className="text-white/35 text-[9px] uppercase">Tokens</div>{fmtNum(agent.tokens.input + agent.tokens.output)}</div>
-              <div className="bg-black/30 rounded-lg p-2"><div className="text-white/35 text-[9px] uppercase">Cost</div>{fmtCost(agent.costCents)}</div>
-              <div className="bg-black/30 rounded-lg p-2"><div className="text-white/35 text-[9px] uppercase">Runtime</div>{agent.activeRunId ? fmtDur(agent.activeRunStartedAt) : "idle"}</div>
+              <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Tokens</div>{fmtNum(agent.tokens.input + agent.tokens.output)}</div>
+              <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Cost</div>{fmtCost(agent.costCents)}</div>
+              <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Runtime</div>{agent.activeRunId ? fmtDur(agent.activeRunStartedAt) : "idle"}</div>
             </div>
             {agent.cwd && <div className="mono text-[10.5px] text-white/40 truncate">cwd: {agent.cwd}</div>}
             <div className="flex flex-wrap gap-1.5">
@@ -109,7 +109,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
           <div>
             <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Comments</div>
             <div className="space-y-1.5 max-h-48 overflow-y-auto scroll-thin">
-              {comments.map((c) => <div key={c.id} className="text-xs bg-black/25 rounded-lg px-2.5 py-1.5"><span className="mono text-[10px] text-accent/80">{c.author}</span> <span className="mono text-[10px] text-white/30">{timeKyiv(c.createdAt)}</span><div className="whitespace-pre-wrap text-white/75">{c.body}</div></div>)}
+              {comments.map((c) => <div key={c.id} className="text-xs bg-black/25 rounded-md px-2.5 py-1.5"><span className="mono text-[10px] text-accent/80">{c.author}</span> <span className="mono text-[10px] text-white/30">{timeKyiv(c.createdAt)}</span><div className="whitespace-pre-wrap text-white/75">{c.body}</div></div>)}
               {comments.length === 0 && <div className="text-xs text-white/30">no comments</div>}
             </div>
           </div>
@@ -117,7 +117,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
       </div>
       {issueId && (
         <div className="p-3 border-t border-white/5 flex gap-2">
-          <input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs mono outline-none focus:border-accent" />
+          <input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 bg-black/40 border border-white/10 rounded-md px-3 py-2 text-xs mono outline-none focus:border-accent" />
           <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
         </div>
       )}

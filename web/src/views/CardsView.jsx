@@ -4,7 +4,7 @@ import { api, statusColor, fmtNum, fmtCost, fmtDur, ago } from "../App.jsx";
 export function StatusPill({ status }) {
   const c = statusColor(status);
   return (
-    <span className="mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border flex items-center gap-1.5" style={{ color: c, borderColor: c + "66", background: c + "14" }}>
+    <span className="mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md border flex items-center gap-1.5" style={{ color: c, borderColor: c + "66", background: c + "14" }}>
       <span className={"w-1.5 h-1.5 rounded-full " + (status === "running" ? "pulse" : "")} style={{ background: c }} />
       {status || "unknown"}
     </span>
@@ -27,7 +27,7 @@ export function Btn({ children, onClick, tone = "default", disabled, title }) {
   const cls = tone === "accent" ? "bg-accent/15 border-accent/40 text-orange-300 hover:bg-accent/25"
     : tone === "danger" ? "bg-red-500/10 border-red-500/40 text-red-300 hover:bg-red-500/20"
     : "bg-white/5 border-white/10 text-white/75 hover:bg-white/10";
-  return <button title={title} disabled={disabled} onClick={onClick} className={"mono text-[11px] px-2.5 py-1 rounded-lg border transition disabled:opacity-40 " + cls}>{children}</button>;
+  return <button title={title} disabled={disabled} onClick={onClick} className={"mono text-[11px] px-2.5 py-1 rounded-md border transition disabled:opacity-40 " + cls}>{children}</button>;
 }
 
 function AgentCard({ a, state, setSelected }) {
@@ -41,7 +41,7 @@ function AgentCard({ a, state, setSelected }) {
     <div className={"glass glass-hover p-4 flex flex-col gap-3 " + (a.status === "running" ? "glow-running" : "")}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center mono font-bold text-sm border" style={{ borderColor: c + "66", background: c + "18", color: c }}>
+          <div className="w-10 h-10 rounded-md flex items-center justify-center mono font-bold text-sm border" style={{ borderColor: c + "66", background: c + "18", color: c }}>
             {a.name.replace(/^Multimodal\s*/i, "").slice(0, 2).toUpperCase()}
           </div>
           <div className="min-w-0">
@@ -53,10 +53,10 @@ function AgentCard({ a, state, setSelected }) {
       </div>
 
       <div className="grid grid-cols-2 gap-2 mono text-[11px]">
-        <div className="bg-black/25 rounded-lg px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Adapter</div><div>{a.adapterType || "—"}</div></div>
-        <div className="bg-black/25 rounded-lg px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Model</div><div className="truncate">{a.model || "—"}</div></div>
-        <div className="bg-black/25 rounded-lg px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Tokens in/out</div><div>{fmtNum(a.tokens.input)} / {fmtNum(a.tokens.output)}</div></div>
-        <div className="bg-black/25 rounded-lg px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Cost · runs</div><div>{fmtCost(a.costCents)} · {a.runsTotal}</div></div>
+        <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Adapter</div><div>{a.adapterType || "—"}</div></div>
+        <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Model</div><div className="truncate">{a.model || "—"}</div></div>
+        <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Tokens in/out</div><div>{fmtNum(a.tokens.input)} / {fmtNum(a.tokens.output)}</div></div>
+        <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Cost · runs</div><div>{fmtCost(a.costCents)} · {a.runsTotal}</div></div>
       </div>
 
       <div className="text-xs">
@@ -89,7 +89,7 @@ function AgentCard({ a, state, setSelected }) {
         <Btn onClick={() => setSelected({ kind: "agent", id: a.id })}>Inspect</Btn>
         {msg && <span className={"mono text-[10px] ml-auto truncate " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
       </div>
-      {runs.length > 0 && <div className="flex gap-1">{runs.slice(0, 12).map((r) => <span key={r.id} title={r.status} className="h-1 flex-1 rounded-full" style={{ background: statusColor(r.status), opacity: 0.8 }} />)}</div>}
+      {runs.length > 0 && <div className="flex gap-1">{runs.slice(0, 12).map((r) => <span key={r.id} title={r.status} className="h-1 flex-1 rounded-md" style={{ background: statusColor(r.status), opacity: 0.8 }} />)}</div>}
     </div>
   );
 }

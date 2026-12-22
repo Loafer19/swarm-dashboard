@@ -73,9 +73,9 @@ function Login({ onOk }) {
       <form onSubmit={submit} className="glass p-8 w-[360px] space-y-4">
         <div className="mono text-accent tracking-[0.3em] text-xs">SWARM CONTROL</div>
         <h1 className="text-xl font-semibold">Enter dashboard password</h1>
-        <input autoFocus type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 mono outline-none focus:border-accent" />
+        <input autoFocus type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 mono outline-none focus:border-accent" />
         {err && <div className="text-sm text-red-400">{err}</div>}
-        <button className="w-full bg-accent hover:bg-orange-500 transition rounded-lg py-2 font-semibold text-black">Unlock</button>
+        <button className="w-full bg-accent hover:bg-orange-500 transition rounded-md py-2 font-semibold text-black">Unlock</button>
       </form>
     </div>
   );
@@ -202,7 +202,7 @@ export default function App() {
       <header className="shrink-0 px-4 lg:px-6 pt-3 pb-2 border-b border-white/5">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-3 mr-2">
-            <div className="relative w-8 h-8 rounded-lg bg-accent/10 border border-accent/40 flex items-center justify-center">
+            <div className="relative w-8 h-8 rounded-md bg-accent/10 border border-accent/40 flex items-center justify-center">
               <span className="w-2.5 h-2.5 rounded-full bg-accent pulse" />
             </div>
             <div>
@@ -218,7 +218,7 @@ export default function App() {
 
           <div className="glass p-1 flex gap-1">
             {MODES.map((m) => (
-              <button key={m.id} onClick={() => setMode(m.id)} className={"px-3 py-1.5 rounded-xl text-xs mono transition " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{m.label}</button>
+              <button key={m.id} onClick={() => setMode(m.id)} className={"px-3 py-1.5 rounded-md text-xs mono transition " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{m.label}</button>
             ))}
           </div>
 
