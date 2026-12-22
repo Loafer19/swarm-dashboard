@@ -6,12 +6,13 @@ import http from "node:http";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import fs from "node:fs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const COMPANY_ID = process.env.PAPERCLIP_COMPANY_ID || "";
 const PAPERCLIP_API_URL = (process.env.PAPERCLIP_API_URL || "").replace(/\/$/, "");
-const PAPERCLIP_API_KEY = process.env.PAPERCLIP_API_KEY || "";
+const PAPERCLIP_API_KEY = process.env.PAPERCLIP_API_KEY || (process.env.PAPERCLIP_API_KEY_FILE ? (() => { try { return fs.readFileSync(process.env.PAPERCLIP_API_KEY_FILE, "utf8").trim(); } catch { return ""; } })() : "");
 const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || "";
 const POLL_MS = Number(process.env.POLL_MS || 1500);
 const PAPERCLIP_URL = process.env.PAPERCLIP_PUBLIC_URL || "https://agents.popelyshyn.art";
