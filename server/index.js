@@ -93,7 +93,7 @@ async function loadState() {
     const cfg = a.adapter_config || {};
     const activeRun = runsOut.find((r) => r.agentId === a.id && ACTIVE.has(r.status));
     const lastRun = runsOut.find((r) => r.agentId === a.id);
-    const currentIssue = activeRun?.issueId ? issues.find((i) => i.id === activeRun.issueId) : issues.find((i) => i.assignee_agent_id === a.id && ["in_progress", "in_review"].includes(i.status));
+    const currentIssue = activeRun?.issueId ? issues.find((i) => i.id === activeRun.issueId) : issues.find((i) => i.assignee_agent_id === a.id && ["in_progress", "in_review"].includes(i.status)) || issues.find((i) => i.assignee_agent_id === a.id && ["todo", "backlog", "blocked"].includes(i.status));
     const ca = costByAgent.get(a.id) || {};
     let status = a.status;
     if (activeRun) status = "running";

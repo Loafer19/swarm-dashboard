@@ -147,7 +147,7 @@ export default function App() {
     const issues = state.issues.filter((i) => i.projectId === project);
     const issueIds = new Set(issues.map((i) => i.id));
     const agentIds = new Set(issues.map((i) => i.assigneeAgentId).filter(Boolean));
-    const runs = state.runs.filter((r) => r.projectId === project);
+    const runs = state.runs.filter((r) => r.projectId === project || (agentIds.has(r.agentId) && !r.projectId));
     runs.forEach((r) => agentIds.add(r.agentId));
     const proj = state.projects.find((p) => p.id === project);
     if (proj?.leadAgentId) agentIds.add(proj.leadAgentId);
@@ -160,7 +160,8 @@ export default function App() {
       projects: state.projects.filter((p) => p.id === project),
       issues, runs, agents,
       relations: state.relations.filter((r) => issueIds.has(r.issueId) || issueIds.has(r.relatedIssueId)),
-      activity: state.activity.filter((a) => !a.agentId || agentIds.has(a.agentId)),
+      activity: state.activity.filter((a) => a.agentId && agentIds.has(a.agentId)),
+      agentIds: [...agentIds],
       kpis: {
         ...state.kpis,
         agents: agents.length,
@@ -168,6 +169,7 @@ export default function App() {
         activeRuns: runs.filter((r) => ["running", "queued"].includes(r.status)).length,
         issuesOpen: issues.filter((i) => !["done", "cancelled"].includes(i.status)).length,
         issuesDone: issues.filter((i) => i.status === "done").length,
+        runs24h: runs.filter((r) => new Date(r.createdAt).getTime() > Date.now() - 86400000).length,
         tokens: agents.reduce((s, a) => s + a.tokens.input + a.tokens.output, 0),
         costCents: agents.reduce((s, a) => s + a.costCents, 0),
       },

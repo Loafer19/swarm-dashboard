@@ -37,7 +37,9 @@ export default function MatrixView({ state, logs, setSelected }) {
   const candidates = state.issues.filter((i) => !["done", "cancelled"].includes(i.status));
   const targetIssue = candidates.find((i) => i.id === target) || state.issues.find((i) => i.status === "in_review") || candidates[0];
   const activeRuns = state.runs.filter((r) => ["running", "queued"].includes(r.status));
-  const shownLogs = runFilter === "all" ? logs : logs.filter((l) => l.runId === runFilter);
+  const scopeAgents = state.agentIds ? new Set(state.agentIds) : null;
+  const scopedLogs = scopeAgents ? logs.filter((l) => scopeAgents.has(l.agentId)) : logs;
+  const shownLogs = runFilter === "all" ? scopedLogs : scopedLogs.filter((l) => l.runId === runFilter);
   const agentName = (id) => state.agents.find((a) => a.id === id)?.name || "—";
 
   const sendSteer = async () => {
