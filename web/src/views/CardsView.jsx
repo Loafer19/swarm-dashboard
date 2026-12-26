@@ -97,7 +97,7 @@ function AgentCard({ a, state, setSelected }) {
 export default function CardsView({ state, setSelected }) {
   const agents = [...state.agents].sort((a, b) => (a.status === "running" ? -1 : 0) - (b.status === "running" ? -1 : 0) || a.name.localeCompare(b.name));
   return (
-    <div className="h-full overflow-y-auto scroll-thin p-4 lg:p-6 space-y-5">
+    <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-4 lg:p-6 space-y-5">
       {state.mode === "idle" && (
         <div className="glass px-4 py-2.5 mono text-[11px] text-white/55 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Swarm idle — no active grok_local runs right now. Showing live Paperclip state.</div>
       )}

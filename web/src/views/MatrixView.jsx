@@ -49,8 +49,8 @@ export default function MatrixView({ state, logs, setSelected }) {
   };
 
   return (
-    <div className="h-full grid grid-rows-[minmax(0,1.05fr)_minmax(0,1fr)] gap-3 p-3 lg:p-4">
-      <section className="glass p-3 flex flex-col min-h-0">
+    <div className="h-full min-w-0 overflow-hidden grid grid-rows-[minmax(0,1.05fr)_minmax(0,1fr)] gap-3 p-3 lg:p-4">
+      <section className="glass p-3 flex flex-col min-h-0 min-w-0 overflow-hidden">
         <div className="flex items-center justify-between mb-2">
           <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Task pipeline · DAG</div>
           <div className="mono text-[10px] text-white/35">{state.issues.length} issues · {state.relations.filter((r) => r.type === "blocks").length} dependencies</div>
@@ -82,7 +82,7 @@ export default function MatrixView({ state, logs, setSelected }) {
         </div>
       </section>
 
-      <section className="grid lg:grid-cols-[260px_minmax(0,1fr)] gap-3 min-h-0">
+      <section className="grid lg:grid-cols-[260px_minmax(0,1fr)] gap-3 min-h-0 min-w-0">
         <div className="glass p-3 flex flex-col min-h-0">
           <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 mb-2">Runs</div>
           <div className="flex-1 overflow-y-auto scroll-thin space-y-1">

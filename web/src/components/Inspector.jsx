@@ -7,20 +7,22 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
   const { busy, msg, run } = useAction();
   const [steer, setSteer] = useState("");
   const [comments, setComments] = useState([]);
+  const focusRun = selected.kind === "run" ? state.runs.find((r) => r.id === selected.id) : null;
   const agent = selected.kind === "agent" ? state.agents.find((a) => a.id === selected.id) : null;
-  const issue = selected.kind === "issue" ? state.issues.find((i) => i.id === selected.id) : null;
+  const issue = selected.kind === "issue" ? state.issues.find((i) => i.id === selected.id) : focusRun?.issueId ? state.issues.find((i) => i.id === focusRun.issueId) : null;
 
-  const issueId = issue?.id || agent?.currentIssue?.id || null;
+  const issueId = selected.kind === "run" ? null : (issue?.id || agent?.currentIssue?.id || null);
   useEffect(() => {
     if (!issueId) { setComments([]); return; }
     api("/api/issues/" + issueId + "/comments").then(setComments).catch(() => setComments([]));
   }, [issueId, state.generatedAt]);
 
   useEffect(() => {
-    if (agent) loadLogs("?agent=" + agent.id);
-  }, [agent?.id]);
+    if (selected.kind === "run") loadLogs("?runs=" + encodeURIComponent(selected.id));
+    else if (agent) loadLogs("?agent=" + agent.id);
+  }, [selected.kind, selected.id, agent?.id]);
 
-  const agentLogs = agent ? logs.filter((l) => l.agentId === agent.id) : logs.filter((l) => state.runs.find((r) => r.id === l.runId)?.issueId === issue?.id);
+  const agentLogs = focusRun ? logs.filter((l) => l.runId === focusRun.id) : agent ? logs.filter((l) => l.agentId === agent.id) : logs.filter((l) => state.runs.find((r) => r.id === l.runId)?.issueId === issue?.id);
   const agentRuns = agent ? state.runs.filter((r) => r.agentId === agent.id) : state.runs.filter((r) => r.issueId === issue?.id);
   const agentIssues = agent ? state.issues.filter((i) => i.assigneeAgentId === agent.id).slice(0, 12) : [];
   const assignee = issue?.assigneeAgentId ? state.agents.find((a) => a.id === issue.assigneeAgentId) : null;
@@ -39,6 +41,26 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
         <button onClick={onClose} className="text-white/50 hover:text-white text-lg leading-none">×</button>
       </div>
       <div className="flex-1 overflow-y-auto scroll-thin p-4 space-y-4">
+        {focusRun && (
+          <>
+            <div>
+              <div className="mono text-accent text-xs">{focusRun.issueIdentifier || focusRun.id} · {focusRun.model || "run"}</div>
+              <div className="text-lg font-semibold">{focusRun.issueTitle || "Run"}</div>
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
+                <StatusPill status={focusRun.status} />
+                <span className="mono text-[11px] text-white/45">{fmtDur(focusRun.startedAt || focusRun.createdAt, focusRun.finishedAt)} · {fmtNum((focusRun.inputTokens || 0) + (focusRun.outputTokens || 0))} tok · {fmtCost(focusRun.costCents)}</span>
+              </div>
+              {focusRun.error && <div className="text-red-300 text-xs mt-2">{focusRun.error}</div>}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <Btn tone="accent" disabled={busy} onClick={() => run("retry", "/api/control/runs/" + focusRun.id + "/retry")}>Retry</Btn>
+              {["running", "queued"].includes(focusRun.status) && <Btn tone="danger" disabled={busy} onClick={() => run("stop", "/api/control/runs/" + focusRun.id + "/stop")}>Stop run</Btn>}
+              {focusRun.agentId && <Btn disabled={busy} onClick={() => setSelected({ kind: "agent", id: focusRun.agentId })}>Agent</Btn>}
+              {focusRun.issueId && <Btn disabled={busy} onClick={() => setSelected({ kind: "issue", id: focusRun.issueId })}>Issue</Btn>}
+              {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
+            </div>
+          </>
+        )}
         {agent && (
           <>
             <div className="flex items-center justify-between">
@@ -74,11 +96,12 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
             </div>
           </>
         )}
-        {issue && (
+        {selected.kind === "issue" && issue && (
           <>
             <div>
               <div className="mono text-accent text-xs">{issue.identifier} · {issue.priority}</div>
               <div className="text-lg font-semibold">{issue.title}</div>
+              {issue.description && <div className="text-sm text-white/65 mt-1 whitespace-pre-wrap">{issue.description}</div>}
               <div className="flex items-center gap-2 mt-1"><StatusPill status={issue.status} />{assignee && <button className="mono text-[11px] text-white/50 hover:text-accent" onClick={() => setSelected({ kind: "agent", id: assignee.id })}>→ {assignee.name}</button>}</div>
             </div>
             <div className="flex flex-wrap gap-1.5">

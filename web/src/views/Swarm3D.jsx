@@ -3,12 +3,33 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { statusColor } from "../App.jsx";
+import SceneSwitch from "./SceneSwitch.jsx";
+import Swarm2D from "./Swarm2D.jsx";
 
 const PRESETS = {
   iso: { pos: [6, 17, 30], target: [0, 0, 0] },
   top: { pos: [0, 34, 0.01], target: [0, 0, 0] },
   front: { pos: [0, 3, 30], target: [0, 0, 0] },
 };
+
+function beginFly(w, selected, runs) {
+  if (!w || !selected) return;
+  let key = selected.kind + ":" + selected.id;
+  if (selected.kind === "run") {
+    const run = (runs || []).find((r) => r.id === selected.id);
+    if (run) key = "agent:" + run.agentId;
+  }
+  const pos = w.positions?.get(key);
+  if (!pos) return;
+  w.fly = {
+    fromC: w.camera.position.clone(),
+    toC: pos.clone().add(new THREE.Vector3(3.2, 2.4, 4.6)),
+    fromT: w.controls.target.clone(),
+    toT: pos.clone(),
+    t0: performance.now(),
+    dur: 750,
+  };
+}
 
 function glowTexture() {
   const c = document.createElement("canvas");
@@ -23,13 +44,17 @@ function glowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-export default function Swarm3D({ state, setSelected }) {
+function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels, selected }) {
   const mountRef = useRef(null);
   const world = useRef(null);
   const stateRef = useRef(state);
   const [autoRotate, setAutoRotate] = useState(true);
   const [hover, setHover] = useState(null);
+  const autoRef = useRef(autoRotate);
+  const labelsRef = useRef(showLabels);
   stateRef.current = state;
+  autoRef.current = autoRotate;
+  labelsRef.current = showLabels;
 
   // init scene once
   useEffect(() => {
@@ -45,6 +70,7 @@ export default function Swarm3D({ state, setSelected }) {
     labels.domElement.style.position = "absolute";
     labels.domElement.style.inset = "0";
     labels.domElement.style.pointerEvents = "none";
+    labels.domElement.style.visibility = labelsRef.current ? "visible" : "hidden";
     mount.appendChild(labels.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -128,6 +154,15 @@ export default function Swarm3D({ state, setSelected }) {
     const animate = () => {
       raf = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
+      const fly = world.current?.fly;
+      if (fly) {
+        const u = Math.min(1, (performance.now() - fly.t0) / fly.dur);
+        const e = 1 - Math.pow(1 - u, 3);
+        camera.position.lerpVectors(fly.fromC, fly.toC, e);
+        controls.target.lerpVectors(fly.fromT, fly.toT, e);
+        if (u >= 1) world.current.fly = null;
+      }
+      controls.autoRotate = autoRef.current && !world.current?.fly;
       controls.update();
       for (const o of graph.children) {
         const u = o.userData;
@@ -150,7 +185,7 @@ export default function Swarm3D({ state, setSelected }) {
     };
     animate();
 
-    world.current = { scene, camera, controls, graph, glow: glowTexture(), particles: [], signature: "", onSelect: (p) => setSelected(p) };
+    world.current = { scene, camera, controls, graph, glow: glowTexture(), particles: [], signature: "", positions: new Map(), fly: null, labelRenderer: labels, onSelect: (p) => setSelected(p) };
 
     return () => {
       cancelAnimationFrame(raf);
@@ -166,7 +201,14 @@ export default function Swarm3D({ state, setSelected }) {
     };
   }, []);
 
-  useEffect(() => { if (world.current) world.current.controls.autoRotate = autoRotate; }, [autoRotate]);
+  useEffect(() => { if (world.current) world.current.controls.autoRotate = autoRotate && !world.current.fly; }, [autoRotate]);
+
+  useEffect(() => {
+    const el = world.current?.labelRenderer?.domElement;
+    if (el) el.style.visibility = showLabels ? "visible" : "hidden";
+  }, [showLabels]);
+
+  useEffect(() => { beginFly(world.current, selected, stateRef.current?.runs); }, [selected]);
 
   // rebuild graph when topology/status changes
   useEffect(() => {
@@ -279,7 +321,7 @@ export default function Swarm3D({ state, setSelected }) {
       const running = state.runs.some((r) => r.issueId === i.id && ["running", "queued"].includes(r.status));
       const box = new THREE.Mesh(new THREE.OctahedronGeometry(running ? 0.42 : 0.32, 0), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: running ? 1 : 0.35 }));
       node.add(box);
-      if (running || openIssues.length <= 24) addLabel(node, esc(i.identifier), "", -0.9);
+      if (running) addLabel(node, esc(i.identifier), "", -0.9);
       g.add(node);
       if (anchorId) edges.push({ from: anchor, to: pos, active: running, color: col, thin: true });
     });
@@ -290,6 +332,11 @@ export default function Swarm3D({ state, setSelected }) {
 
     // reporting lines between agents
     state.agents.forEach((a) => { if (a.reportsTo && agentPos.has(a.reportsTo) && agentPos.has(a.id)) edges.push({ from: agentPos.get(a.reportsTo), to: agentPos.get(a.id), active: a.status === "running", color: new THREE.Color(0xff5500), report: true }); });
+
+    w.positions = new Map();
+    agentPos.forEach((v, id) => w.positions.set("agent:" + id, v.clone()));
+    issuePos.forEach((v, id) => w.positions.set("issue:" + id, v.clone()));
+    beginFly(w, selected, state.runs);
 
     edges.forEach((e, idx) => {
       const mid = e.from.clone().add(e.to).multiplyScalar(0.5);
@@ -321,17 +368,23 @@ export default function Swarm3D({ state, setSelected }) {
   return (
     <div className="h-full relative swarm3d-bg">
       <div ref={mountRef} className="absolute inset-0" />
-      <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-10">
+      <div className="absolute top-3 left-3 right-3 flex flex-wrap gap-1.5 z-10">
+        <SceneSwitch sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} />
         <button onClick={() => setAutoRotate((v) => !v)} className={"mono text-[11px] px-2.5 py-1 rounded-md border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60")}>auto-rotate {autoRotate ? "on" : "off"}</button>
         {Object.keys(PRESETS).map((p) => <button key={p} onClick={() => preset(p)} className="mono text-[11px] px-2.5 py-1 rounded-md glass text-white/60 hover:text-white">{p}</button>)}
         <button onClick={() => preset("iso")} className="mono text-[11px] px-2.5 py-1 rounded-md glass text-white/60 hover:text-white">reset</button>
       </div>
-      <div className="absolute bottom-3 left-3 glass px-3 py-2 mono text-[10px] text-white/50 z-10 space-y-0.5">
+      <div className="absolute bottom-3 left-3 right-3 sm:right-auto glass px-3 py-2 mono text-[10px] text-white/50 z-10 space-y-0.5 max-w-[calc(100%-1.5rem)]">
         <div><span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#ff5500" }} />running · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#3ddc97" }} />idle · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#f5c542" }} />paused · <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: "#ff3b5c" }} />error</div>
         <div>hub = project · sphere = agent · octahedron = open issue · drag to orbit · scroll to zoom · click a node</div>
       </div>
-      {hover && <div className="absolute top-3 right-3 glass px-3 py-1.5 mono text-[11px] z-10">{hover.kind}: {hover.name || state.issues.find((i) => i.id === hover.id)?.identifier}</div>}
+      {hover && <div className="absolute top-14 right-3 glass px-3 py-1.5 mono text-[11px] z-10 max-w-[calc(100%-1.5rem)] truncate">{hover.kind}: {hover.name || state.issues.find((i) => i.id === hover.id)?.identifier}</div>}
       {state.mode === "idle" && <div className="absolute bottom-3 right-3 glass px-3 py-1.5 mono text-[10px] text-white/45 z-10">swarm idle — live Paperclip topology</div>}
     </div>
   );
+}
+
+export default function Swarm3D(props) {
+  if (props.sceneMode === "2d") return <Swarm2D {...props} />;
+  return <SwarmCanvas {...props} />;
 }

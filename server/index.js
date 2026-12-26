@@ -7,6 +7,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
+import { buildAnalytics, buildAttention, eventsFromCostRows, hourKey, dayKey } from "./analytics.js";
+import { createDemoStore, tickDemo, materializeDemo, applyDemoControl, createDemoIssue, demoLogs, demoComments } from "./demo.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -15,7 +17,12 @@ const PAPERCLIP_API_URL = (process.env.PAPERCLIP_API_URL || "").replace(/\/$/, "
 const PAPERCLIP_API_KEY = process.env.PAPERCLIP_API_KEY || (process.env.PAPERCLIP_API_KEY_FILE ? (() => { try { return fs.readFileSync(process.env.PAPERCLIP_API_KEY_FILE, "utf8").trim(); } catch { return ""; } })() : "");
 const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || "";
 const POLL_MS = Number(process.env.POLL_MS || 1500);
-const PAPERCLIP_URL = process.env.PAPERCLIP_PUBLIC_URL || "https://agents.popelyshyn.art";
+const PAPERCLIP_URL = process.env.PAPERCLIP_PUBLIC_URL || "";
+const DAILY_BUDGET_USD = process.env.DAILY_BUDGET_USD != null && process.env.DAILY_BUDGET_USD !== "" && !Number.isNaN(Number(process.env.DAILY_BUDGET_USD))
+  ? Number(process.env.DAILY_BUDGET_USD)
+  : null;
+
+const demoStore = createDemoStore();
 
 const pool = process.env.DATABASE_URL
   ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4, statement_timeout: 8000, application_name: "swarm-dashboard" })
@@ -44,8 +51,100 @@ async function q(sql, params = []) {
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const ACTIVE = new Set(["running", "queued", "starting"]);
 
+function num(v) { return Number(v || 0) || 0; }
+
+function nameAnalytics(analytics, agentsOut) {
+  for (const row of analytics.byAgent) {
+    row.name = agentsOut.find((a) => a.id === row.agentId)?.name || row.name || "Unknown";
+  }
+  return analytics;
+}
+
+async function loadAnalytics(cid, costs, agentsOut) {
+  try {
+    const [hourlyRows, dailyRows, agentRows, modelRows, todayRows, dayRows, avgRows] = await Promise.all([
+      q(`select date_trunc('hour', occurred_at) as bucket,
+                coalesce(sum(cost_cents), 0) as cost_cents,
+                coalesce(sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)), 0) as tokens
+         from cost_events
+         where company_id = $1 and occurred_at > now() - interval '24 hours'
+         group by 1 order by 1`, [cid]),
+      q(`select date_trunc('day', occurred_at) as bucket,
+                coalesce(sum(cost_cents), 0) as cost_cents,
+                coalesce(sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)), 0) as tokens
+         from cost_events
+         where company_id = $1 and occurred_at > now() - interval '30 days'
+         group by 1 order by 1`, [cid]),
+      q(`select agent_id,
+                coalesce(sum(cost_cents), 0) as cost_cents,
+                coalesce(sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)), 0) as tokens
+         from cost_events
+         where company_id = $1 and occurred_at > now() - interval '30 days'
+         group by 1`, [cid]),
+      q(`select coalesce(nullif(model, ''), '(unknown)') as model,
+                coalesce(sum(cost_cents), 0) as cost_cents,
+                coalesce(sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)), 0) as tokens
+         from cost_events
+         where company_id = $1 and occurred_at > now() - interval '30 days'
+         group by 1`, [cid]),
+      q(`select coalesce(sum(cost_cents), 0) as cost_cents
+         from cost_events
+         where company_id = $1 and occurred_at >= date_trunc('day', now())`, [cid]),
+      q(`select coalesce(sum(cost_cents), 0) as cost_cents,
+                coalesce(sum(coalesce(input_tokens, 0) + coalesce(output_tokens, 0)), 0) as tokens
+         from cost_events
+         where company_id = $1 and occurred_at > now() - interval '24 hours'`, [cid]),
+      q(`select coalesce(avg(run_cost), 0) as avg_cost, count(*)::int as runs
+         from (
+           select heartbeat_run_id, sum(cost_cents) as run_cost
+           from cost_events
+           where company_id = $1 and occurred_at > now() - interval '24 hours' and heartbeat_run_id is not null
+           group by heartbeat_run_id
+         ) s`, [cid]),
+    ]);
+    const base = buildAnalytics([], { dailyBudgetUsd: DAILY_BUDGET_USD });
+    const hourMap = new Map(base.hourly.map((b) => [hourKey(new Date(b.t).getTime()), b]));
+    for (const row of hourlyRows) {
+      const b = hourMap.get(hourKey(new Date(row.bucket).getTime()));
+      if (!b) continue;
+      b.costCents = Math.round(num(row.cost_cents) * 100) / 100;
+      b.tokens = Math.round(num(row.tokens));
+    }
+    const dayMap = new Map(base.daily.map((b) => [b.t, b]));
+    for (const row of dailyRows) {
+      const key = dayKey(new Date(row.bucket).getTime());
+      const b = dayMap.get(key);
+      if (!b) continue;
+      b.costCents = Math.round(num(row.cost_cents) * 100) / 100;
+      b.tokens = Math.round(num(row.tokens));
+    }
+    base.byAgent = agentRows.map((r) => ({
+      agentId: r.agent_id,
+      name: agentsOut.find((a) => a.id === r.agent_id)?.name || "Unknown",
+      costCents: Math.round(num(r.cost_cents) * 100) / 100,
+      tokens: Math.round(num(r.tokens)),
+    })).sort((a, b) => b.costCents - a.costCents);
+    base.byModel = modelRows.map((r) => ({
+      model: r.model || "(unknown)",
+      costCents: Math.round(num(r.cost_cents) * 100) / 100,
+      tokens: Math.round(num(r.tokens)),
+    })).sort((a, b) => b.costCents - a.costCents);
+    base.todayCostCents = Math.round(num(todayRows[0]?.cost_cents) * 100) / 100;
+    base.spend24hCents = Math.round(num(dayRows[0]?.cost_cents) * 100) / 100;
+    base.tokens24h = Math.round(num(dayRows[0]?.tokens));
+    base.avgCostCents = Math.round(num(avgRows[0]?.avg_cost) * 100) / 100;
+    base.dailyBudgetUsd = DAILY_BUDGET_USD;
+    return base;
+  } catch {
+    return nameAnalytics(buildAnalytics(eventsFromCostRows(costs), { dailyBudgetUsd: DAILY_BUDGET_USD }), agentsOut);
+  }
+}
+
 async function loadState() {
-  if (!pool) return demoState("no-db");
+  if (!pool) {
+    tickDemo(demoStore);
+    return materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD });
+  }
   const companies = await q("select id, name, issue_prefix from companies order by created_at");
   const company = companies.find((c) => c.id === COMPANY_ID) || companies[0] || null;
   if (!company) return demoState("empty");
@@ -55,7 +154,7 @@ async function loadState() {
     q("select id, name, description, status, color, lead_agent_id, paused_at, created_at, updated_at from projects where company_id=$1 and archived_at is null order by created_at", [cid]),
     q("select a.id, a.name, a.role, a.title, a.icon, a.status, a.reports_to, a.capabilities, a.adapter_type, a.adapter_config, a.pause_reason, a.paused_at, a.error_reason, a.last_heartbeat_at, a.spent_monthly_cents, a.budget_monthly_cents, a.created_at, a.updated_at, r.total_input_tokens, r.total_output_tokens, r.total_cached_input_tokens, r.total_cost_cents, r.last_run_id, r.last_run_status, r.last_error from agents a left join agent_runtime_state r on r.agent_id=a.id where a.company_id=$1 order by a.created_at", [cid]),
     q("select id, identifier, title, status, priority, project_id, parent_id, assignee_agent_id, issue_number, started_at, completed_at, created_at, updated_at from issues where company_id=$1 and hidden_at is null order by updated_at desc limit 400", [cid]),
-    q("select h.id, h.agent_id, h.issue_id, h.status, h.invocation_source, h.trigger_detail, h.started_at, h.finished_at, h.error, h.exit_code, h.usage_json, h.created_at, h.updated_at, h.last_output_at, h.liveness_state, i.project_id, i.identifier as issue_identifier, i.title as issue_title from heartbeat_runs h left join issues i on i.id=h.issue_id where h.company_id=$1 order by h.created_at desc limit 80", [cid]),
+    q("select h.id, h.agent_id, h.issue_id, h.status, h.invocation_source, h.trigger_detail, h.started_at, h.finished_at, h.error, h.exit_code, h.usage_json, h.created_at, h.updated_at, h.last_output_at, h.liveness_state, i.project_id, i.identifier as issue_identifier, i.title as issue_title from heartbeat_runs h left join issues i on i.id=h.issue_id where h.company_id=$1 and (h.created_at > now() - interval '24 hours' or h.started_at > now() - interval '24 hours' or h.finished_at > now() - interval '24 hours' or h.status in ('running','queued','starting')) order by h.created_at desc limit 500", [cid]),
     q("select id, actor_type, actor_id, action, entity_type, entity_id, agent_id, run_id, details, created_at from activity_log where company_id=$1 order by created_at desc limit 60", [cid]),
     q("select agent_id, project_id, heartbeat_run_id, model, input_tokens, cached_input_tokens, output_tokens, cost_cents, occurred_at from cost_events where company_id=$1 and occurred_at > now() - interval '30 days' order by occurred_at desc limit 2000", [cid]),
     q("select issue_id, related_issue_id, type from issue_relations where company_id=$1", [cid]),
@@ -71,8 +170,9 @@ async function loadState() {
     a.cents += Number(c.cost_cents || 0); if (!a.model && c.model) a.model = c.model;
     costByAgent.set(c.agent_id, a);
     if (c.heartbeat_run_id) {
-      const r = costByRun.get(c.heartbeat_run_id) || { input: 0, output: 0, cents: 0 };
+      const r = costByRun.get(c.heartbeat_run_id) || { input: 0, output: 0, cents: 0, model: null };
       r.input += Number(c.input_tokens || 0); r.output += Number(c.output_tokens || 0); r.cents += Number(c.cost_cents || 0);
+      if (!r.model && c.model) r.model = c.model;
       costByRun.set(c.heartbeat_run_id, r);
     }
   }
@@ -85,7 +185,7 @@ async function loadState() {
       status: h.status, source: h.invocation_source, startedAt: iso(h.started_at), finishedAt: iso(h.finished_at), createdAt: iso(h.created_at),
       lastOutputAt: iso(h.last_output_at), error: h.error, exitCode: h.exit_code, liveness: h.liveness_state,
       inputTokens: Number(u.inputTokens ?? u.input_tokens ?? cr.input ?? 0), outputTokens: Number(u.outputTokens ?? u.output_tokens ?? cr.output ?? 0),
-      costCents: Number(u.costCents ?? cr.cents ?? 0), model: u.model || null,
+      costCents: Number(u.costCents ?? cr.cents ?? 0), model: u.model || cr.model || null,
     };
   });
 
@@ -123,6 +223,10 @@ async function loadState() {
     assigneeAgentId: i.assignee_agent_id, startedAt: iso(i.started_at), completedAt: iso(i.completed_at), createdAt: iso(i.created_at), updatedAt: iso(i.updated_at),
   }));
 
+  const analytics = await loadAnalytics(cid, costs, agentsOut);
+  const approvalsOut = approvals.map((a) => ({ id: a.id, type: a.type, status: a.status, agentId: a.requested_by_agent_id, payload: a.payload, createdAt: iso(a.created_at) }));
+  const attention = buildAttention({ approvals: approvalsOut, runs: runsOut, issues: issuesOut, agents: agentsOut });
+
   const activeRuns = runsOut.filter((r) => ACTIVE.has(r.status)).length;
   const dayAgo = Date.now() - 86400000;
   const kpis = {
@@ -141,11 +245,13 @@ async function loadState() {
 
   return {
     mode: activeRuns > 0 ? "live" : "idle",
+    demo: false,
     source: "paperclip",
     generatedAt: new Date().toISOString(),
     paperclipUrl: PAPERCLIP_URL,
     controlEnabled: Boolean(PAPERCLIP_API_URL && PAPERCLIP_API_KEY),
     authRequired: Boolean(DASHBOARD_PASSWORD),
+    dailyBudgetUsd: DAILY_BUDGET_USD,
     company: { id: company.id, name: company.name, prefix: company.issue_prefix },
     projects: projects.map((p) => ({
       id: p.id, name: p.name, description: p.description, status: p.status, color: p.color, leadAgentId: p.lead_agent_id, pausedAt: iso(p.paused_at),
@@ -156,15 +262,20 @@ async function loadState() {
     relations: relations.map((r) => ({ issueId: r.issue_id, relatedIssueId: r.related_issue_id, type: r.type })),
     runs: runsOut,
     activity: activity.map((a) => ({ id: a.id, actorType: a.actor_type, actorId: a.actor_id, action: a.action, entityType: a.entity_type, entityId: a.entity_id, agentId: a.agent_id, runId: a.run_id, details: a.details, createdAt: iso(a.created_at) })),
-    approvals: approvals.map((a) => ({ id: a.id, type: a.type, status: a.status, agentId: a.requested_by_agent_id, payload: a.payload, createdAt: iso(a.created_at) })),
+    approvals: approvalsOut,
+    attention,
+    analytics,
     kpis,
   };
 }
 
 function demoState(reason) {
   return {
-    mode: "demo", source: reason, generatedAt: new Date().toISOString(), paperclipUrl: PAPERCLIP_URL, controlEnabled: false, authRequired: Boolean(DASHBOARD_PASSWORD),
+    mode: reason === "error" ? "error" : "demo", demo: false, source: reason, generatedAt: new Date().toISOString(), paperclipUrl: null, controlEnabled: false, authRequired: Boolean(DASHBOARD_PASSWORD),
+    dailyBudgetUsd: DAILY_BUDGET_USD,
     company: { id: "demo", name: "Demo", prefix: "DEMO" }, projects: [], agents: [], issues: [], relations: [], runs: [], activity: [], approvals: [],
+    attention: { approvals: [], failedRuns: [], blockedIssues: [], errorAgents: [], count: 0 },
+    analytics: buildAnalytics([], { dailyBudgetUsd: DAILY_BUDGET_USD }),
     kpis: { agents: 0, running: 0, paused: 0, errors: 0, activeRuns: 0, runs24h: 0, issuesOpen: 0, issuesDone: 0, tokens: 0, costCents: 0, pendingApprovals: 0 },
   };
 }
@@ -205,9 +316,26 @@ function watchedRunIds() {
   return [...new Set([...active, ...recent])].slice(0, 12);
 }
 
-async function pushLogs() {
+function pushDemoLogs() {
   const ids = watchedRunIds();
-  if (!ids.length || !pool) return;
+  if (!ids.length) return;
+  const logs = demoLogs(demoStore, ids);
+  const max = new Map();
+  for (const l of logs) max.set(l.runId, Math.max(max.get(l.runId) ?? -1, l.seq));
+  const fresh = [];
+  for (const id of ids) if (!logCursors.has(id)) logCursors.set(id, max.get(id) ?? -1);
+  for (const l of logs) {
+    const cur = logCursors.get(l.runId);
+    if (cur != null && l.seq > cur) fresh.push(l);
+  }
+  for (const [id, m] of max) logCursors.set(id, Math.max(logCursors.get(id) ?? -1, m));
+  if (fresh.length) sendAll({ type: "logs", logs: fresh });
+}
+
+async function pushLogs() {
+  if (!pool) { pushDemoLogs(); return; }
+  const ids = watchedRunIds();
+  if (!ids.length) return;
   const known = ids.filter((id) => logCursors.has(id));
   for (const id of ids) if (!logCursors.has(id)) logCursors.set(id, null);
   if (!known.length) return;
@@ -260,7 +388,16 @@ app.get("/api/logs", async (req, res) => {
     let ids = String(req.query.runs || "").split(",").filter(Boolean);
     if (!ids.length && req.query.agent) ids = (state?.runs || []).filter((r) => r.agentId === req.query.agent).slice(0, 5).map((r) => r.id);
     if (!ids.length) ids = watchedRunIds();
-    ids = ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 12);
+    ids = ids.slice(0, 12);
+    if (!pool) {
+      const logs = demoLogs(demoStore, ids);
+      for (const id of ids) {
+        const seqs = logs.filter((l) => l.runId === id);
+        if (logCursors.get(id) == null) logCursors.set(id, seqs.reduce((m, l) => Math.max(m, l.seq), -1));
+      }
+      return res.json({ runs: ids, logs: logs.slice(-800) });
+    }
+    ids = ids.filter((id) => uuid(id));
     const logs = await fetchLogs(ids);
     for (const id of ids) if (logCursors.get(id) == null) logCursors.set(id, logs.filter((l) => l.runId === id).reduce((m, l) => Math.max(m, l.seq), -1));
     res.json({ runs: ids, logs: logs.slice(-800) });
@@ -269,7 +406,7 @@ app.get("/api/logs", async (req, res) => {
 
 app.get("/api/issues/:id/comments", async (req, res) => {
   try {
-    if (!pool) return res.json([]);
+    if (!pool) return res.json(demoComments(demoStore, req.params.id));
     const rows = await q("select c.id, c.body, c.author_type, c.author_agent_id, c.created_at, a.name as agent_name from issue_comments c left join agents a on a.id=c.author_agent_id where c.issue_id=$1 and c.deleted_at is null order by c.created_at asc limit 100", [req.params.id]);
     res.json(rows.map((c) => ({ id: c.id, body: c.body, authorType: c.author_type, author: c.agent_name || (c.author_type === "user" ? "Board" : c.author_type), createdAt: iso(c.created_at) })));
   } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
@@ -287,8 +424,25 @@ async function pc(method, p, body) {
   return data;
 }
 const uuid = (s) => /^[0-9a-f-]{36}$/i.test(s || "");
+const optId = (value, name, { demo = false } = {}) => {
+  if (value == null || value === "") return null;
+  const s = String(value);
+  if (demo) return s;
+  if (!uuid(s)) { const e = new Error("bad " + name); e.status = 400; throw e; }
+  return s;
+};
 const ctl = (fn) => async (req, res) => {
-  if (!uuid(req.params.id)) return res.status(400).json({ ok: false, error: "bad id" });
+  const id = req.params.id;
+  if (!id) return res.status(400).json({ ok: false, error: "bad id" });
+  if (!pool) {
+    try {
+      const out = applyDemoControl(demoStore, { route: req.route?.path || req.path, id, body: req.body || {} });
+      res.json({ ok: true, result: out });
+      setTimeout(() => refresh(true), 40);
+    } catch (e) { res.status(e.status || 500).json({ ok: false, error: e.message }); }
+    return;
+  }
+  if (!uuid(id)) return res.status(400).json({ ok: false, error: "bad id" });
   try { const out = await fn(req); res.json({ ok: true, result: out }); setTimeout(() => refresh(true), 400); }
   catch (e) { res.status(e.status || 500).json({ ok: false, error: e.message, details: e.data }); }
 };
@@ -298,7 +452,54 @@ app.post("/api/control/agents/:id/pause", ctl((req) => pc("POST", "/agents/" + r
 app.post("/api/control/agents/:id/resume", ctl((req) => pc("POST", "/agents/" + req.params.id + "/resume", {})));
 app.post("/api/control/agents/:id/heartbeat", ctl((req) => pc("POST", "/agents/" + req.params.id + "/heartbeat/invoke", {})));
 app.post("/api/control/runs/:id/stop", ctl((req) => pc("POST", "/heartbeat-runs/" + req.params.id + "/cancel", {})));
-app.post("/api/control/approvals/:id/approve", ctl((req) => pc("POST", "/approvals/" + req.params.id + "/approve", { decisionNote: req.body?.note || "Approved from Swarm dashboard" })));
+app.post("/api/control/runs/:id/retry", ctl(async (req) => {
+  const run = (state?.runs || []).find((r) => r.id === req.params.id);
+  if (!run?.agentId) { const e = new Error("run not found"); e.status = 404; throw e; }
+  if (!uuid(run.agentId)) { const e = new Error("bad agent id"); e.status = 400; throw e; }
+  return pc("POST", "/agents/" + run.agentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: retry run" });
+}));
+app.post("/api/control/approvals/:id/approve", ctl((req) => pc("POST", "/approvals/" + req.params.id + "/approve", { decisionNote: req.body?.decisionNote || req.body?.note || "Approved from Swarm dashboard" })));
+app.post("/api/control/approvals/:id/reject", ctl((req) => pc("POST", "/approvals/" + req.params.id + "/reject", { decisionNote: req.body?.decisionNote || req.body?.note || "Rejected from Swarm dashboard" })));
+app.post("/api/control/issues", async (req, res) => {
+  try {
+    const title = String(req.body?.title || "").trim();
+    if (!title) return res.status(400).json({ ok: false, error: "title required" });
+    if (title.length > 300) return res.status(400).json({ ok: false, error: "title too long" });
+    const description = req.body?.description == null ? "" : String(req.body.description).slice(0, 8000);
+    const priority = req.body?.priority || "medium";
+    const status = req.body?.status || "todo";
+    const prios = ["low", "medium", "high", "critical", "urgent"];
+    const statuses = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"];
+    if (!prios.includes(priority)) return res.status(400).json({ ok: false, error: "bad priority" });
+    if (!statuses.includes(status)) return res.status(400).json({ ok: false, error: "bad status" });
+    const wake = Boolean(req.body?.wake);
+    if (!pool) {
+      const issue = createDemoIssue(demoStore, {
+        title, description, priority, status, wake,
+        projectId: optId(req.body?.projectId, "projectId", { demo: true }),
+        assigneeAgentId: optId(req.body?.assigneeAgentId, "assigneeAgentId", { demo: true }),
+      });
+      res.json({ ok: true, result: issue });
+      setTimeout(() => refresh(true), 40);
+      return;
+    }
+    const projectId = optId(req.body?.projectId, "projectId");
+    const assigneeAgentId = optId(req.body?.assigneeAgentId, "assigneeAgentId");
+    const companyId = state?.company?.id;
+    if (!companyId || !uuid(companyId)) return res.status(503).json({ ok: false, error: "company unknown" });
+    const body = { title, description, priority, status };
+    if (projectId) body.projectId = projectId;
+    if (assigneeAgentId) body.assigneeAgentId = assigneeAgentId;
+    const created = await pc("POST", "/companies/" + companyId + "/issues", body);
+    if (wake && assigneeAgentId) {
+      try { await pc("POST", "/agents/" + assigneeAgentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: new task" }); } catch {}
+    }
+    res.json({ ok: true, result: created });
+    setTimeout(() => refresh(true), 400);
+  } catch (e) {
+    res.status(e.status || 500).json({ ok: false, error: e.message, details: e.data });
+  }
+});
 app.post("/api/control/issues/:id/approve", ctl(async (req) => {
   const note = req.body?.note || "Approved from Swarm dashboard";
   await pc("POST", "/issues/" + req.params.id + "/comments", { body: "✅ " + note });
