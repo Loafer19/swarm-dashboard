@@ -1776,8 +1776,10 @@ button.kpi-tile { cursor: pointer; }
 .msn-policy-co_pilot { color: #fcd34d; border-color: color-mix(in srgb, #f5c542 50%, transparent); }
 .msn-policy-guardrailed { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
 .msn-policy-full_auto { color: #6ee7b7; border-color: color-mix(in srgb, #3ddc97 50%, transparent); }
-.msn-feed-tabs { display: inline-flex; gap: 4px; }
-.msn-feed-tab { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; background: transparent; color: var(--text-muted); font: inherit; font-size: 12.5px; font-weight: 600; padding: 2px 8px; border-radius: var(--radius-sm); cursor: pointer; }
+.msn-feed-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.msn-feed-tabs { display: inline-flex; flex-wrap: wrap; gap: 1px; min-width: 0; }
+.msn-feed-tab { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex-shrink: 0; border: 1px solid transparent; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 600; padding: 2px 4px; border-radius: var(--radius-sm); cursor: pointer; }
+.msn-feed-count { white-space: nowrap; flex-shrink: 0; margin-left: auto; }
 .msn-feed-tab.on { color: var(--text); border-color: var(--border); background: color-mix(in srgb, var(--text) 5%, transparent); }
 .msn-blackboard { display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto; }
 .msn-bb-section { display: flex; flex-direction: column; gap: 4px; }
@@ -1963,15 +1965,31 @@ button.kpi-tile { cursor: pointer; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(236, 238, 244, 0.92);
+  white-space: nowrap;
 }
-.msn-gate-passed { color: #3ddc97; border-color: rgba(61, 220, 151, 0.35); background: rgba(61, 220, 151, 0.08); }
-.msn-gate-conflicts, .msn-gate-failed { color: #f87171; border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.1); }
-.msn-gate-skipped { color: #94a3b8; border-color: rgba(148, 163, 184, 0.25); }
+.msn-gate-idle { color: rgba(236, 238, 244, 0.92); border-color: rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.06); }
+.msn-gate-run.ui-btn-ghost {
+  color: #ffb27a;
+  border: 1px solid rgba(255, 122, 48, 0.55);
+  background: rgba(255, 106, 26, 0.12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.msn-gate-run.ui-btn-ghost:hover:not(:disabled) { color: #ffd2b0; border-color: rgba(255, 140, 70, 0.85); background: rgba(255, 106, 26, 0.22); }
+.msn-loading-spin { animation: msn-spin 0.9s linear infinite; }
+@keyframes msn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .msn-loading-spin { animation: none; } }
+.pb-loading { display: flex; align-items: center; gap: 8px; padding: 14px 4px; }
+.msn-gate-passed { color: #5cf0b0; border-color: rgba(61, 220, 151, 0.6); background: rgba(61, 220, 151, 0.14); }
+.msn-gate-conflicts, .msn-gate-failed { color: #fca5a5; border-color: rgba(248, 113, 113, 0.65); background: rgba(248, 113, 113, 0.16); }
+.msn-gate-skipped { color: #cbd5e1; border-color: rgba(148, 163, 184, 0.5); background: rgba(148, 163, 184, 0.1); }
 .msn-gate-alert {
   margin-bottom: 10px;
   padding: 8px 10px;
@@ -2076,3 +2094,12 @@ button.kpi-tile { cursor: pointer; }
 .topo-tier-balanced { fill: #38bdf8; }
 .topo-tier-fast { fill: #3ddc97; }
 .topo-model { font-family: var(--font-mono); font-size: 9px; fill: rgba(255, 255, 255, 0.5); }
+/* Light themes: keep Gate pill / Run Gate readable on pale surfaces */
+[data-theme="paper"] .msn-gate-pill, [data-theme="anime"] .msn-gate-pill,
+[data-theme="paper"] .msn-gate-idle, [data-theme="anime"] .msn-gate-idle { color: #1f2328; border-color: rgba(20, 20, 22, 0.3); background: rgba(20, 20, 22, 0.05); }
+[data-theme="paper"] .msn-gate-passed, [data-theme="anime"] .msn-gate-passed { color: #0f7a4d; border-color: rgba(15, 122, 77, 0.5); background: rgba(15, 122, 77, 0.1); }
+[data-theme="paper"] .msn-gate-conflicts, [data-theme="paper"] .msn-gate-failed,
+[data-theme="anime"] .msn-gate-conflicts, [data-theme="anime"] .msn-gate-failed { color: #b42318; border-color: rgba(180, 35, 24, 0.5); background: rgba(180, 35, 24, 0.08); }
+[data-theme="paper"] .msn-gate-skipped, [data-theme="anime"] .msn-gate-skipped { color: #475569; border-color: rgba(71, 85, 105, 0.45); background: rgba(71, 85, 105, 0.08); }
+[data-theme="paper"] .msn-gate-run.ui-btn-ghost, [data-theme="anime"] .msn-gate-run.ui-btn-ghost { color: #c2410c; border-color: rgba(194, 65, 12, 0.55); background: rgba(255, 85, 0, 0.1); }
+[data-theme="paper"] .msn-gate-run.ui-btn-ghost:hover:not(:disabled), [data-theme="anime"] .msn-gate-run.ui-btn-ghost:hover:not(:disabled) { color: #9a3412; border-color: rgba(154, 52, 18, 0.8); background: rgba(255, 85, 0, 0.18); }

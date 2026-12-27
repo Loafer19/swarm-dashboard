@@ -211,6 +211,11 @@ function workerElapsedSec(w) {
   return Math.max(0, Math.round((end - new Date(w.startedAt).getTime()) / 1000));
 }
 
+// Drop a stray leading ". " (e.g. from joining an empty leading part with ". ").
+function cleanSummary(text) {
+  return String(text ?? "").replace(/^(?:\s*\.\s+)+/, "").trim();
+}
+
 function decorateMission(m) {
   const elapsedSec = m.startedAt
     ? Math.max(0, Math.round(((m.finishedAt ? new Date(m.finishedAt).getTime() : Date.now()) - new Date(m.startedAt).getTime()) / 1000))
@@ -276,7 +281,7 @@ function decorateMission(m) {
     error: m.error || null,
     summary: m.summary || "",
     workers,
-    decisions: (m.decisions || []).slice(-60),
+    decisions: (m.decisions || []).slice(-60).map((d) => (d && typeof d.summary === "string" ? { ...d, summary: cleanSummary(d.summary) || d.summary } : d)),
     escalation: m.escalation || null,
     supervisorBusy: Boolean(m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status)),
     parentMissionId: m.parentMissionId || null,
@@ -542,7 +547,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     m.decisions.push({
       cycle: m.cycle || 1,
       at: nowIso(),
-      summary: String(summary || action || "supervisor step").slice(0, 300),
+      summary: (cleanSummary(summary) || String(action || "supervisor step")).slice(0, 300),
       action: String(action || "observe"),
       targetWorkerId: targetWorkerId || null,
       reason: String(reason || "").slice(0, 300),
