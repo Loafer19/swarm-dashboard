@@ -1223,3 +1223,36 @@ button.pb-step:focus-visible { outline: 2px solid var(--accent); outline-offset:
 }
 .timeline-label-badge { display: inline-flex; flex-shrink: 0; }
 .timeline-label-badge .ui-badge { padding: 1px 5px; font-size: 9px; letter-spacing: 0.02em; white-space: nowrap; }
+
+/* Pass 2: 4 operational KPI tiles, plugin settings, matrix handoffs */
+.kpi-tile { min-width: 0; padding: 4px 10px; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
+.kpi-label { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; text-transform: uppercase; letter-spacing: 0.12em; color: rgba(255,255,255,0.4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-value { font-family: var(--font-mono, ui-monospace, monospace); font-size: 14px; font-weight: 700; white-space: nowrap; margin-left: auto; }
+.kpi-sub { font-size: 10px; font-weight: 400; color: rgba(255,255,255,0.4); }
+.kpi-warn { border-color: rgba(167, 139, 250, 0.45); }
+.kpi-bad { border-color: rgba(255, 59, 92, 0.45); }
+button.kpi-tile { cursor: pointer; }
+@media (min-width: 640px) { .kpi-strip { display: flex; } .kpi-tile { flex: 0 1 auto; min-width: 150px; } }
+@media (max-width: 639px) {
+  .kpi-tile { flex-direction: column; align-items: flex-start; gap: 0; padding: 4px 7px; }
+  .kpi-label { font-size: 8.5px; letter-spacing: 0.06em; max-width: 100%; }
+  .kpi-value { margin-left: 0; font-size: 13px; }
+  .kpi-sub { font-size: 9px; }
+}
+.graph-stage { bottom: 0.75rem; }
+.graph-hint { bottom: 0.75rem; }
+.has-scrubber .graph-stage { bottom: 8.4rem; }
+.has-scrubber .graph-hint { bottom: 4.65rem; }
+@media (max-width: 719px) {
+  .graph-stage { bottom: 0.75rem; }
+  .has-scrubber .graph-stage { bottom: 9.6rem; }
+  .heatmap-on .graph-legend { bottom: auto; }
+  .heatmap-on.has-scrubber .graph-legend, .has-scrubber .heatmap-on .graph-legend { top: auto; left: auto; bottom: 4.65rem; }
+}
+.plugin-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.plugin-row:last-child { border-bottom: 0; }
+.tech-details summary { cursor: pointer; list-style: none; }
+.tech-details summary::-webkit-details-marker { display: none; }
+.tech-details summary::before { content: "▸ "; }
+.tech-details[open] summary::before { content: "▾ "; }
+.handoff-chain { display: grid; gap: 6px; }

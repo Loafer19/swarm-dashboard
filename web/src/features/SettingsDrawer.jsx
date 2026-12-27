@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Button, Drawer, Input, Toggle } from "../ui/index.js";
+import { PLUGINS } from "../plugins.js";
 
 const ALERTS = [
   { id: "stuck", label: "Stuck tasks" },
@@ -10,7 +11,16 @@ const ALERTS = [
   { id: "attention", label: "Approvals & errors" },
 ];
 
-export default function SettingsDrawer({ onClose, container }) {
+export default function SettingsDrawer({ onClose, container, plugins = {}, onTogglePlugin, focus }) {
+  const pluginsRef = useRef(null);
+  const [pluginErr, setPluginErr] = useState("");
+  useEffect(() => {
+    if (focus === "plugins") setTimeout(() => pluginsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
+  }, [focus]);
+  const onPlugin = async (id, on) => {
+    setPluginErr("");
+    try { await onTogglePlugin?.(id, on); } catch (e) { setPluginErr(e.message || "could not save plugin"); }
+  };
   const [status, setStatus] = useState(null);
   const [token, setToken] = useState("");
   const [chatId, setChatId] = useState("");
@@ -72,7 +82,7 @@ export default function SettingsDrawer({ onClose, container }) {
   };
 
   return (
-    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings · Telegram" label="Settings" container={container} footer={
+    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings" label="Settings" container={container} footer={
       <>
         <Button variant="primary" size="md" disabled={busy} onClick={save}>Save</Button>
         <Button variant="secondary" size="md" disabled={busy} onClick={test}>Send test</Button>
@@ -80,6 +90,26 @@ export default function SettingsDrawer({ onClose, container }) {
       </>
     }>
       <div className="space-y-4">
+        <section ref={pluginsRef} id="settings-plugins" aria-labelledby="settings-plugins-title" className="glass p-3">
+          <div id="settings-plugins-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Plugins</div>
+          <p className="text-[11px] text-white/45 mt-1">Optional views and tools. Saved on the server, so the choice follows you across devices. Changes apply instantly.</p>
+          <div className="mt-1">
+            {PLUGINS.map((pl) => {
+              const on = plugins[pl.id] ?? pl.defaultEnabled;
+              return (
+                <div key={pl.id} className="plugin-row" data-plugin={pl.id}>
+                  <div className="min-w-0">
+                    <div className="text-sm text-white/90 flex items-center gap-2 flex-wrap">{pl.title}<span className="mono text-[9px] uppercase tracking-wider text-white/35 border border-white/10 rounded px-1">{pl.defaultEnabled ? "on" : "off"} by default</span></div>
+                    <div className="text-[11px] text-white/45 mt-0.5">{pl.description}</div>
+                  </div>
+                  <Toggle id={"plugin-" + pl.id} checked={!!on} onCheckedChange={(next) => onPlugin(pl.id, next)} label={<span className="sr-only">{pl.title}</span>} />
+                </div>
+              );
+            })}
+          </div>
+          {pluginErr && <div className="mono text-[10px] text-red-300 mt-1">{pluginErr}</div>}
+        </section>
+        <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-1">Telegram bridge</div>
         <div className="glass p-3 space-y-1 mono text-[11px]">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full" style={{ background: status?.configured ? "#3ddc97" : "#8b90a0" }} />

@@ -184,7 +184,7 @@ function placeGraphLabels(nodes, cx, cy, W, H) {
   }
 }
 
-export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap }) {
+export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap, allow3d = false }) {
   const theme = useTheme();
   const ct = getCanvasTheme(theme);
   const geom = useMemo(() => layout(state, { heatmap, theme }), [state, heatmap, theme]);
@@ -218,7 +218,7 @@ export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, s
   return (
     <div className="h-full relative swarm3d-bg overflow-hidden">
       <div className="graph-toolbar select-none">
-        <SceneSwitch sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
+        <SceneSwitch allow3d={allow3d} sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
         <button type="button" onClick={() => setCam({ x: 0, y: 0, k: 1 })} className="inline-flex items-center gap-1 mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white"><RotateCcw size={14} strokeWidth={1.75} />reset</button>
       </div>
       <div ref={wrap} className="graph-stage touch-none cursor-grab active:cursor-grabbing" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}>

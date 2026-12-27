@@ -75,7 +75,7 @@ export function Btn({ children, onClick, tone = "default", disabled, title }) {
 function AgentCard({ a, state, setSelected }) {
   const { busy, msg, run } = useAction();
   const runs = state.runs.filter((r) => r.agentId === a.id);
-  const activity = state.activity.filter((x) => x.agentId === a.id).slice(0, 3);
+  const activity = state.activity.filter((x) => x.agentId === a.id && !/^heartbeat\./i.test(x.action || "")).slice(0, 3);
   const c = statusColor(a.status);
   const paused = a.rawStatus === "paused";
   const projNames = state.projects.filter((p) => a.projectIds.includes(p.id)).map((p) => p.name);
@@ -99,7 +99,7 @@ function AgentCard({ a, state, setSelected }) {
       </div>
 
       <div className="grid grid-cols-2 gap-2 mono text-[11px]">
-        <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Adapter</div><div>{a.adapterType || "—"}</div></div>
+        <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Last active</div><div className="truncate">{ago(a.lastHeartbeatAt)}</div></div>
         <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Model</div><div className="truncate">{a.model || "—"}</div></div>
         <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Tokens in/out</div><div>{fmtNum(a.tokens.input)} / {fmtNum(a.tokens.output)}</div></div>
         <div className="bg-black/25 rounded-md px-2.5 py-1.5"><div className="text-white/35 text-[9.5px] uppercase tracking-wider">Cost · runs</div><div>{fmtCost(a.costCents)} · {a.runsTotal}</div></div>
@@ -113,7 +113,7 @@ function AgentCard({ a, state, setSelected }) {
           </button>
         ) : <span className="text-white/35">no active issue</span>}
         <div className="mono text-[10.5px] text-white/40 mt-1">
-          {a.activeRunId ? "run " + fmtDur(a.activeRunStartedAt) : "last heartbeat " + ago(a.lastHeartbeatAt)}
+          {a.activeRunId ? "run " + fmtDur(a.activeRunStartedAt) : "idle"}
           {a.lastRunStatus && !a.activeRunId ? " · last run " + a.lastRunStatus : ""}
         </div>
         {a.errorReason && <div className="text-red-300 text-[11px] mt-1 truncate flex items-center gap-1" title={a.errorReason}><AlertTriangle size={14} strokeWidth={1.75} /> {a.errorReason}</div>}
@@ -147,7 +147,7 @@ export default function CardsView({ state, setSelected }) {
   return (
     <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-4 lg:p-6 space-y-5">
       {state.mode === "idle" && (
-        <div className="glass px-4 py-2.5 mono text-[11px] text-white/55 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Swarm idle — no active grok_local runs right now. Showing live Paperclip state.</div>
+        <div className="glass px-4 py-2.5 mono text-[11px] text-white/55 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Swarm idle — no active runs right now. Showing live Paperclip state.</div>
       )}
       {agents.length === 0 ? (
         <div className="glass p-10 text-center text-white/40 mono text-sm flex flex-col items-center gap-2"><Users size={18} strokeWidth={1.75} /> No agents for this filter.</div>

@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { ArrowLeft } from "lucide-react";
 import { statusColor, fmtDur, ago } from "../App.jsx";
@@ -13,8 +13,113 @@ const COLS = [
   { key: "done", label: "Done", match: ["done", "cancelled"] },
 ];
 
+const CLOSED = ["done", "cancelled"];
+const RUN_ACTIVE = ["running", "queued", "starting"];
+
+// Adapter-agnostic dependency chains: "Agent A / Task X is waiting on Agent B / Task Y".
+// Sources: blocked-by relations (issue blocks related), open subtasks of open parents,
+// and explicit dependency-style relations (depends_on / blocked_by / waits_for).
+export function buildDependencyChains(state) {
+  const issues = state.issues || [];
+  const byId = new Map(issues.map((i) => [i.id, i]));
+  const agents = state.agents || [];
+  const agentName = (id) => agents.find((a) => a.id === id)?.name || "Unassigned";
+  const out = [];
+  const seen = new Set();
+  const push = (waiting, blocker, kind) => {
+    if (!waiting || !blocker || waiting.id === blocker.id) return;
+    if (CLOSED.includes(waiting.status)) return;
+    const key = waiting.id + ">" + blocker.id;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const resolved = CLOSED.includes(blocker.status);
+    const blockerRun = (state.runs || []).find((r) => r.issueId === blocker.id && RUN_ACTIVE.includes(r.status));
+    out.push({
+      id: kind + ":" + key,
+      kind,
+      waiting,
+      blocker,
+      waitingAgent: agentName(waiting.assigneeAgentId),
+      blockerAgent: agentName(blocker.assigneeAgentId),
+      resolved,
+      blockerRunning: !!blockerRun,
+    });
+  };
+  for (const r of state.relations || []) {
+    const type = String(r.type || "").toLowerCase();
+    if (type === "blocks") push(byId.get(r.relatedIssueId), byId.get(r.issueId), "blocked by");
+    else if (/depend|blocked_by|waits|requires/.test(type)) push(byId.get(r.issueId), byId.get(r.relatedIssueId), "depends on");
+  }
+  for (const child of issues) {
+    if (!child.parentId || CLOSED.includes(child.status)) continue;
+    const parent = byId.get(child.parentId);
+    if (!parent || CLOSED.includes(parent.status)) continue;
+    push(parent, child, "subtask");
+  }
+  // Unresolved first, then blocked tasks, then the rest.
+  return out.sort((a, b) => (a.resolved - b.resolved) || ((b.waiting.status === "blocked") - (a.waiting.status === "blocked")));
+}
+
+function IssueChip({ issue, agent, role, setSelected }) {
+  return (
+    <button type="button" onClick={() => setSelected({ kind: "issue", id: issue.id })} title={issue.identifier + " " + issue.title} className="min-w-0 flex-1 text-left rounded-md border border-white/5 bg-white/[0.02] hover:border-accent/50 px-2.5 py-2">
+      <div className="mono text-[9px] uppercase tracking-wider text-white/35">{role}</div>
+      <div className="text-xs text-white/85 truncate">{agent}</div>
+      <div className="mono text-[10.5px] truncate"><span className="text-accent/90">{issue.identifier}</span> <span className="text-white/60">{issue.title}</span></div>
+      <div className="mt-1"><span className="mono text-[9.5px] px-1.5 py-0.5 rounded border" style={{ color: statusColor(issue.status), borderColor: statusColor(issue.status) + "66" }}>{issue.status}</span></div>
+    </button>
+  );
+}
+
+function HandoffsView({ chains, setSelected, state }) {
+  const open = chains.filter((c) => !c.resolved);
+  const handoffs = (state.handoffs || []).slice(0, 12);
+  const agentName = (id) => state.agents.find((a) => a.id === id)?.name || "—";
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto scroll-thin space-y-3">
+      <div className="handoff-chain">
+        {chains.map((c) => (
+          <div key={c.id} className={"rounded-md border px-2 py-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 " + (c.resolved ? "border-white/5 opacity-70" : "border-white/10 bg-black/20")}>
+            <IssueChip issue={c.waiting} agent={c.waitingAgent} role={c.kind === "subtask" ? "parent waits" : "waiting"} setSelected={setSelected} />
+            <div className="shrink-0 flex sm:flex-col items-center gap-1 px-1 mono text-[9.5px] text-white/45">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap"><ArrowRight size={14} strokeWidth={1.75} className="sm:hidden rotate-90" /><span className="hidden sm:inline">{c.kind}</span><ArrowRight size={14} strokeWidth={1.75} className="hidden sm:block" /></span>
+              <span className="sm:hidden">{c.kind}</span>
+              <span className={"px-1.5 rounded border " + (c.resolved ? "border-emerald-400/40 text-emerald-300" : c.blockerRunning ? "border-accent/50 text-orange-300" : "border-amber-300/40 text-amber-200")}>{c.resolved ? "unblocked" : c.blockerRunning ? "in progress" : "waiting"}</span>
+            </div>
+            <IssueChip issue={c.blocker} agent={c.blockerAgent} role={c.kind === "subtask" ? "open subtask" : "waiting on"} setSelected={setSelected} />
+          </div>
+        ))}
+        {chains.length === 0 && <div className="mono text-[11px] text-white/35 py-6 text-center">No active dependency chains. Tasks are not waiting on each other.</div>}
+      </div>
+      {handoffs.length > 0 && (
+        <div>
+          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 mb-1.5">Recent agent handoffs</div>
+          <div className="space-y-1">
+            {handoffs.map((h) => {
+              const issue = h.issueId ? state.issues.find((i) => i.id === h.issueId) : null;
+              return (
+                <button key={h.id} type="button" disabled={!issue} onClick={() => issue && setSelected({ kind: "issue", id: issue.id })} className="w-full text-left mono text-[10.5px] text-white/60 hover:text-white flex items-center gap-1.5 min-w-0 px-1 py-0.5">
+                  <span className="truncate">{agentName(h.fromAgentId)}</span><ArrowRight size={12} strokeWidth={1.75} className="shrink-0" /><span className="truncate">{agentName(h.toAgentId)}</span>
+                  <span className="text-white/30 shrink-0">{h.kind}</span>
+                  {issue && <span className="text-accent/80 shrink-0">{issue.identifier}</span>}
+                  <span className="text-white/25 ml-auto shrink-0">{ago(h.at)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <div className="mono text-[10px] text-white/30">{open.length} open · {chains.length - open.length} resolved dependencies</div>
+    </div>
+  );
+}
+
 export default function MatrixView({ state, setSelected }) {
   const { busy, msg, run } = useAction();
+  const [tab, setTab] = useState(() => { try { return localStorage.getItem("swarm.matrixTab") === "handoffs" ? "handoffs" : "board"; } catch { return "board"; } });
+  const pickTab = (t) => { setTab(t); try { localStorage.setItem("swarm.matrixTab", t); } catch {} };
+  const chains = useMemo(() => buildDependencyChains(state), [state]);
+  const openChains = chains.filter((c) => !c.resolved).length;
 
   const cols = COLS.map((c) => ({ ...c, items: state.issues.filter((i) => c.match.includes(i.status)) }));
   const other = state.issues.filter((i) => !COLS.some((c) => c.match.includes(i.status)));
@@ -41,10 +146,17 @@ export default function MatrixView({ state, setSelected }) {
   return (
     <div className="h-full min-w-0 overflow-hidden grid grid-rows-[minmax(0,1.05fr)_minmax(0,1fr)] gap-3 p-3 lg:p-4">
       <section className="glass p-3 flex flex-col min-h-0 min-w-0 overflow-hidden">
-        <div className="flex items-center justify-between mb-2">
-          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Task pipeline · DAG</div>
-          <div className="mono text-[10px] text-white/35">{state.issues.length} issues · {state.relations.filter((r) => r.type === "blocks").length} dependencies</div>
+        <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="glass p-0.5 flex" role="tablist" aria-label="Matrix view">
+              <button type="button" role="tab" aria-selected={tab === "board"} onClick={() => pickTab("board")} className={"mono text-[10px] uppercase tracking-wider h-6 px-2 rounded-[4px] " + (tab === "board" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Board</button>
+              <button type="button" role="tab" aria-selected={tab === "handoffs"} onClick={() => pickTab("handoffs")} className={"mono text-[10px] uppercase tracking-wider h-6 px-2 rounded-[4px] " + (tab === "handoffs" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Handoffs{openChains ? " · " + openChains : ""}</button>
+            </div>
+            <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 hidden md:block">{tab === "board" ? "Task pipeline" : "Handoffs / Dependencies"}</div>
+          </div>
+          <div className="mono text-[10px] text-white/35">{state.issues.length} issues · {chains.length} dependencies</div>
         </div>
+        {tab === "handoffs" ? <HandoffsView chains={chains} setSelected={setSelected} state={state} /> : (
         <div className="flex-1 min-h-0 overflow-auto scroll-thin">
           <div className="grid gap-2 h-full" style={{ gridTemplateColumns: "repeat(" + cols.length + ", minmax(170px, 1fr))" }}>
             {cols.map((c) => (
@@ -71,6 +183,7 @@ export default function MatrixView({ state, setSelected }) {
             ))}
           </div>
         </div>
+        )}
       </section>
 
       <section className="grid lg:grid-cols-[260px_minmax(0,1fr)] gap-3 min-h-0 min-w-0">
@@ -106,7 +219,10 @@ export default function MatrixView({ state, setSelected }) {
                 <span className="text-xs text-white/85 truncate">{agentName(r.agentId)}</span>
                 <span className="mono text-[10px] text-accent/90">{r.issueIdentifier || ""}</span>
                 <span className="mono text-[10px] text-white/35">{fmtDur(r.startedAt || r.createdAt, r.finishedAt)}</span>
-                <Btn className="ml-auto" disabled={!!busy} onClick={() => openConsole({ kind: "run", id: r.id })}>Open Live Console <ArrowRight size={12} strokeWidth={1.75} /></Btn>
+                <span className="ml-auto flex items-center gap-1.5">
+                  <Btn disabled={!!busy} onClick={() => openConsole({ kind: "run", id: r.id })}>Open Live Console <ArrowRight size={12} strokeWidth={1.75} /></Btn>
+                  <Btn tone="danger" disabled={!!busy} title={"Stop " + agentName(r.agentId) + (r.issueIdentifier ? " · " + r.issueIdentifier : "")} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(r.id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>
+                </span>
               </div>
             ))}
             {activeRuns.length === 0 && <div className="mono text-[11px] text-white/35">No active runs. Pick a run on the left to inspect it.</div>}

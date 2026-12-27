@@ -5,11 +5,8 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { statusColor, timeKyiv } from "../App.jsx";
 import { heatColor, pickHandoffs, HANDOFF_COLORS, scoreAgents } from "../heatmap.js";
-import { useGraphReplay } from "../replay.js";
-import Scrubber, { HeatLegend } from "../features/Scrubber.jsx";
 import SceneSwitch from "./SceneSwitch.jsx";
 import { agentSubtitle, getCanvasTheme, useTheme } from "../theme.js";
-import Swarm2D from "./Swarm2D.jsx";
 
 const PRESETS = {
   iso: { pos: [6, 17, 30], target: [0, 0, 0] },
@@ -78,7 +75,7 @@ function glowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels, selected, heatmap, setHeatmap }) {
+function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels, selected, heatmap, setHeatmap, allow3d = true }) {
   const mountRef = useRef(null);
   const world = useRef(null);
   const stateRef = useRef(state);
@@ -488,7 +485,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
     <div className="h-full relative swarm3d-bg">
       <div ref={mountRef} className="graph-stage" />
       <div className="graph-toolbar select-none">
-        <SceneSwitch sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
+        <SceneSwitch allow3d={allow3d} sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
         <button type="button" onClick={() => setAutoRotate((v) => !v)} className={"inline-flex items-center gap-1 mono text-[11px] h-7 px-2.5 rounded-md border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60 hover:text-white")}><RotateCw size={14} strokeWidth={1.75} />auto-rotate {autoRotate ? "on" : "off"}</button>
         {Object.keys(PRESETS).map((p) => <button type="button" key={p} onClick={() => preset(p)} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">{p}</button>)}
         <button type="button" onClick={() => preset("iso")} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">reset</button>
@@ -513,18 +510,4 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
   );
 }
 
-function GraphFrame(props) {
-  const replay = useGraphReplay(props.state);
-  const shown = replay.displayState || props.state;
-  return (
-    <div className={"h-full relative " + (props.heatmap ? "heatmap-on" : "")}>
-      {props.sceneMode === "2d" ? <Swarm2D {...props} state={shown} /> : <SwarmCanvas {...props} state={shown} />}
-      {props.heatmap && <div className="graph-legend"><HeatLegend /></div>}
-      <Scrubber replay={replay} />
-    </div>
-  );
-}
-
-export default function Swarm3D(props) {
-  return <GraphFrame {...props} />;
-}
+export default SwarmCanvas;

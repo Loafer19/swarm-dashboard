@@ -91,7 +91,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-lg font-semibold">{agent.name}</div>
-                <div className="mono text-[11px] text-white/45">{agent.title || agent.role} · {agent.adapterType} · {agent.model || "default model"}</div>
+                <div className="mono text-[11px] text-white/45">{agent.title || agent.role}{agent.model ? " · " + agent.model : ""}</div>
               </div>
               <div className="flex flex-col items-end gap-1">
                 <StatusPill status={agent.status} />
@@ -104,7 +104,26 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Cost</div>{fmtCost(agent.costCents)}</div>
               <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Runtime</div>{agent.activeRunId ? fmtDur(agent.activeRunStartedAt) : "idle"}</div>
             </div>
-            {agent.cwd && <div className="mono text-[10.5px] text-white/40 truncate min-w-0" title={agent.cwd}>cwd: {agent.cwd}</div>}
+            <details className="tech-details glass px-3 py-2 mono text-[10.5px] text-white/55">
+              <summary className="text-white/60 uppercase tracking-widest text-[10px]">Technical details</summary>
+              <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                <dt className="text-white/35">Adapter</dt><dd className="truncate">{agent.adapterType || "—"}</dd>
+                <dt className="text-white/35">Model</dt><dd className="truncate">{agent.model || "default"}</dd>
+                <dt className="text-white/35">Last heartbeat</dt><dd className="truncate">{agent.lastHeartbeatAt ? ago(agent.lastHeartbeatAt) + " · " + timeKyiv(agent.lastHeartbeatAt) : "never"}</dd>
+                <dt className="text-white/35">Raw status</dt><dd className="truncate">{agent.rawStatus || "—"}</dd>
+                {agent.cwd && <><dt className="text-white/35">cwd</dt><dd className="truncate" title={agent.cwd}>{agent.cwd}</dd></>}
+                <dt className="text-white/35">Agent id</dt><dd className="truncate" title={agent.id}>{agent.id}</dd>
+              </dl>
+              {(() => {
+                const hb = state.activity.filter((x) => x.agentId === agent.id && /^heartbeat\./i.test(x.action || "")).slice(0, 5);
+                if (!hb.length) return null;
+                return (
+                  <div className="mt-2 border-t border-white/5 pt-1.5 space-y-0.5">
+                    {hb.map((x) => <div key={x.id} className="truncate"><span className="text-white/30">{ago(x.createdAt)}</span> {x.action}</div>)}
+                  </div>
+                );
+              })()}
+            </details>
             <div className="flex flex-wrap gap-1.5">
               <Btn tone="accent" disabled={busy} onClick={() => run("wake", "/api/control/agents/" + agent.id + "/wake")}>Wake</Btn>
               {agent.rawStatus === "paused"

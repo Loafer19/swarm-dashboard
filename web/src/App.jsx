@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, Hexagon, Inbox, LayoutGrid, Plus, Radio, Settings, Workflow } from "lucide-react";
 import CardsView from "./views/CardsView.jsx";
-import Swarm3D from "./views/Swarm3D.jsx";
+import SwarmView from "./views/SwarmView.jsx";
 import MatrixView from "./views/MatrixView.jsx";
 import TimelineView from "./views/TimelineView.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
@@ -18,6 +18,7 @@ import { emitWsMessage } from "./wsBus.js";
 import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
+import { usePlugins } from "./plugins.js";
 
 export { api };
 
@@ -143,6 +144,7 @@ export default function App() {
   const [notifyOn, setNotifyOn] = useState(() => localStorage.getItem("swarm.notify") === "1");
   const [notifyErr, setNotifyErr] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocus, setSettingsFocus] = useState(null);
   const [heatmap, setHeatmap] = useState(() => localStorage.getItem("swarm.heatmap") === "1");
   const [, tick] = useState(0);
   const mainRef = useRef(null);
@@ -151,6 +153,11 @@ export default function App() {
   const subRef = useRef(null);
   const stateRef = useRef(null);
   const overlayRef = useRef({});
+  const [plugins, togglePlugin] = usePlugins();
+  const paletteEnabled = plugins["command-palette"] !== false;
+  const paletteEnabledRef = useRef(paletteEnabled);
+  paletteEnabledRef.current = paletteEnabled;
+  useEffect(() => { if (!paletteEnabled) setPalette(false); }, [paletteEnabled]);
 
   useEffect(() => { api("/api/session").then(setSession).catch(() => setSession({ authRequired: false, authed: true })); }, []);
   useEffect(() => { localStorage.setItem("swarm.mode", mode); }, [mode]);
@@ -166,6 +173,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (!paletteEnabledRef.current) return;
         e.preventDefault();
         setPalette((v) => !v);
         return;
@@ -327,24 +335,24 @@ export default function App() {
   const modeLabel = !state ? "…" : state.mode === "live" ? "LIVE" : state.mode === "idle" ? "IDLE" : state.mode === "demo" ? "DEMO" : "ERROR";
   const modeColor = state?.mode === "live" || state?.mode === "demo" ? "#ff5500" : state?.mode === "idle" ? "#3ddc97" : state?.mode === "error" ? "#ff3b5c" : "#f5c542";
 
-  const kpis = k ? [
-    ["Agents", k.agents],
-    ["Running", k.running],
-    ["Active runs", k.activeRuns],
-    ["Runs 24h", k.runs24h],
-    ["Open issues", k.issuesOpen],
-    ["Done", k.issuesDone],
-    ["Tokens", fmtNum(k.tokens)],
-    ["Cost", fmtCost(k.costCents)],
-    ["Approvals", k.pendingApprovals],
-  ] : [];
+  const approvalsN = (attention.approvals || []).length;
+  const gatesN = (attention.playbookGates || []).length;
+  const attentionN = approvalsN + gatesN;
+  const failedN = (attention.failedRuns || []).length;
+  const stuckN = (attention.stuckRuns || []).length;
+  const workingN = k ? (view?.agents || []).filter((a) => a.status === "running").length : 0;
+  const todayCents = Number(state?.analytics?.todayCostCents ?? 0);
+  const dailyBudget = state?.analytics?.dailyBudgetUsd ?? state?.dailyBudgetUsd;
+  const budgetSet = dailyBudget != null && Number(dailyBudget) > 0;
+  const spendPct = budgetSet ? (todayCents / (Number(dailyBudget) * 100)) * 100 : 0;
+  const openInbox = () => { setSettingsOpen(false); setInboxOpen(true); };
 
   const props = { state: view, logs, selected, setSelected, loadLogs };
 
   const sceneProps = { sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap };
 
-  const companyTitle = (state?.company?.name || "Paperclip") + " · Grok CLI";
-  const openSettings = () => { setInboxOpen(false); setSettingsOpen(true); };
+  const companyTitle = state?.company?.name || "Paperclip";
+  const openSettings = (focus = null) => { setInboxOpen(false); setSettingsFocus(typeof focus === "string" ? focus : null); setSettingsOpen(true); };
   const toggleInbox = () => { setSettingsOpen(false); setInboxOpen((v) => !v); };
   const projectOptions = [{ value: "all", label: "All projects" }, ...(state?.projects || []).map((p) => ({ value: p.id, label: p.name }))];
   if (!projectOptions.some((o) => o.value === project)) projectOptions.push({ value: project, label: project });
@@ -373,9 +381,9 @@ export default function App() {
           <div className="header-actions ml-auto flex items-center justify-end gap-1.5 min-w-0 flex-wrap">
             {(state?.mode === "demo" || state?.demo) && <SandboxMenu />}
             <Button variant="primary" size="md" onClick={() => setTaskOpen(true)}><Plus size={14} strokeWidth={1.75} /> <span className="hidden min-[420px]:inline">New </span>Task</Button>
-            <Hint content="Command palette (Ctrl+K or ⌘K)">
+            {paletteEnabled && <Hint content="Command palette (Ctrl+K or ⌘K)">
               <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control px-2 glass mono text-[11px] text-white/70 hover:text-white" aria-label="Command palette"><Command size={14} strokeWidth={1.75} />K</button>
-            </Hint>
+            </Hint>}
             <ThemeSwitcher />
             <Hint content="Settings">
               <button type="button" onClick={openSettings} className={"inline-flex h-control w-8 px-0 glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
@@ -457,31 +465,41 @@ export default function App() {
           </div>
         </div>
         {notifyErr && <div className="mt-1 mono text-[10px] text-yellow-300">{notifyErr}</div>}
-        <div className="mt-2 flex gap-1.5 overflow-x-auto scroll-thin pb-0.5 max-w-full">
-          {kpis.map(([label, val]) => (
-            <div key={label} className="glass px-2.5 py-1 flex items-baseline gap-2 shrink-0">
-              <span className="mono text-[10px] uppercase tracking-widest text-white/40">{label}</span>
-              <span className="mono text-sm font-bold">{val}</span>
-            </div>
-          ))}
-          {state?.dbError && <div className="glass px-2.5 py-1 mono text-[11px] text-yellow-300 truncate max-w-[240px]" title={state.dbError}>DB: {state.dbError}</div>}
+        <div className="kpi-strip mt-2 grid grid-cols-4 gap-1.5 min-w-0 max-w-full" aria-label="Operational counters">
+          <div className="kpi-tile glass" title={k ? k.activeRuns + " active runs · " + workingN + " agents working" : ""}>
+            <span className="kpi-label">Active</span>
+            <span className="kpi-value">{k ? k.activeRuns : "—"}<span className="kpi-sub hidden sm:inline">{k ? " · " + workingN + " working" : ""}</span></span>
+          </div>
+          <button type="button" onClick={openInbox} className={"kpi-tile glass text-left hover:border-accent/40 " + (attentionN ? "kpi-warn" : "")} title={approvalsN + " approvals · " + gatesN + " playbook gates — open Inbox"}>
+            <span className="kpi-label">Attention</span>
+            <span className="kpi-value">{attentionN}<span className="kpi-sub hidden sm:inline">{gatesN ? " · " + gatesN + (gatesN === 1 ? " gate" : " gates") : ""}</span></span>
+          </button>
+          <button type="button" onClick={openInbox} className={"kpi-tile glass text-left hover:border-accent/40 " + (failedN + stuckN ? "kpi-bad" : "")} title={failedN + " failed · " + stuckN + " stuck — open Inbox"}>
+            <span className="kpi-label"><span className="sm:hidden">Fail/Stuck</span><span className="hidden sm:inline">Failed / Stuck</span></span>
+            <span className="kpi-value"><span className={failedN ? "text-red-300" : ""}>{failedN}</span><span className="text-white/35"> / </span><span className={stuckN ? "text-amber-300" : ""}>{stuckN}</span></span>
+          </button>
+          <button type="button" onClick={() => setMode("analytics")} className={"kpi-tile glass text-left hover:border-accent/40 " + (budgetSet && spendPct >= 100 ? "kpi-bad" : "")} title={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Analytics"}>
+            <span className="kpi-label"><span className="sm:hidden">Today</span><span className="hidden sm:inline">Spend today</span></span>
+            <span className="kpi-value">{fmtCost(todayCents)}{budgetSet && <span className="kpi-sub"> / ${Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0)}</span>}</span>
+          </button>
+          {state?.dbError && <div className="col-span-4 glass px-2.5 py-1 mono text-[11px] text-yellow-300 truncate" title={state.dbError}>DB: {state.dbError}</div>}
         </div>
       </header>
 
-      <main ref={mainRef} className={"flex-1 min-h-0 min-w-0 relative overflow-hidden " + (selected ? "has-inspector " : "") + ((inboxOpen || settingsOpen) ? "has-side" : "")}>
+      <main ref={mainRef} className={"flex-1 min-h-0 min-w-0 relative overflow-hidden " + (selected ? "has-inspector " : "") + ((inboxOpen || settingsOpen) ? "has-side" : "") + (mode === "3d" && plugins["scrubber-24h"] ? " has-scrubber" : "")}>
         {!view ? (
           <div className="h-full flex items-center justify-center mono text-white/40">connecting to Paperclip…</div>
         ) : mode === "cards" ? <CardsView {...props} />
-          : mode === "3d" ? <Swarm3D {...props} {...sceneProps} />
+          : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "matrix" ? <MatrixView {...props} />
           : mode === "timeline" ? <TimelineView {...props} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} />
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
-        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} />}
       </main>
-      {palette && (
+      {palette && paletteEnabled && (
         <CommandPalette
           state={state}
           modes={MODES}
@@ -498,7 +516,8 @@ export default function App() {
           heatmap={heatmap}
           onLabels={(next) => setShowLabels(next)}
           onInbox={() => { setSettingsOpen(false); setInboxOpen(true); }}
-          onSettings={() => { setInboxOpen(false); setSettingsOpen(true); }}
+          onSettings={(focus) => openSettings(focus)}
+          plugins={plugins}
           onHeatmap={(next) => setHeatmap(next)}
         />
       )}

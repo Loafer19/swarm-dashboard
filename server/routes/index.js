@@ -6,6 +6,7 @@ import { mountHistory } from "./history.js";
 import { mountDemo } from "./demo.js";
 import { mountTelegramWebhook, mountTelegramApi } from "./telegram.js";
 import { mountPlaybooks } from "./playbooks.js";
+import { mountPlugins } from "./plugins.js";
 
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks }) {
   mountAuth(app, memory);
@@ -14,6 +15,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   mountRead(app, { memory, demoStore, runtime });
   control.mount(app);
   mountBudgets(app, { memory, refresh: (broadcast) => runtime.refresh(broadcast) });
+  mountPlugins(app);
   mountHistory(app, { memory, demoStore });
   mountDemo(app, { demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
   mountTelegramApi(app, memory);
