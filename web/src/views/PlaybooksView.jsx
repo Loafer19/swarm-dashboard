@@ -5,6 +5,7 @@ import {
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import StepActivity from "../features/StepActivity.jsx";
 
 const ACTIVE = new Set(["running", "waiting_approval"]);
 const SEG_COLORS = ["var(--accent)", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#ff2a85", "#22d3ee", "#fb923c"];
@@ -335,7 +336,7 @@ function stepState(s, run, i) {
   return "WAITING";
 }
 
-function StepStrip({ run }) {
+function StepStrip({ run, selectedIndex, onSelect }) {
   return (
     <div className="pb-strip scroll-thin">
       {run.steps.map((s, i) => {
@@ -350,7 +351,16 @@ function StepStrip({ run }) {
         return (
           <React.Fragment key={s.stepId || i}>
             {i > 0 && <ArrowRight size={16} strokeWidth={1.75} className="pb-strip-arrow" />}
-            <div className={"pb-step pb-step-" + cls} data-step={i} data-step-status={s.status}>
+            <button
+              type="button"
+              className={"pb-step pb-step-" + cls + (selectedIndex === i ? " pb-step-selected" : "")}
+              data-step={i}
+              data-step-status={s.status}
+              data-selected={selectedIndex === i ? "1" : "0"}
+              aria-pressed={selectedIndex === i}
+              aria-label={"Show activity for step " + (i + 1) + ": " + s.label}
+              onClick={() => onSelect?.(i)}
+            >
               <div className="flex items-center gap-2 min-w-0">
                 <span className="pb-step-num mono">{s.status === "done" ? <Check size={12} strokeWidth={2.5} /> : i + 1}</span>
                 <span className="font-semibold truncate">{s.label}</span>
@@ -365,7 +375,7 @@ function StepStrip({ run }) {
               <div className="pb-step-bar"><i style={{ width: Math.round(frac * 100) + "%" }} /></div>
               {s.output && s.status === "done" && <div className="pb-step-out" title={s.output}>{s.output}</div>}
               {s.error && <div className="pb-step-out text-red-300">{s.error}</div>}
-            </div>
+            </button>
           </React.Fragment>
         );
       })}
@@ -374,7 +384,22 @@ function StepStrip({ run }) {
 }
 
 // ---------------- Active run ----------------
-function RunPanel({ run, metric, setMetric, onAction, busy }) {
+// Step the panel follows when the user has not picked one: running / gated step, else the last started step.
+export function autoStepIndex(run) {
+  const steps = run.steps || [];
+  const cur = run.currentStepIndex;
+  if (ACTIVE.has(run.status) && steps[cur] && ["running", "starting", "waiting_approval"].includes(steps[cur].status)) return cur;
+  const act = steps.findIndex((s) => ["running", "starting", "waiting_approval"].includes(s.status));
+  if (act >= 0) return act;
+  for (let i = steps.length - 1; i >= 0; i--) if (steps[i].startedAt || !["pending", "skipped"].includes(steps[i].status)) return i;
+  return 0;
+}
+
+function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned, setPinned }) {
+  const auto = autoStepIndex(run);
+  const manual = pinned && pinned.runId === run.id && pinned.index < run.steps.length ? pinned.index : null;
+  const selectedIndex = manual != null ? manual : auto;
+  const onSelect = (i) => setPinned(i === auto ? null : { runId: run.id, index: i });
   const active = ACTIVE.has(run.status);
   const gateStep = run.status === "waiting_approval" ? run.steps[run.currentStepIndex] : null;
   return (
@@ -428,7 +453,15 @@ function RunPanel({ run, metric, setMetric, onAction, busy }) {
       <SegmentedBar run={run} metric={metric} />
 
       <div className="pb-section-head"><span className="mono text-[10px] tracking-[0.2em] text-white/60">PIPELINE</span></div>
-      <StepStrip run={run} />
+      <StepStrip run={run} selectedIndex={selectedIndex} onSelect={onSelect} />
+
+      <StepActivity run={run} stepIndex={selectedIndex} agents={agents} runs={runs} />
+      {manual != null && manual !== auto && (
+        <div className="pb-activity-follow mono">
+          <span>Pinned to step {manual + 1}. The pipeline is on step {auto + 1}.</span>
+          <button type="button" className="pb-link" onClick={() => setPinned(null)} data-action="follow-active">Follow active step</button>
+        </div>
+      )}
     </Panel>
   );
 }
@@ -443,6 +476,7 @@ export default function PlaybooksView({ state, container }) {
   const [launch, setLaunch] = useState(null);
   const [editor, setEditor] = useState(null); // { initial } | { initial: null }
   const [busy, setBusy] = useState(false);
+  const [pinned, setPinned] = useState(null); // { runId, index } when the user clicked a step other than the active one
   const [, tick] = useState(0);
   const loaded = useRef(false);
 
@@ -565,7 +599,7 @@ export default function PlaybooksView({ state, container }) {
         </div>
 
         <div className="pb-bottom">
-          {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} /> : (
+          {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} agents={agents} runs={state?.runs || []} pinned={pinned} setPinned={setPinned} /> : (
             <Panel className="pb-empty">
               <Play size={18} strokeWidth={1.75} />
               <div>

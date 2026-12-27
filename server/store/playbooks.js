@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { pool, pc, uuid, q, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/paperclip.js";
+import { syncDemoStepLogs } from "./playbook-activity.js";
 
 const PLAYBOOKS_FILE = "playbooks.json";
 const RUNS_FILE = "playbook-runs.json";
@@ -232,7 +233,11 @@ export function createPlaybooks({ memory, refresh }) {
 
   function decorate(run) {
     const now = Date.now();
-    const steps = run.steps.map((s) => ({ ...s, elapsedSec: Math.round(stepElapsedSec(s, now) * 10) / 10 }));
+    const steps = run.steps.map((s, i) => {
+      if (run.mode === "demo") { try { syncDemoStepLogs(run, s, i); } catch {} }
+      const { logs, ...rest } = s;
+      return { ...rest, logCount: Array.isArray(logs) ? logs.length : undefined, elapsedSec: Math.round(stepElapsedSec(s, now) * 10) / 10 };
+    });
     const weights = run.steps.map((s) => s.expectedSec || s.estimatedSec || 60);
     const totalW = weights.reduce((a, b) => a + b, 0) || 1;
     let doneW = 0;
@@ -723,6 +728,60 @@ export function createPlaybooks({ memory, refresh }) {
     return decorate(run);
   }
 
+  // Logs + structured activity for one step of a playbook run.
+  async function stepLogs(runId, stepIndex) {
+    const run = findRun(runId);
+    const idx = Number(stepIndex);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= run.steps.length) throw bad("step not found", 404);
+    const s = run.steps[idx];
+    let logs = [];
+    let paperclipRun = null;
+    let note = null;
+    if (run.mode === "demo") {
+      syncDemoStepLogs(run, s, idx);
+      logs = Array.isArray(s.logs) ? s.logs : [];
+      if (!s.startedAt) note = s.status === "waiting_approval" ? "Waiting for approval before this step starts." : "This step has not started yet.";
+    } else {
+      let pcRunId = s.runId || null;
+      const all = memory.state?.runs || [];
+      if (!pcRunId && s.issueId) {
+        const since = new Date(s.dispatchedAt || s.startedAt || 0).getTime() - 5000;
+        const cands = all.filter((r) => r.issueId === s.issueId && new Date(r.createdAt || r.startedAt || 0).getTime() >= since);
+        pcRunId = cands.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0]?.id || null;
+      }
+      if (pcRunId && uuid(pcRunId)) {
+        logs = await fetchLogs([pcRunId]);
+        const pr = all.find((r) => r.id === pcRunId);
+        paperclipRun = pr ? { id: pr.id, status: pr.status, agentId: pr.agentId, issueIdentifier: pr.issueIdentifier || s.issueIdentifier || null, inputTokens: pr.inputTokens || 0, outputTokens: pr.outputTokens || 0, costCents: pr.costCents ?? null, startedAt: pr.startedAt || null, finishedAt: pr.finishedAt || null } : { id: pcRunId, status: s.status === "done" ? "succeeded" : s.status };
+      } else if (!s.startedAt) {
+        note = s.status === "waiting_approval" ? "Waiting for approval before this step starts." : "This step has not started yet.";
+      } else {
+        note = "Waiting for the agent's Paperclip run to appear…";
+      }
+    }
+    return {
+      runId: run.id,
+      stepIndex: idx,
+      mode: run.mode,
+      step: {
+        label: s.label,
+        status: s.status,
+        agentId: s.agentId || null,
+        agentName: s.agentName || null,
+        runId: run.mode === "demo" ? run.id + ":" + idx : (paperclipRun?.id || s.runId || null),
+        issueId: s.issueId || null,
+        issueIdentifier: s.issueIdentifier || null,
+        tokens: s.tokens || 0,
+        costUsd: s.costUsd || 0,
+        startedAt: s.startedAt || null,
+        finishedAt: s.finishedAt || null,
+      },
+      paperclipRun,
+      note,
+      logs,
+    };
+  }
+
   function listRuns(limit = 50) {
     return { runs: loadRuns().slice(0, limit).map(decorate), mode: mode() };
   }
@@ -733,5 +792,5 @@ export function createPlaybooks({ memory, refresh }) {
     if (runs.some((r) => r.status === "running")) ensureTimer();
   }
 
-  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, boot, mode };
+  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, stepLogs, boot, mode };
 }
