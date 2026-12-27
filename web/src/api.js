@@ -12,3 +12,15 @@ export const updateLocalAgent = (id, body) => api("/api/local/agents/" + encodeU
 export const deleteLocalAgent = (id) => api("/api/local/agents/" + encodeURIComponent(id), { method: "DELETE" });
 export const setLocalAdapter = (mode) => api("/api/local/adapter", { method: "PUT", body: JSON.stringify({ mode }) });
 export const localRunDiff = (runId) => api("/api/local/runs/" + encodeURIComponent(runId) + "/diff");
+
+export const listTopologies = () => api("/api/topologies");
+export const createTopology = (body) => api("/api/topologies", { method: "POST", body: JSON.stringify(body) });
+export const updateTopology = (id, body) => api("/api/topologies/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(body) });
+export const deleteTopology = (id) => api("/api/topologies/" + encodeURIComponent(id), { method: "DELETE" });
+export const cloneTopology = (id) => api("/api/topologies/" + encodeURIComponent(id) + "/clone", { method: "POST", body: "{}" });
+
+export const listMemoryScopes = () => api("/api/memory-scopes");
+export const createMemoryScope = (body) => api("/api/memory-scopes", { method: "POST", body: JSON.stringify(body) });
+export const updateMemoryScope = (id, body) => api("/api/memory-scopes/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(body) });
+export const deleteMemoryScope = (id) => api("/api/memory-scopes/" + encodeURIComponent(id), { method: "DELETE" });
+export const promoteMemory = (body) => api("/api/memory-scopes/promote", { method: "POST", body: JSON.stringify(body) });

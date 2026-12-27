@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   Activity, AlertTriangle, Bot, Check, Clock, Coins, Cpu, GitPullRequest, Hand, Play, Plus, RefreshCw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api } from "../api.js";
+import { api, listMemoryScopes, listTopologies, promoteMemory } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
@@ -54,7 +54,7 @@ function workerVisualStatus(s) {
   return "pending";
 }
 
-function NewMissionModal({ agents, onClose, onCreated }) {
+function NewMissionModal({ agents, initialTopologyId = "", onClose, onCreated }) {
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
   const [supervisorAgentId, setSupervisorAgentId] = useState(agents[0]?.id || "");
@@ -62,7 +62,21 @@ function NewMissionModal({ agents, onClose, onCreated }) {
   const [maxCycles, setMaxCycles] = useState("8");
   const [budgetCapUsd, setBudgetCapUsd] = useState("15");
   const [autonomyPolicy, setAutonomyPolicy] = useState("guardrailed");
+  const [topologyId, setTopologyId] = useState(initialTopologyId || "");
+  const [projectScopeId, setProjectScopeId] = useState("");
+  const [topologies, setTopologies] = useState([]);
+  const [projectScopes, setProjectScopes] = useState([]);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => { if (initialTopologyId) setTopologyId(initialTopologyId); }, [initialTopologyId]);
+  useEffect(() => {
+    listTopologies().then((r) => setTopologies(r.topologies || [])).catch(() => {});
+    listMemoryScopes().then((r) => {
+      const projects = (r.scopes || []).filter((s) => s.scopeType === "project");
+      setProjectScopes(projects);
+      setProjectScopeId((cur) => cur || projects.find((s) => s.id === "project-swarm-dashboard")?.id || projects[0]?.id || "");
+    }).catch(() => {});
+  }, []);
 
   const agentOptions = useMemo(() => [
     { value: "", label: "Auto-select supervisor" },
@@ -84,6 +98,8 @@ function NewMissionModal({ agents, onClose, onCreated }) {
           maxCycles: Math.max(1, Math.min(15, Number(maxCycles) || 8)),
           budgetCapUsd: Math.max(0.5, Number(budgetCapUsd) || 15),
           autonomyPolicy,
+          topologyId: topologyId || undefined,
+          projectScopeId: projectScopeId || undefined,
         }),
       });
       onCreated(res.mission);
@@ -133,6 +149,23 @@ function NewMissionModal({ agents, onClose, onCreated }) {
           <label className="pb-field">
             <span>Max Cycles (1–15)</span>
             <Input type="number" min="1" max="15" step="1" value={maxCycles} onChange={(e) => setMaxCycles(e.target.value)} />
+          </label>
+          <label className="pb-field">
+            <span>Topology</span>
+            <Select
+              ariaLabel="Topology"
+              value={topologyId}
+              onValueChange={setTopologyId}
+              options={[
+                { value: "", label: "No topology" },
+                ...topologies.map((t) => ({ value: t.id, label: t.name })),
+                ...(topologyId && !topologies.some((t) => t.id === topologyId) ? [{ value: topologyId, label: "Selected topology" }] : []),
+              ]}
+            />
+          </label>
+          <label className="pb-field">
+            <span>Project Memory</span>
+            <Select ariaLabel="Project memory" value={projectScopeId} onValueChange={setProjectScopeId} options={[{ value: "", label: "None" }, ...projectScopes.map((s) => ({ value: s.id, label: s.name }))]} />
           </label>
         </div>
 
@@ -410,6 +443,24 @@ function BlackboardPanel({ mission, onUpdated }) {
   const [section, setSection] = useState("findings");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [projectScopes, setProjectScopes] = useState([]);
+  useEffect(() => {
+    listMemoryScopes().then((r) => setProjectScopes((r.scopes || []).filter((s) => s.scopeType === "project"))).catch(() => {});
+  }, [mission.id]);
+  const promote = async (category, item) => {
+    const entry = typeof item === "string" ? item : (item?.text || "");
+    const targetScopeId = mission.projectScopeId || projectScopes[0]?.id;
+    if (!targetScopeId) {
+      pushToast({ ok: false, text: "Create a project memory scope first" });
+      return;
+    }
+    try {
+      await promoteMemory({ missionId: mission.id, category, text: entry, key: category, targetScopeId });
+      pushToast({ ok: true, text: "Promoted to project memory" });
+    } catch (err) {
+      pushToast({ ok: false, text: err.message });
+    }
+  };
   const submit = async (e) => {
     e?.preventDefault();
     if (!text.trim()) return;
@@ -439,7 +490,12 @@ function BlackboardPanel({ mission, onUpdated }) {
           <div key={key} className="msn-bb-section" data-bb-section={key}>
             <div className="mono text-[10px] uppercase tracking-wider text-white/50">{label} · {items.length}</div>
             <ul className="msn-bb-list">
-              {items.map((item, i) => <li key={i} className="mono text-[11.5px]">{typeof item === "string" ? item : JSON.stringify(item)}</li>)}
+              {items.map((item, i) => (
+                <li key={i} className="msn-bb-item mono text-[11.5px]">
+                  <span>{typeof item === "string" ? item : JSON.stringify(item)}</span>
+                  <button type="button" className="msn-promote" data-action="promote-project" onClick={() => promote(key, item)}>Promote → Project</button>
+                </li>
+              ))}
             </ul>
           </div>
         );
@@ -453,11 +509,12 @@ function BlackboardPanel({ mission, onUpdated }) {
   );
 }
 
-export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange }) {
+export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange, launchRequest = null }) {
   const [missions, setMissions] = useState([]);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [presetTopologyId, setPresetTopologyId] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedTab, setFeedTab] = useState("feed");
   const loaded = useRef(false);
@@ -472,6 +529,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   }, []);
 
   useEffect(() => { reload(); }, [reload]);
+  useEffect(() => {
+    if (!launchRequest?.nonce) return;
+    setPresetTopologyId(launchRequest.topologyId || "");
+    setNewOpen(true);
+  }, [launchRequest]);
 
   useEffect(() => {
     const active = missions.filter((m) => ACTIVE_STATUS.has(m.status)).length;
@@ -554,7 +616,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={13} strokeWidth={1.75} /></Button>
-          <Button variant="primary" size="md" onClick={() => setNewOpen(true)} data-action="new-mission">
+          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setNewOpen(true); }} data-action="new-mission">
             <Plus size={14} strokeWidth={2} /> New Mission
           </Button>
         </div>
@@ -586,7 +648,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
           <p className="text-[12px] text-white/55 max-w-md text-center">
             Give a high-level goal and budget cap. The Supervisor spawns parallel workers, steers stuck agents, runs review iterations, and escalates to you in Inbox &amp; Telegram before finishing.
           </p>
-          <Button variant="primary" size="md" onClick={() => setNewOpen(true)} data-action="new-mission-empty">
+          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setNewOpen(true); }} data-action="new-mission-empty">
             <Plus size={14} strokeWidth={2} /> Launch First Mission
           </Button>
         </Panel>
@@ -599,6 +661,16 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 <div className="mono text-[10px] text-white/45">
                   {shown.id} · mode: {shown.adapterMode} · {shown.requireHumanApproval ? "human gate on" : "auto-complete"}
                 </div>
+                {(shown.topologyName || (shown.memoryBadges || []).length > 0) && (
+                  <div className="msn-topo-badges">
+                    {shown.topologyName && <span className="msn-topo-badge" data-topology={shown.topologyId || ""}>{shown.topologyName}</span>}
+                    {(shown.memoryBadges || []).map((badge) => (
+                      <span key={badge.scopeId} className={"msn-topo-badge msn-topo-" + (badge.scopeType || "project")} data-scope={badge.scopeId}>
+                        {badge.label} <em>{badge.access}</em>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <PolicyPill policy={shown.autonomyPolicy} />
               {shown.summary && shown.status === "done" && (
@@ -698,6 +770,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       {newOpen && (
         <NewMissionModal
           agents={agents}
+          initialTopologyId={presetTopologyId}
           onClose={() => setNewOpen(false)}
           onCreated={(m) => {
             setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);

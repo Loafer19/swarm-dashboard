@@ -1,0 +1,433 @@
+// Swarm topology graphs: agent nodes, memory nodes, and control / peer / memory edges.
+// Four built-in presets are always present. Coordinates are top-left in a 900×460 view.
+// Agent boxes are 168×64 and memory boxes are 160×72 (keep the studio canvas in sync).
+import crypto from "node:crypto";
+import { readJson, writeJson } from "./data-dir.js";
+
+const FILE = "topologies.json";
+const SEED_AT = "2026-12-27T00:00:00.000Z";
+const SCOPE_TYPES = new Set(["global", "project", "mission", "domain", "private"]);
+const EDGE_KINDS = new Set(["control", "peer", "memory"]);
+
+export const TOPO_VIEW = { width: 900, height: 460 };
+export const NODE_BOX = { agent: { w: 168, h: 64 }, memory: { w: 160, h: 72 } };
+
+const nowIso = () => new Date().toISOString();
+const uid = (prefix) => prefix + "_" + crypto.randomBytes(4).toString("hex");
+const num = (v, fb) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n * 10) / 10 : fb;
+};
+
+function bad(message, status = 400) {
+  const e = new Error(message);
+  e.status = status;
+  throw e;
+}
+
+function copy(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function norm(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function agent(id, label, role, x, y) {
+  return { id, kind: "agent", label, role, x, y };
+}
+
+function memory(id, label, scopeType, x, y, scopeId) {
+  const node = { id, kind: "memory", label, scopeType, x, y };
+  if (scopeId) node.scopeId = scopeId;
+  return node;
+}
+
+function edge(id, from, to, kind, access) {
+  const e = { id, from, to, kind };
+  if (kind === "memory") e.access = access === "RW" ? "RW" : "R";
+  return e;
+}
+
+function preset(id, name, description, nodes, edges) {
+  return {
+    id,
+    name,
+    description,
+    builtin: true,
+    nodes,
+    edges,
+    createdAt: SEED_AT,
+    updatedAt: SEED_AT,
+  };
+}
+
+export function presetTopologies() {
+  return [
+    preset(
+      "preset-hub-spoke",
+      "Hub & Spoke",
+      "Supervisor directs a worker pool. Global memory is read-only, project memory is read/write for the supervisor, and the mission blackboard is shared.",
+      [
+        memory("mem-global", "Global Memory", "global", 24, 28),
+        memory("mem-project", "Project Memory", "project", 370, 28),
+        memory("mem-mission", "Mission Blackboard", "mission", 716, 28),
+        agent("agent-supervisor", "Supervisor", "supervisor", 366, 176),
+        agent("agent-workers", "Worker Pool", "worker", 366, 332),
+      ],
+      [
+        edge("e-control", "agent-supervisor", "agent-workers", "control"),
+        edge("e-sup-global", "agent-supervisor", "mem-global", "memory", "R"),
+        edge("e-sup-project", "agent-supervisor", "mem-project", "memory", "RW"),
+        edge("e-sup-mission", "agent-supervisor", "mem-mission", "memory", "RW"),
+        edge("e-pool-global", "agent-workers", "mem-global", "memory", "R"),
+        edge("e-pool-project", "agent-workers", "mem-project", "memory", "R"),
+        edge("e-pool-mission", "agent-workers", "mem-mission", "memory", "RW"),
+      ],
+    ),
+    preset(
+      "preset-hierarchy",
+      "Hierarchy (Tree)",
+      "Architect directs backend and frontend leads, who direct workers. Each branch has a domain memory plus shared project and mission memory.",
+      [
+        agent("agent-architect", "Architect", "architect", 366, 16),
+        agent("agent-be-lead", "Backend Lead", "lead", 8, 156),
+        agent("agent-fe-lead", "Frontend Lead", "lead", 724, 156),
+        memory("mem-project", "Project Memory", "project", 370, 152),
+        memory("mem-domain-be", "QA & Review", "domain", 8, 248, "domain-qa"),
+        memory("mem-domain-fe", "UI / Design System", "domain", 724, 248, "domain-ui"),
+        agent("agent-be-workers", "Backend Workers", "worker", 8, 348),
+        agent("agent-fe-workers", "Frontend Workers", "worker", 724, 348),
+        memory("mem-mission", "Mission Blackboard", "mission", 370, 344),
+      ],
+      [
+        edge("e-arch-be", "agent-architect", "agent-be-lead", "control"),
+        edge("e-arch-fe", "agent-architect", "agent-fe-lead", "control"),
+        edge("e-be-workers", "agent-be-lead", "agent-be-workers", "control"),
+        edge("e-fe-workers", "agent-fe-lead", "agent-fe-workers", "control"),
+        edge("e-arch-project", "agent-architect", "mem-project", "memory", "RW"),
+        edge("e-arch-mission", "agent-architect", "mem-mission", "memory", "R"),
+        edge("e-be-domain", "agent-be-lead", "mem-domain-be", "memory", "RW"),
+        edge("e-be-project", "agent-be-lead", "mem-project", "memory", "R"),
+        edge("e-be-mission", "agent-be-lead", "mem-mission", "memory", "R"),
+        edge("e-fe-domain", "agent-fe-lead", "mem-domain-fe", "memory", "RW"),
+        edge("e-fe-project", "agent-fe-lead", "mem-project", "memory", "R"),
+        edge("e-fe-mission", "agent-fe-lead", "mem-mission", "memory", "R"),
+        edge("e-bew-domain", "agent-be-workers", "mem-domain-be", "memory", "R"),
+        edge("e-bew-project", "agent-be-workers", "mem-project", "memory", "R"),
+        edge("e-bew-mission", "agent-be-workers", "mem-mission", "memory", "RW"),
+        edge("e-few-domain", "agent-fe-workers", "mem-domain-fe", "memory", "R"),
+        edge("e-few-project", "agent-fe-workers", "mem-project", "memory", "R"),
+        edge("e-few-mission", "agent-fe-workers", "mem-mission", "memory", "RW"),
+      ],
+    ),
+    preset(
+      "preset-mesh-pair",
+      "Mesh / Pair",
+      "Coder, reviewer, and QA share peer channels. A watchdog observes from the side. Mission blackboard is read/write and project memory is read-only.",
+      [
+        agent("agent-coder", "Coder", "coder", 240, 28),
+        agent("agent-reviewer", "Reviewer", "reviewer", 520, 28),
+        agent("agent-watchdog", "Watchdog", "watchdog", 24, 176),
+        agent("agent-qa", "QA", "qa", 380, 176),
+        memory("mem-project", "Project Memory", "project", 200, 340),
+        memory("mem-mission", "Mission Blackboard", "mission", 540, 340),
+      ],
+      [
+        edge("e-peer-cr", "agent-coder", "agent-reviewer", "peer"),
+        edge("e-peer-rq", "agent-reviewer", "agent-qa", "peer"),
+        edge("e-peer-cq", "agent-coder", "agent-qa", "peer"),
+        edge("e-watch-c", "agent-watchdog", "agent-coder", "control"),
+        edge("e-watch-r", "agent-watchdog", "agent-reviewer", "control"),
+        edge("e-watch-q", "agent-watchdog", "agent-qa", "control"),
+        edge("e-coder-project", "agent-coder", "mem-project", "memory", "R"),
+        edge("e-review-project", "agent-reviewer", "mem-project", "memory", "R"),
+        edge("e-qa-project", "agent-qa", "mem-project", "memory", "R"),
+        edge("e-watch-project", "agent-watchdog", "mem-project", "memory", "R"),
+        edge("e-coder-mission", "agent-coder", "mem-mission", "memory", "RW"),
+        edge("e-review-mission", "agent-reviewer", "mem-mission", "memory", "RW"),
+        edge("e-qa-mission", "agent-qa", "mem-mission", "memory", "RW"),
+        edge("e-watch-mission", "agent-watchdog", "mem-mission", "memory", "R"),
+      ],
+    ),
+    preset(
+      "preset-pipeline-bus",
+      "Pipeline + Memory Bus",
+      "Planner, builders, and verifier form a control chain and share a mission blackboard plus project memory instead of passing long prompts.",
+      [
+        agent("agent-planner", "Planner", "planner", 28, 56),
+        agent("agent-builders", "Builders", "worker", 366, 56),
+        agent("agent-verifier", "Verifier", "qa", 704, 56),
+        memory("mem-mission", "Mission Blackboard", "mission", 196, 292),
+        memory("mem-project", "Project Memory", "project", 544, 292),
+      ],
+      [
+        edge("e-plan-build", "agent-planner", "agent-builders", "control"),
+        edge("e-build-ver", "agent-builders", "agent-verifier", "control"),
+        edge("e-plan-mission", "agent-planner", "mem-mission", "memory", "RW"),
+        edge("e-build-mission", "agent-builders", "mem-mission", "memory", "RW"),
+        edge("e-ver-mission", "agent-verifier", "mem-mission", "memory", "RW"),
+        edge("e-plan-project", "agent-planner", "mem-project", "memory", "RW"),
+        edge("e-build-project", "agent-builders", "mem-project", "memory", "RW"),
+        edge("e-ver-project", "agent-verifier", "mem-project", "memory", "RW"),
+      ],
+    ),
+  ];
+}
+
+function cleanNode(raw, index) {
+  if (!raw || typeof raw !== "object") return null;
+  const kind = raw.kind === "memory" ? "memory" : raw.kind === "agent" ? "agent" : null;
+  if (!kind) return null;
+  const id = String(raw.id || (kind === "memory" ? "mem_" : "agent_") + (index + 1)).slice(0, 80);
+  const node = {
+    id,
+    kind,
+    label: String(raw.label || (kind === "agent" ? "Agent" : "Memory")).trim().slice(0, 80) || (kind === "agent" ? "Agent" : "Memory"),
+    x: num(raw.x, 40),
+    y: num(raw.y, 40),
+  };
+  if (kind === "agent") {
+    node.role = String(raw.role || "worker").trim().slice(0, 40) || "worker";
+    if (raw.agentId) node.agentId = String(raw.agentId).slice(0, 80);
+  } else {
+    node.scopeType = SCOPE_TYPES.has(raw.scopeType) ? raw.scopeType : "project";
+    if (raw.scopeId) node.scopeId = String(raw.scopeId).slice(0, 80);
+  }
+  return node;
+}
+
+function cleanGraph(payload = {}) {
+  const seen = new Set();
+  const nodes = [];
+  for (const raw of Array.isArray(payload.nodes) ? payload.nodes : []) {
+    const node = cleanNode(raw, nodes.length);
+    if (!node || seen.has(node.id)) continue;
+    seen.add(node.id);
+    nodes.push(node);
+  }
+  const edges = [];
+  const edgeIds = new Set();
+  for (const raw of Array.isArray(payload.edges) ? payload.edges : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const kind = EDGE_KINDS.has(raw.kind) ? raw.kind : null;
+    if (!kind) continue;
+    const from = nodes.find((n) => n.id === raw.from);
+    const to = nodes.find((n) => n.id === raw.to);
+    if (!from || !to || from.id === to.id) continue;
+    const memorySide = from.kind === "memory" || to.kind === "memory";
+    if (kind === "memory" && !memorySide) continue;
+    if (kind !== "memory" && memorySide) continue;
+    if (kind === "memory" && from.kind === "memory" && to.kind === "memory") continue;
+    let id = String(raw.id || uid("e")).slice(0, 80);
+    if (edgeIds.has(id)) id = uid("e");
+    edgeIds.add(id);
+    const e = { id, from: from.id, to: to.id, kind };
+    if (kind === "memory") e.access = String(raw.access || "R").toUpperCase() === "RW" ? "RW" : "R";
+    edges.push(e);
+  }
+  return { nodes, edges };
+}
+
+function normalizeTopo(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || uid("topo")).slice(0, 80);
+  const graph = cleanGraph(raw);
+  return {
+    id,
+    name: String(raw.name || "Topology").trim().slice(0, 80) || "Topology",
+    description: String(raw.description || "").slice(0, 400),
+    builtin: raw.builtin === true || id.startsWith("preset-"),
+    nodes: graph.nodes,
+    edges: graph.edges,
+    createdAt: raw.createdAt || nowIso(),
+    updatedAt: raw.updatedAt || raw.createdAt || nowIso(),
+  };
+}
+
+export function resolveScopeId(memoryNode, missionCtx = {}) {
+  if (!memoryNode || memoryNode.kind !== "memory") return null;
+  if (memoryNode.scopeType === "global") return "global";
+  if (memoryNode.scopeType === "mission") return "mission";
+  if (memoryNode.scopeType === "project") return memoryNode.scopeId || missionCtx.projectScopeId || null;
+  return memoryNode.scopeId || null;
+}
+
+export function resolveAgentNode(topology, actor = {}) {
+  const nodes = (topology?.nodes || []).filter((n) => n.kind === "agent");
+  if (!nodes.length) return null;
+  const id = actor.nodeId || actor.id || null;
+  if (id) {
+    const hit = nodes.find((n) => n.id === id);
+    if (hit) return hit;
+  }
+  const role = norm(actor.role);
+  const label = norm(actor.label);
+  if (role) {
+    const hit = nodes.find((n) => norm(n.role) === role || norm(n.label) === role);
+    if (hit) return hit;
+  }
+  if (label) {
+    const hit = nodes.find((n) => norm(n.label) === label || norm(n.role) === label);
+    if (hit) return hit;
+  }
+  const supervisorish = actor.kind === "supervisor" || role === "supervisor" || (!role && /supervisor|architect|planner/.test(label));
+  if (supervisorish) {
+    const hit = nodes.find((n) => /supervisor|architect|planner/.test(norm(n.role) + " " + norm(n.label)));
+    if (hit) return hit;
+  }
+  if (actor.kind === "worker" || /coder|reviewer|qa|researcher|worker|builder/.test(role)) {
+    const exact = role ? nodes.find((n) => norm(n.role) === role || norm(n.label).includes(role)) : null;
+    if (exact) return exact;
+    const generic = nodes.find((n) => /worker|pool|builder/.test(norm(n.role) + " " + norm(n.label)));
+    if (generic) return generic;
+  }
+  return null;
+}
+
+export function describeNodeLinks(topology, node, missionCtx = {}) {
+  if (!topology || !node) return { node: node || null, controls: [], peers: [], memories: [] };
+  const byId = new Map((topology.nodes || []).map((n) => [n.id, n]));
+  const controls = [];
+  const peers = [];
+  const memories = [];
+  for (const e of topology.edges || []) {
+    const touches = e.from === node.id || e.to === node.id;
+    if (!touches) continue;
+    if (e.kind === "control") {
+      const a = byId.get(e.from);
+      const b = byId.get(e.to);
+      if (a && b) controls.push({ fromLabel: a.label, toLabel: b.label, from: a.id, to: b.id });
+    } else if (e.kind === "peer") {
+      const other = byId.get(e.from === node.id ? e.to : e.from);
+      if (other) peers.push({ aLabel: node.label, bLabel: other.label, from: e.from, to: e.to });
+    } else if (e.kind === "memory") {
+      const other = byId.get(e.from === node.id ? e.to : e.from);
+      const mem = other?.kind === "memory" ? other : null;
+      if (!mem) continue;
+      const scopeId = resolveScopeId(mem, missionCtx);
+      if (!scopeId) continue;
+      const access = e.access === "RW" ? "RW" : "R";
+      const prev = memories.find((x) => x.scopeId === scopeId);
+      if (prev) {
+        if (access === "RW") prev.access = "RW";
+        continue;
+      }
+      memories.push({ scopeId, scopeType: mem.scopeType, access, label: mem.label, nodeId: mem.id });
+    }
+  }
+  return { node, controls, peers, memories };
+}
+
+export function createTopologies() {
+  let topologies = null;
+
+  function load() {
+    if (topologies) return topologies;
+    const raw = readJson(FILE, null);
+    const stored = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.topologies) ? raw.topologies : null);
+    if (!stored) {
+      topologies = presetTopologies();
+      save();
+      return topologies;
+    }
+    topologies = stored.map(normalizeTopo).filter(Boolean);
+    let changed = false;
+    for (const p of presetTopologies()) {
+      if (!topologies.some((t) => t.id === p.id)) {
+        topologies.push(p);
+        changed = true;
+      }
+    }
+    if (changed) save();
+    return topologies;
+  }
+
+  function save() {
+    writeJson(FILE, { version: 1, topologies: topologies || [] });
+  }
+
+  function find(id) {
+    const t = load().find((x) => x.id === id);
+    if (!t) bad("topology not found", 404);
+    return t;
+  }
+
+  function list() {
+    return load().map(copy);
+  }
+
+  function get(id) {
+    return copy(find(id));
+  }
+
+  function create(payload = {}) {
+    const name = String(payload.name || "").trim().slice(0, 80);
+    if (!name) bad("name is required");
+    const graph = cleanGraph(payload);
+    const t = {
+      id: payload.id ? String(payload.id).slice(0, 80) : uid("topo"),
+      name,
+      description: String(payload.description || "").slice(0, 400),
+      builtin: false,
+      nodes: graph.nodes,
+      edges: graph.edges,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    if (load().some((x) => x.id === t.id)) bad("topology id already exists", 409);
+    load().push(t);
+    save();
+    return copy(t);
+  }
+
+  function update(id, patch = {}) {
+    const t = find(id);
+    if (patch.name != null) {
+      const name = String(patch.name).trim().slice(0, 80);
+      if (!name) bad("name is required");
+      t.name = name;
+    }
+    if (patch.description != null) t.description = String(patch.description).slice(0, 400);
+    if (patch.nodes || patch.edges) {
+      const graph = cleanGraph({
+        nodes: patch.nodes || t.nodes,
+        edges: patch.edges || t.edges,
+      });
+      t.nodes = graph.nodes;
+      t.edges = graph.edges;
+    }
+    t.updatedAt = nowIso();
+    save();
+    return copy(t);
+  }
+
+  function remove(id) {
+    const all = load();
+    const t = all.find((x) => x.id === id);
+    if (!t) bad("topology not found", 404);
+    if (t.builtin) bad("built-in topology cannot be deleted");
+    topologies = all.filter((x) => x.id !== id);
+    save();
+    return { deleted: id };
+  }
+
+  function clone(id) {
+    const src = find(id);
+    const t = {
+      id: uid("topo"),
+      name: ("Copy of " + src.name).slice(0, 80),
+      description: src.description || "",
+      builtin: false,
+      nodes: copy(src.nodes),
+      edges: copy(src.edges),
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    load().push(t);
+    save();
+    return copy(t);
+  }
+
+  return { list, get, create, update, remove, clone };
+}

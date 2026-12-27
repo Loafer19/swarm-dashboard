@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
 } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import MissionsPanel from "../features/MissionsPanel.jsx";
+import TopologyStudio from "../features/TopologyStudio.jsx";
 import { onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
@@ -769,8 +770,9 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 
 // ---------------- View ----------------
 export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", initialMissionId = null }) {
-  const [tab, setTab] = useState(initialTab === "missions" ? "missions" : "dag");
+  const [tab, setTab] = useState(initialTab === "missions" ? "missions" : initialTab === "topology" ? "topology" : "dag");
   const [activeMissionsCount, setActiveMissionsCount] = useState(0);
+  const [missionLaunch, setMissionLaunch] = useState(null);
   const [playbooks, setPlaybooks] = useState([]);
   const [runs, setRuns] = useState([]);
   const [mode, setMode] = useState(null);
@@ -900,12 +902,17 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
                   <Cpu size={12} strokeWidth={1.75} /> Supervisor Missions
                   {activeMissionsCount > 0 && <span className="pb-seg-badge mono">{activeMissionsCount}</span>}
                 </button>
+                <button type="button" role="tab" aria-selected={tab === "topology"} className={"pb-seg-btn" + (tab === "topology" ? " pb-seg-on" : "")} onClick={() => setTab("topology")} data-tab="topology">
+                  <Waypoints size={12} strokeWidth={1.75} /> Topology Studio
+                </button>
               </div>
             </div>
             <div className="mono text-[11px] text-white/55 mt-1">
               {tab === "dag"
                 ? "DAG pipelines with parallel branches, dynamic fan-out, budget caps, and approve gates"
-                : "Active Supervisor orchestrator loop: observe → decide → act across dynamic workers"}
+                : tab === "topology"
+                  ? "Design agent graphs, memory links, and which scopes a mission can read or write"
+                  : "Active Supervisor orchestrator loop: observe → decide → act across dynamic workers"}
               {mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip live") : ""}
             </div>
           </div>
@@ -914,7 +921,9 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
           )}
         </div>
         {tab === "missions" ? (
-          <MissionsPanel state={state} container={container} initialMissionId={initialMissionId} onActiveCountChange={setActiveMissionsCount} />
+          <MissionsPanel state={state} container={container} initialMissionId={initialMissionId} onActiveCountChange={setActiveMissionsCount} launchRequest={missionLaunch} />
+        ) : tab === "topology" ? (
+          <TopologyStudio onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setTab("missions"); }} />
         ) : (<>
 
         <div className="pb-grid">
