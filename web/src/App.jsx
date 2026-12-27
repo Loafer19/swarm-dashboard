@@ -14,6 +14,7 @@ import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
 import { api } from "./api.js";
 import { subscribeToast } from "./toast.js";
+import { emitWsMessage } from "./wsBus.js";
 import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
@@ -212,6 +213,7 @@ export default function App() {
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data);
         if (m.type === "state") setState(m.state);
+        emitWsMessage(m);
         if (m.type === "logs") setLogs((prev) => {
           const seen = new Set(prev.map((l) => l.runId + ":" + l.seq));
           const add = m.logs.filter((l) => !seen.has(l.runId + ":" + l.seq));
@@ -286,17 +288,26 @@ export default function App() {
     if (!state) return;
     const ids = new Set();
     for (const a of attention.approvals || []) ids.add("approval:" + a.id);
+    for (const g of attention.playbookGates || []) ids.add("gate:" + g.id);
     for (const r of attention.failedRuns || []) ids.add("run:" + r.id);
+    for (const r of attention.stuckRuns || []) ids.add("stuck:" + r.id);
     if (seenRef.current == null) { seenRef.current = ids; return; }
     if (notifyOn && typeof Notification !== "undefined" && Notification.permission === "granted") {
       let fired = 0;
       for (const id of ids) {
         if (seenRef.current.has(id) || fired >= 3) continue;
-        const title = id.startsWith("approval:") ? "Approval pending" : "Run failed";
+        const title = id.startsWith("approval:") ? "Approval pending" : id.startsWith("gate:") ? "Playbook gate waiting" : id.startsWith("stuck:") ? "Run stuck" : "Run failed";
         let body = id;
         if (id.startsWith("approval:")) {
           const a = attention.approvals.find((x) => "approval:" + x.id === id);
           body = a?.payload?.summary || a?.type || "New approval";
+        } else if (id.startsWith("gate:")) {
+          const g = (attention.playbookGates || []).find((x) => "gate:" + x.id === id);
+          body = (g?.playbookName || "Playbook") + (g?.stepLabel ? " · " + g.stepLabel : "") + " is waiting for your approval";
+        } else if (id.startsWith("stuck:")) {
+          const r = (attention.stuckRuns || []).find((x) => "stuck:" + x.id === id);
+          const name = state.agents.find((a) => a.id === r?.agentId)?.name || "Agent";
+          body = name + (r?.issueIdentifier ? " · " + r.issueIdentifier : "") + (r?.stuckMinutes ? " · silent " + r.stuckMinutes + "m" : "");
         } else {
           const r = attention.failedRuns.find((x) => "run:" + x.id === id);
           const name = state.agents.find((a) => a.id === r?.agentId)?.name || "Agent";
@@ -359,7 +370,7 @@ export default function App() {
             <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass bg-transparent" />
           </div>
 
-          <div className="ml-auto flex items-center gap-1.5 min-w-0 overflow-x-auto scroll-thin">
+          <div className="header-actions ml-auto flex items-center justify-end gap-1.5 min-w-0 flex-wrap">
             {(state?.mode === "demo" || state?.demo) && <SandboxMenu />}
             <Button variant="primary" size="md" onClick={() => setTaskOpen(true)}><Plus size={14} strokeWidth={1.75} /> <span className="hidden min-[420px]:inline">New </span>Task</Button>
             <Hint content="Command palette (Ctrl+K or ⌘K)">
@@ -406,7 +417,7 @@ export default function App() {
               </Hint>
             </div>
           </div>
-          <div className="glass p-0.5 flex gap-0.5 min-w-0 flex-1 overflow-x-auto scroll-thin" role="tablist" aria-label="Views">
+          <div className="view-tabs glass p-0.5 flex gap-0.5 min-w-0 flex-1 overflow-x-auto scroll-thin max-sm:flex-wrap max-sm:overflow-visible" role="tablist" aria-label="Views">
             {MODES.map((m) => {
               const Icon = m.icon;
               return (
@@ -466,7 +477,7 @@ export default function App() {
           : mode === "timeline" ? <TimelineView {...props} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} />
           : <AnalyticsView state={view} />}
-        {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} />}
+        {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
         {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} />}
       </main>

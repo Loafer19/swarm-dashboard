@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Radio } from "lucide-react";
 import { api } from "../api.js";
 import LiveConsole from "./LiveConsole.jsx";
+import { onWsMessage } from "../wsBus.js";
 
 const STEP_ACTIVE = new Set(["running", "starting"]);
 
@@ -49,13 +50,8 @@ export default function StepActivity({ run, stepIndex, agents, runs }) {
   const pcRunId = data?.mode === "paperclip" ? data?.step?.runId : null;
   useEffect(() => {
     if (!pcRunId) return undefined;
-    const proto = location.protocol === "https:" ? "wss" : "ws";
     let closed = false;
-    let ws;
-    try { ws = new WebSocket(proto + "://" + location.host + "/ws"); } catch { return undefined; }
-    ws.onmessage = (ev) => {
-      let m;
-      try { m = JSON.parse(ev.data); } catch { return; }
+    const off = onWsMessage((m) => {
       if (closed || m.type !== "logs" || !Array.isArray(m.logs)) return;
       const add = m.logs.filter((l) => l.runId === pcRunId);
       if (!add.length) return;
@@ -65,8 +61,8 @@ export default function StepActivity({ run, stepIndex, agents, runs }) {
         const fresh = add.filter((l) => !seen.has(l.runId + ":" + l.seq));
         return fresh.length ? { ...prev, logs: [...(prev.logs || []), ...fresh] } : prev;
       });
-    };
-    return () => { closed = true; try { ws.close(); } catch {} };
+    });
+    return () => { closed = true; off(); };
   }, [pcRunId]);
 
   const logs = data?.logs || [];

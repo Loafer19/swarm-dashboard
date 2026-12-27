@@ -313,7 +313,7 @@ export function createPlaybooks({ memory, refresh }) {
 
   function stopTimerIfIdle() {
     if (!timer) return;
-    if (loadRuns().some((r) => r.status === "running")) return;
+    if (loadRuns().some((r) => r.status === "running" || (r.cancelWatchUntil && Date.now() <= r.cancelWatchUntil))) return;
     clearInterval(timer);
     timer = null;
   }
@@ -338,15 +338,73 @@ export function createPlaybooks({ memory, refresh }) {
     broadcast(run);
   }
 
+  // ---------- cancelling Paperclip runs behind a step ----------
+  const CANCEL_WATCH_MS = 15 * 60 * 1000;
+  const cancelledPcRuns = new Set();
+
+  function cancelPcRun(id) {
+    if (!id || cancelledPcRuns.has(id)) return;
+    cancelledPcRuns.add(id);
+    pc("POST", "/heartbeat-runs/" + id + "/cancel", {}).catch(() => { cancelledPcRuns.delete(id); });
+  }
+
+  // Paperclip runs that belong to this step: the resolved runId, or runs on the step's issue
+  // (or, before the issue id is known, runs of the step's agent started after dispatch).
+  function matchingPcRuns(s) {
+    const all = memory.state?.runs || [];
+    if (memory.state?.source === "demo") return [];
+    const since = new Date(s.dispatchedAt || s.startedAt || 0).getTime() - 5000;
+    return all.filter((r) => {
+      if (s.runId && r.id === s.runId) return true;
+      if (!PAPERCLIP_ACTIVE.has(r.status)) return false;
+      if (s.issueId) return r.issueId === s.issueId;
+      if (s.agentId && r.agentId === s.agentId && !s.issueId && s.status !== "pending") {
+        return new Date(r.createdAt || r.startedAt || 0).getTime() >= since && /playbook/i.test(String(r.issueTitle || ""));
+      }
+      return false;
+    });
+  }
+
+  // Cancel whatever Paperclip run is behind step s. If the runId is not known yet, look it up,
+  // and keep watching for a late-arriving run so it gets cancelled as soon as it appears.
+  function cancelStepRuns(run, s) {
+    if (!s || run.mode !== "paperclip") return;
+    if (s.runId) cancelPcRun(s.runId);
+    for (const r of matchingPcRuns(s)) if (PAPERCLIP_ACTIVE.has(r.status)) cancelPcRun(r.id);
+    s.cancelRequested = true;
+    run.cancelWatchUntil = Date.now() + CANCEL_WATCH_MS;
+    ensureTimer();
+  }
+
+  function sweepCancelled() {
+    const now = Date.now();
+    for (const run of loadRuns()) {
+      if (!run.cancelWatchUntil) continue;
+      if (ACTIVE_RUN.has(run.status) || now > run.cancelWatchUntil) {
+        if (now > run.cancelWatchUntil) { run.cancelWatchUntil = null; saveRuns(); }
+        continue;
+      }
+      if (run.mode !== "paperclip") continue;
+      for (const s of run.steps) {
+        if (!s.cancelRequested) continue;
+        for (const r of matchingPcRuns(s)) {
+          if (PAPERCLIP_ACTIVE.has(r.status)) {
+            if (!s.runId) s.runId = r.id;
+            cancelPcRun(r.id);
+          }
+        }
+      }
+    }
+  }
+
   function checkBudget(run) {
     if (!run.budgetCapUsd || run.budgetCapUsd <= 0) return false;
     const cost = run.steps.reduce((a, s) => a + (s.costUsd || 0), 0);
     if (cost <= run.budgetCapUsd) return false;
     const s = currentStep(run);
-    if (s && run.mode === "paperclip" && s.runId) {
-      pc("POST", "/heartbeat-runs/" + s.runId + "/cancel", {}).catch(() => {});
-    }
+    const wasActive = Boolean(s && ["running", "starting"].includes(s.status));
     finishRun(run, "budget_stopped", "Budget cap " + usd(run.budgetCapUsd) + " exceeded (" + usd(cost) + ")");
+    if (wasActive) cancelStepRuns(run, s);
     telegram("<b>PLAYBOOK BUDGET STOP</b> · " + esc(run.playbookName) + "\n" + esc(run.task).slice(0, 300)
       + "\nSpent " + usd(cost) + " > cap $" + Number(run.budgetCapUsd).toFixed(2) + (s ? "\nStopped at step " + esc(s.label) : ""));
     return true;
@@ -436,6 +494,14 @@ export function createPlaybooks({ memory, refresh }) {
     s.issueId = issue.id;
     s.issueIdentifier = issue.identifier || null;
     s.dispatchedAt = nowIso();
+    if (!ACTIVE_RUN.has(run.status)) {
+      // The playbook was stopped before Paperclip returned the issue: cancel whatever starts for it.
+      s.cancelRequested = true;
+      run.cancelWatchUntil = Date.now() + CANCEL_WATCH_MS;
+      cancelStepRuns(run, s);
+      saveRuns();
+      return;
+    }
     try {
       await pc("POST", "/agents/" + s.agentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm playbook: " + run.playbookName + " / " + s.label, payload: { issueId: issue.id } });
     } catch (e) {
@@ -580,6 +646,7 @@ export function createPlaybooks({ memory, refresh }) {
     if (ticking) return;
     ticking = true;
     try {
+      try { sweepCancelled(); } catch (e) { console.warn("playbooks cancel sweep: " + (e.message || e)); }
       for (const run of loadRuns()) {
         if (run.status !== "running") continue;
         if (run.mode === "demo") tickDemo(run);
@@ -721,10 +788,11 @@ export function createPlaybooks({ memory, refresh }) {
     const run = findRun(runId);
     if (!ACTIVE_RUN.has(run.status)) throw bad("run is not active", 409);
     const s = currentStep(run);
-    if (s && run.mode === "paperclip" && s.runId && ["running", "starting"].includes(s.status)) {
-      pc("POST", "/heartbeat-runs/" + s.runId + "/cancel", {}).catch(() => {});
-    }
+    const wasActive = Boolean(s && ["running", "starting"].includes(s.status));
     finishRun(run, "stopped", "Stopped by user");
+    // Works even when the step's Paperclip runId has not been resolved yet.
+    if (wasActive) cancelStepRuns(run, s);
+    saveRuns();
     return decorate(run);
   }
 
@@ -782,6 +850,28 @@ export function createPlaybooks({ memory, refresh }) {
     };
   }
 
+  function pendingGates() {
+    return loadRuns().filter((r) => r.status === "waiting_approval").map((r) => {
+      const idx = r.currentStepIndex;
+      const s = r.steps[idx] || {};
+      return {
+        id: r.id,
+        playbookId: r.playbookId,
+        playbookName: r.playbookName,
+        task: r.task,
+        stepIndex: idx,
+        stepCount: r.steps.length,
+        stepLabel: s.label || "step",
+        reason: s.gateReason || r.gate?.reason || "manual",
+        agentId: s.agentId || null,
+        agentName: s.agentName || null,
+        since: r.gate?.since || s.startedAt || r.startedAt,
+        costUsd: Math.round(r.steps.reduce((a, x) => a + (x.costUsd || 0), 0) * 10000) / 10000,
+        budgetCapUsd: r.budgetCapUsd ?? null,
+      };
+    });
+  }
+
   function listRuns(limit = 50) {
     return { runs: loadRuns().slice(0, limit).map(decorate), mode: mode() };
   }
@@ -789,8 +879,8 @@ export function createPlaybooks({ memory, refresh }) {
   function boot() {
     loadPlaybooks();
     loadRuns();
-    if (runs.some((r) => r.status === "running")) ensureTimer();
+    if (runs.some((r) => r.status === "running" || (r.cancelWatchUntil && Date.now() <= r.cancelWatchUntil))) ensureTimer();
   }
 
-  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, stepLogs, boot, mode };
+  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, stepLogs, boot, mode, pendingGates };
 }

@@ -31,6 +31,33 @@ export function safeTelegramError(err) {
   return String(err?.message || err || "telegram error").replace(/bot[^/\s]+/gi, "bot<redacted>").slice(0, 300);
 }
 
+const PAGE_SIZE = 8;
+
+// Telegram replies show time in Kyiv (EET/EEST), not UTC.
+export function kyivTime(t = new Date()) {
+  const d = t instanceof Date ? t : new Date(t);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", hour12: false, timeZoneName: "short" }).formatToParts(d);
+  const get = (k) => parts.find((x) => x.type === k)?.value || "";
+  const zone = get("timeZoneName").replace("GMT+2", "EET").replace("GMT+3", "EEST");
+  return get("hour") + ":" + get("minute") + (zone ? " " + zone : "");
+}
+
+export function kyivDateTime(t) {
+  if (!t) return "";
+  const d = new Date(t);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Kyiv", day: "2-digit", month: "short" }).format(d);
+  return day + " " + kyivTime(d);
+}
+
+function pageOf(arg, total) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const n = Math.floor(Number(arg));
+  const page = Number.isFinite(n) && n >= 1 ? Math.min(n, pages) : 1;
+  return { page, pages, start: (page - 1) * PAGE_SIZE };
+}
+
 function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -293,7 +320,30 @@ export function createTelegram({ getState, exec, playbooks }) {
   }
 
   function navRow() {
-    return [btn("Agents", "nav:agents"), btn("Approvals", "nav:approvals"), btn("Refresh", "nav:status")];
+    return [btn("Agents", "nav:agents"), btn("Approvals", "nav:approvals"), btn("Playbooks", "nav:playbooks"), btn("Refresh", "nav:status")];
+  }
+
+  function pagerRow(kind, page, pages) {
+    if (pages <= 1) return null;
+    const row = [];
+    if (page > 1) row.push(btn("‹ Prev", "nav:" + kind + ":" + (page - 1)));
+    row.push(btn(page + " / " + pages, "noop"));
+    if (page < pages) row.push(btn("Next ›", "nav:" + kind + ":" + (page + 1)));
+    return row;
+  }
+
+  function gatesOf(state) {
+    return state?.attention?.playbookGates || [];
+  }
+
+  function gateLine(g, i) {
+    return (i + 1) + ". <b>" + esc(g.playbookName) + "</b> · step " + (g.stepIndex + 1) + "/" + g.stepCount + " " + esc(g.stepLabel)
+      + (g.reason === "push" ? " (approve before push)" : "")
+      + "\n   " + esc(short(g.task, 120)) + (g.since ? " · waiting since " + esc(kyivTime(g.since)) : "");
+  }
+
+  function gateButtons(g, label) {
+    return [btn("Approve " + label, "pb:approve:" + g.id), btn("Reject " + label, "pb:reject:" + g.id)];
   }
 
   function openRow() {
@@ -304,48 +354,107 @@ export function createTelegram({ getState, exec, playbooks }) {
     const k = state?.kpis || {};
     const stuck = state?.attention?.stuckRuns?.length || 0;
     const failed = state?.attention?.failedRuns?.length || 0;
+    const gates = state?.attention?.playbookGates?.length || 0;
     const lines = [
       "<b>" + esc(state?.company?.name || "Swarm") + "</b> · " + esc(state?.mode || "unknown"),
       "Agents " + (k.agents ?? 0) + " · running " + (k.running ?? 0) + " · stuck " + stuck + (failed ? " · failed " + failed : ""),
-      "Open issues " + (k.issuesOpen ?? 0) + " · approvals " + (k.pendingApprovals ?? 0),
+      "Open issues " + (k.issuesOpen ?? 0) + " · approvals " + (k.pendingApprovals ?? 0) + (gates ? " · playbook gates " + gates : ""),
     ];
     if (state?.analytics) lines.push("Spend today $" + ((state.analytics.todayCostCents || 0) / 100).toFixed(2));
-    lines.push("<i>Updated " + new Date().toISOString().slice(11, 16) + " UTC</i>");
+    lines.push("<i>Updated " + kyivTime(state?.generatedAt ? new Date(state.generatedAt) : new Date()) + "</i>");
     return lines.join("\n");
   }
 
   function statusPanel(state) {
-    return { text: summaryText(state), rows: [navRow(), openRow()] };
+    const gates = gatesOf(state);
+    let text = summaryText(state);
+    if (gates.length) {
+      text += "\n\n<b>Playbook gates waiting</b>\n" + gates.slice(0, 5).map((g, i) => esc(g.playbookName) + " · step " + (g.stepIndex + 1) + "/" + g.stepCount + " " + esc(g.stepLabel)).join("\n");
+      if (gates.length > 5) text += "\n… and " + (gates.length - 5) + " more (/approvals)";
+    }
+    const rows = [];
+    gates.slice(0, 3).forEach((g) => rows.push(gateButtons(g, short(g.playbookName, 14))));
+    rows.push(navRow(), openRow());
+    return { text, rows };
   }
 
-  function agentsPanel(state) {
+  function agentsPanel(state, pageArg) {
     const agents = state.agents || [];
     if (!agents.length) return { text: "<b>Agents</b>\nNo agents.", rows: [navRow()] };
-    const lines = ["<b>Agents</b> · " + agents.length];
+    const { page, pages, start } = pageOf(pageArg, agents.length);
+    const lines = ["<b>Agents</b> · " + agents.length + (pages > 1 ? " · page " + page + "/" + pages : "")];
     const rows = [];
-    agents.slice(0, 8).forEach((a, i) => {
-      const mark = a.stuck ? " · STUCK" : a.status === "error" ? " · ERROR" : "";
+    agents.slice(start, start + PAGE_SIZE).forEach((a, j) => {
+      const i = start + j;
+      const mark = a.stuck ? " · STUCK" : a.failed ? " · FAILED" : a.status === "error" ? " · ERROR" : "";
       const issue = a.currentIssue?.identifier ? " · " + esc(a.currentIssue.identifier) : "";
       lines.push((i + 1) + ". " + esc(a.name) + " · " + esc(a.status || "idle") + mark + issue);
       const label = (i + 1) + " " + short(a.name, 12);
       rows.push([btn("Wake " + label, "ag:wake:" + a.id), btn("Stop " + label, "ag:stop:" + a.id), btn("Retry " + label, "ag:retry:" + a.id)]);
     });
-    if (agents.length > 8) lines.push("… and " + (agents.length - 8) + " more on the dashboard");
+    const pager = pagerRow("agents", page, pages);
+    if (pager) rows.push(pager);
     rows.push(navRow());
     return { text: lines.join("\n"), rows };
   }
 
-  function approvalsPanel(state) {
+  function approvalsPanel(state, pageArg) {
     const approvals = state.attention?.approvals || state.approvals || [];
-    if (!approvals.length) return { text: "<b>Approvals</b>\nNo pending approvals.", rows: [navRow()] };
-    const lines = ["<b>Approvals</b> · " + approvals.length + " pending"];
+    const gates = gatesOf(state);
+    const total = approvals.length + gates.length;
+    if (!total) return { text: "<b>Approvals</b>\nNo pending approvals or playbook gates.", rows: [navRow()] };
+    const items = [
+      ...approvals.map((ap) => ({ kind: "approval", ap })),
+      ...gates.map((g) => ({ kind: "gate", g })),
+    ];
+    const { page, pages, start } = pageOf(pageArg, total);
+    const lines = ["<b>Approvals</b> · " + total + " pending" + (gates.length ? " (" + approvals.length + " approvals, " + gates.length + " playbook gates)" : "") + (pages > 1 ? " · page " + page + "/" + pages : "")];
     const rows = [];
-    approvals.slice(0, 8).forEach((ap, i) => {
-      const summary = ap.payload?.summary || ap.payload?.title || ap.type || "approval";
-      lines.push((i + 1) + ". " + esc(agentName(state, ap.agentId)) + " · " + esc(short(summary, 120)));
-      rows.push([btn("Approve " + (i + 1), "appr:approve:" + ap.id), btn("Reject " + (i + 1), "appr:reject:" + ap.id)]);
+    items.slice(start, start + PAGE_SIZE).forEach((item, j) => {
+      const i = start + j;
+      if (item.kind === "approval") {
+        const ap = item.ap;
+        const summary = ap.payload?.summary || ap.payload?.title || ap.type || "approval";
+        lines.push((i + 1) + ". " + esc(agentName(state, ap.agentId)) + " · " + esc(short(summary, 120)));
+        rows.push([btn("Approve " + (i + 1), "appr:approve:" + ap.id), btn("Reject " + (i + 1), "appr:reject:" + ap.id)]);
+      } else {
+        lines.push((i + 1) + ". PLAYBOOK GATE · " + gateLine(item.g, i).replace(/^\d+\. /, ""));
+        rows.push(gateButtons(item.g, String(i + 1)));
+      }
     });
-    if (approvals.length > 8) lines.push("… and " + (approvals.length - 8) + " more on the dashboard");
+    const pager = pagerRow("approvals", page, pages);
+    if (pager) rows.push(pager);
+    rows.push(navRow());
+    return { text: lines.join("\n"), rows };
+  }
+
+  function playbooksPanel(state, pageArg) {
+    if (!playbooks) return { text: "<b>Playbooks</b>\nPlaybooks are not available.", rows: [navRow()] };
+    let runs = [];
+    try { runs = playbooks.listRuns(60).runs || []; } catch { runs = []; }
+    const active = runs.filter((r) => r.status === "running" || r.status === "waiting_approval");
+    const recent = runs.filter((r) => r.status !== "running" && r.status !== "waiting_approval");
+    const ordered = [...active, ...recent];
+    if (!ordered.length) return { text: "<b>Playbooks</b>\nNo playbook runs yet.", rows: [navRow()] };
+    const { page, pages, start } = pageOf(pageArg, ordered.length);
+    const lines = ["<b>Playbooks</b> · " + active.length + " active · " + ordered.length + " total" + (pages > 1 ? " · page " + page + "/" + pages : "")];
+    const rows = [];
+    ordered.slice(start, start + PAGE_SIZE).forEach((r, j) => {
+      const i = start + j;
+      const idx = r.currentStepIndex || 0;
+      const step = r.steps?.[idx];
+      const status = String(r.status || "").replace(/_/g, " ").toUpperCase();
+      const when = r.finishedAt ? "finished " + kyivDateTime(r.finishedAt) : "started " + kyivDateTime(r.startedAt);
+      lines.push("");
+      lines.push((i + 1) + ". <b>" + esc(r.playbookName) + "</b> · " + esc(status));
+      lines.push("   " + esc(short(r.task, 100)));
+      lines.push("   Step " + (idx + 1) + "/" + (r.steps?.length || 0) + (step ? " · " + esc(step.label) + (step.agentName ? " (" + esc(step.agentName) + ")" : "") : "") + " · " + Math.round(r.progressPct || 0) + "%");
+      lines.push("   $" + Number(r.costUsd || 0).toFixed(2) + (r.budgetCapUsd ? " / $" + Number(r.budgetCapUsd).toFixed(2) : "") + " · " + esc(when));
+      if (r.status === "waiting_approval") rows.push([btn("Approve " + (i + 1), "pb:approve:" + r.id), btn("Reject " + (i + 1), "pb:reject:" + r.id), btn("Stop " + (i + 1), "pb:stop:" + r.id)]);
+      else if (r.status === "running") rows.push([btn("Stop " + (i + 1) + " " + short(r.playbookName, 14), "pb:stop:" + r.id)]);
+    });
+    const pager = pagerRow("playbooks", page, pages);
+    if (pager) rows.push(pager);
     rows.push(navRow());
     return { text: lines.join("\n"), rows };
   }
@@ -354,8 +463,9 @@ export function createTelegram({ getState, exec, playbooks }) {
     return [
       "<b>Swarm control panel</b>",
       "/status — snapshot + quick actions",
-      "/agents — agents with Wake / Stop / Retry",
-      "/approvals — pending approvals with Approve / Reject",
+      "/agents — agents with Wake / Stop / Retry (add a page number, e.g. /agents 2)",
+      "/approvals — pending approvals and playbook gates with Approve / Reject",
+      "/playbooks — active and recent playbook runs with Stop / Approve / Reject",
       "/tasks — stuck, failed, and active work",
       "/task &lt;title&gt; — create a task (add a new line or \" / \" for a description)",
       "/new &lt;title&gt; — same as /task",
@@ -387,16 +497,19 @@ export function createTelegram({ getState, exec, playbooks }) {
     const { title, description } = splitTask(arg);
     if (!title) return { text: "Usage: /task &lt;title&gt; (optional description after a new line or \" / \")", rows: [] };
     if (title.length > 300) return { text: "Title is too long (max 300 characters).", rows: [] };
-    const result = await exec("new", { title, description });
+    const state = getState() || {};
+    const agent = defaultAgent(state, null);
+    const result = await exec("new", { title, description, assigneeAgentId: agent?.id || null });
     const issue = result.issue || {};
     const ident = issue.identifier || issue.id || "";
-    const state = getState() || {};
-    const agent = defaultAgent(state, issue);
+    const assignedId = issue.assigneeAgentId || issue.assignee_agent_id || null;
+    const assigned = assignedId ? (state.agents || []).find((a) => a.id === assignedId) || (agent && agent.id === assignedId ? agent : null) : null;
     const lines = ["<b>Created</b> " + (ident ? "<code>" + esc(ident) + "</code>" : ""), esc(title)];
     if (description) lines.push(esc(short(description, 400)));
-    if (agent) lines.push("Agent: " + esc(agent.name));
+    if (assigned) lines.push("Agent: " + esc(assigned.name));
+    else lines.push("Agent: unassigned");
     const row = [];
-    if (agent) row.push(btn("Wake " + short(agent.name, 16), "ag:wake:" + agent.id));
+    if (assigned) row.push(btn("Wake " + short(assigned.name, 16), "ag:wake:" + assigned.id));
     row.push({ text: "Open dashboard", url: dashboardUrl() });
     return { text: lines.join("\n"), rows: [row, navRow()] };
   }
@@ -406,8 +519,9 @@ export function createTelegram({ getState, exec, playbooks }) {
     const state = getState() || {};
     if (cmd === "start" || cmd === "status" || cmd === "menu") return statusPanel(state);
     if (cmd === "help") return { text: helpText(), rows: [navRow()] };
-    if (cmd === "agents") return agentsPanel(state);
-    if (cmd === "approvals") return approvalsPanel(state);
+    if (cmd === "agents") return agentsPanel(state, arg);
+    if (cmd === "approvals") return approvalsPanel(state, arg);
+    if (cmd === "playbooks" || cmd === "playbook") return playbooksPanel(state, arg);
     if (cmd === "tasks") {
       const lines = [];
       for (const run of state.attention?.stuckRuns || []) lines.push("STUCK " + esc(run.issueIdentifier || run.id) + " · " + esc(agentName(state, run.agentId)));
@@ -475,18 +589,19 @@ export function createTelegram({ getState, exec, playbooks }) {
       if (op === "pb") {
         const decision = parts[1];
         const runId = parts.slice(2).join(":");
-        if (!playbooks || (decision !== "approve" && decision !== "reject")) throw new Error("unknown playbook action");
-        const run = decision === "approve" ? playbooks.approve(runId, "telegram") : playbooks.reject(runId, "telegram");
+        if (!playbooks || !["approve", "reject", "stop"].includes(decision)) throw new Error("unknown playbook action");
+        const run = decision === "approve" ? playbooks.approve(runId, "telegram") : decision === "reject" ? playbooks.reject(runId, "telegram") : playbooks.stop(runId);
         const step = run.steps?.[run.currentStepIndex];
-        note = decision === "approve" ? "Approved" : "Rejected";
+        note = decision === "approve" ? "Approved" : decision === "reject" ? "Rejected" : "Stopped";
         detail = "<b>Playbook " + note.toLowerCase() + "</b> · " + esc(run.playbookName)
           + (decision === "approve" && step ? " · continuing with " + esc(step.label) : " · run stopped");
         dropButtons = true;
       } else if (op === "nav") {
         const state = getState() || {};
         const target = parts[1];
-        panel = target === "agents" ? agentsPanel(state) : target === "approvals" ? approvalsPanel(state) : statusPanel(state);
-        note = target === "agents" ? "Agents" : target === "approvals" ? "Approvals" : "Refreshed";
+        const pageArg = parts[2];
+        panel = target === "agents" ? agentsPanel(state, pageArg) : target === "approvals" ? approvalsPanel(state, pageArg) : target === "playbooks" ? playbooksPanel(state, pageArg) : statusPanel(state);
+        note = target === "agents" ? "Agents" : target === "approvals" ? "Approvals" : target === "playbooks" ? "Playbooks" : "Refreshed";
       } else if (op === "ag") {
         const verb = parts[1];
         const id = parts.slice(2).join(":");
@@ -511,6 +626,8 @@ export function createTelegram({ getState, exec, playbooks }) {
         note = result.summary || op;
         detail = "<b>" + esc(op) + "</b> · " + esc(note);
         dropButtons = true;
+      } else if (op === "noop") {
+        note = "Page";
       } else if (op === "see" || op === "seei") {
         const id = parts.slice(1).join(":");
         note = "Inspect";

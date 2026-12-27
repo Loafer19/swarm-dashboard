@@ -1,15 +1,15 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChartColumn } from "lucide-react";
-import { fmtCost, fmtNum, timeKyiv } from "../App.jsx";
+import { api, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { BudgetEditor } from "../features/BudgetBars.jsx";
 import { Input } from "../ui/index.js";
 
-function initialBudget(server) {
+function readLocalBudget() {
   try {
     const saved = localStorage.getItem("swarm.budgetUsd");
     if (saved != null && saved !== "") return saved;
   } catch {}
-  return server != null ? String(server) : "";
+  return null;
 }
 
 function niceTop(max, metric) {
@@ -119,14 +119,42 @@ export default function AnalyticsView({ state }) {
   const analytics = state.analytics || { hourly: [], daily: [], byAgent: [], byModel: [], avgCostCents: 0, todayCostCents: 0, spend24hCents: 0, tokens24h: 0, dailyBudgetUsd: state.dailyBudgetUsd };
   const [mode, setMode] = useState("hourly");
   const [metricChoice, setMetricChoice] = useState(null);
-  const [budgetText, setBudgetText] = useState(() => initialBudget(analytics.dailyBudgetUsd ?? state.dailyBudgetUsd));
+  const serverBudget = analytics.dailyBudgetUsd ?? state.dailyBudgetUsd;
+  const [budgetText, setBudgetText] = useState(() => (serverBudget != null ? String(serverBudget) : ""));
+  const [budgetSource, setBudgetSource] = useState("server");
+  const [budgetErr, setBudgetErr] = useState("");
+  const editingRef = useRef(false);
+  const saveTimer = useRef(null);
+
+  // The company daily budget lives on the server (/data). A value previously kept only in
+  // this browser's localStorage is migrated up once, then the local copy is dropped.
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/budgets").then(async (d) => {
+      if (cancelled) return;
+      const company = d.company || {};
+      const local = readLocalBudget();
+      if (!company.stored && local != null && Number.isFinite(Number(local))) {
+        try {
+          await api("/api/budgets/company", { method: "PUT", body: JSON.stringify({ dailyUsd: Number(local) }) });
+          if (!cancelled) { setBudgetText(String(Number(local))); setBudgetSource("server"); }
+        } catch {}
+      } else if (!editingRef.current) {
+        const v = company.stored ? company.dailyUsd : company.effectiveUsd;
+        setBudgetText(v != null ? String(v) : "");
+      }
+      try { localStorage.removeItem("swarm.budgetUsd"); } catch {}
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
-    if (budgetText === "" && (analytics.dailyBudgetUsd != null || state.dailyBudgetUsd != null)) {
-      const v = analytics.dailyBudgetUsd ?? state.dailyBudgetUsd;
-      if (v != null && localStorage.getItem("swarm.budgetUsd") == null) setBudgetText(String(v));
-    }
-  }, [analytics.dailyBudgetUsd, state.dailyBudgetUsd, budgetText]);
+    if (editingRef.current) return;
+    if (serverBudget != null) setBudgetText(String(serverBudget));
+    else if (serverBudget === null) setBudgetText((t) => (budgetSource === "server" ? "" : t));
+  }, [serverBudget]);
+
+  useEffect(() => () => clearTimeout(saveTimer.current), []);
 
   const budgetUsd = budgetText === "" ? null : Number(budgetText);
   const budgetValid = budgetUsd != null && Number.isFinite(budgetUsd) && budgetUsd > 0;
@@ -136,10 +164,20 @@ export default function AnalyticsView({ state }) {
 
   const onBudget = (v) => {
     setBudgetText(v);
-    try {
-      if (v === "") localStorage.removeItem("swarm.budgetUsd");
-      else localStorage.setItem("swarm.budgetUsd", v);
-    } catch {}
+    setBudgetErr("");
+    editingRef.current = true;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      if (v !== "" && (!Number.isFinite(Number(v)) || Number(v) < 0)) { setBudgetErr("Enter a positive amount"); return; }
+      try {
+        await api("/api/budgets/company", { method: "PUT", body: JSON.stringify({ dailyUsd: v === "" ? null : Number(v) }) });
+        setBudgetSource("server");
+      } catch (e) {
+        setBudgetErr(e.message);
+      } finally {
+        setTimeout(() => { editingRef.current = false; }, 2500);
+      }
+    }, 600);
   };
 
   const agentTotal = useMemo(() => (analytics.byAgent || []).reduce((s, r) => s + Number(r.costCents || 0), 0), [analytics]);
@@ -196,7 +234,7 @@ export default function AnalyticsView({ state }) {
           <div className={"h-full " + (pct >= 100 ? "bg-red-500" : pct >= 80 ? "bg-yellow-400" : "bg-accent")} style={{ width: Math.min(100, budgetValid ? pct : 0) + "%" }} />
         </div>
         <div className="mt-1 mono text-[10px] text-white/40">
-          {!budgetValid ? "Set a daily budget. The server default comes from DAILY_BUDGET_USD." : pct >= 100 ? "Over budget" : pct >= 80 ? "Warning — 80% of today's budget" : pct.toFixed(0) + "% of today's budget"}
+          {budgetErr ? <span className="text-red-300">{budgetErr}</span> : !budgetValid ? "Set a daily budget. Saved on the server for every browser (default: DAILY_BUDGET_USD)." : pct >= 100 ? "Over budget" : pct >= 80 ? "Warning — 80% of today's budget" : pct.toFixed(0) + "% of today's budget · saved on server"}
         </div>
       </section>
 

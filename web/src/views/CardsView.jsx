@@ -33,6 +33,14 @@ export function StuckBadge({ minutes }) {
   );
 }
 
+export function FailedBadge() {
+  return (
+    <Badge variant="error" title="latest run failed">
+      FAILED
+    </Badge>
+  );
+}
+
 export function useAction() {
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -85,6 +93,7 @@ function AgentCard({ a, state, setSelected }) {
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {a.stuck && <StuckBadge minutes={a.stuckMinutes} />}
+          {!a.stuck && a.failed && <FailedBadge />}
           <StatusPill status={a.status} />
         </div>
       </div>

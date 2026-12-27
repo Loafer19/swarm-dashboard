@@ -6,6 +6,7 @@ import { api } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
+import { onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval"]);
 const SEG_COLORS = ["var(--accent)", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#ff2a85", "#22d3ee", "#fb923c"];
@@ -494,37 +495,26 @@ export default function PlaybooksView({ state, container }) {
   useEffect(() => { localStorage.setItem("swarm.pbMetric", metric); }, [metric]);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
-  // Live updates over the dashboard WebSocket.
+  // Live updates over the dashboard's single shared WebSocket (owned by App.jsx).
+  useEffect(() => onWsMessage((m) => {
+    if (m.type === "playbook_run" && m.run) {
+      const run = { ...m.run, _receivedAt: Date.now() };
+      setRuns((prev) => {
+        const i = prev.findIndex((r) => r.id === run.id);
+        if (i < 0) return [run, ...prev];
+        const next = [...prev];
+        next[i] = run;
+        return next;
+      });
+    } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
+      setPlaybooks(m.playbooks);
+    }
+  }), []);
+  // Fallback refresh while the shared socket is down.
   useEffect(() => {
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    let closed = false;
-    let ws;
-    let retry;
-    const connect = () => {
-      if (closed) return;
-      ws = new WebSocket(proto + "://" + location.host + "/ws");
-      ws.onmessage = (ev) => {
-        let m;
-        try { m = JSON.parse(ev.data); } catch { return; }
-        if (m.type === "playbook_run" && m.run) {
-          const run = { ...m.run, _receivedAt: Date.now() };
-          setRuns((prev) => {
-            const i = prev.findIndex((r) => r.id === run.id);
-            if (i < 0) return [run, ...prev];
-            const next = [...prev];
-            next[i] = run;
-            return next;
-          });
-        } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
-          setPlaybooks(m.playbooks);
-        }
-      };
-      ws.onclose = () => { if (!closed) retry = setTimeout(connect, 2000); };
-      ws.onerror = () => ws.close();
-    };
-    connect();
-    const poll = setInterval(() => { if (!ws || ws.readyState !== 1) reload(); }, 4000);
-    return () => { closed = true; clearTimeout(retry); clearInterval(poll); try { ws?.close(); } catch {} };
+    const poll = setInterval(() => { if (!loaded.current) reload(); }, 4000);
+    const slow = setInterval(reload, 15000);
+    return () => { clearInterval(poll); clearInterval(slow); };
   }, [reload]);
 
   const agents = state?.agents || [];

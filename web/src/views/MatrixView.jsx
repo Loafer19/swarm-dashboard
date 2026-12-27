@@ -1,9 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
+import { ArrowRight } from "lucide-react";
 import { ArrowLeft } from "lucide-react";
 import { statusColor, fmtDur, ago } from "../App.jsx";
-import { Btn, useAction, StatusPill, StuckBadge } from "./CardsView.jsx";
-import LogTerminal from "../features/LogTerminal.jsx";
-import { Input, Select } from "../ui/index.js";
+import { Btn, useAction, StatusPill, StuckBadge, FailedBadge } from "./CardsView.jsx";
 
 const COLS = [
   { key: "backlog", label: "Backlog", match: ["backlog"] },
@@ -14,11 +13,8 @@ const COLS = [
   { key: "done", label: "Done", match: ["done", "cancelled"] },
 ];
 
-export default function MatrixView({ state, logs, setSelected }) {
+export default function MatrixView({ state, setSelected }) {
   const { busy, msg, run } = useAction();
-  const [steer, setSteer] = useState("");
-  const [target, setTarget] = useState("");
-  const [runFilter, setRunFilter] = useState("all");
 
   const cols = COLS.map((c) => ({ ...c, items: state.issues.filter((i) => c.match.includes(i.status)) }));
   const other = state.issues.filter((i) => !COLS.some((c) => c.match.includes(i.status)));
@@ -36,19 +32,11 @@ export default function MatrixView({ state, logs, setSelected }) {
     return m;
   }, [state]);
 
-  const candidates = state.issues.filter((i) => !["done", "cancelled"].includes(i.status));
-  const targetIssue = candidates.find((i) => i.id === target) || state.issues.find((i) => i.status === "in_review") || candidates[0];
-  const activeRuns = state.runs.filter((r) => ["running", "queued"].includes(r.status));
-  const scopeAgents = state.agentIds ? new Set(state.agentIds) : null;
-  const scopedLogs = scopeAgents ? logs.filter((l) => scopeAgents.has(l.agentId)) : logs;
-  const shownLogs = runFilter === "all" ? scopedLogs : scopedLogs.filter((l) => l.runId === runFilter);
+  const activeRuns = state.runs.filter((r) => ["running", "queued", "starting"].includes(r.status));
+  const approvals = state.approvals || [];
+  const gates = state.attention?.playbookGates || [];
   const agentName = (id) => state.agents.find((a) => a.id === id)?.name || "—";
-
-  const sendSteer = async () => {
-    if (!targetIssue || !steer.trim()) return;
-    await run("steer", "/api/control/issues/" + targetIssue.id + "/steer", { body: steer.trim(), agentId: targetIssue.assigneeAgentId });
-    setSteer("");
-  };
+  const openConsole = (sel) => setSelected({ ...sel, tab: "console" });
 
   return (
     <div className="h-full min-w-0 overflow-hidden grid grid-rows-[minmax(0,1.05fr)_minmax(0,1fr)] gap-3 p-3 lg:p-4">
@@ -89,11 +77,10 @@ export default function MatrixView({ state, logs, setSelected }) {
         <div className="glass p-3 flex flex-col min-h-0">
           <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 mb-2">Runs</div>
           <div className="flex-1 overflow-y-auto scroll-thin space-y-1">
-            <button type="button" onClick={() => setRunFilter("all")} className={"w-full text-left mono text-[11px] px-2 py-1 rounded-md " + (runFilter === "all" ? "bg-accent/15 text-orange-300" : "text-white/60 hover:bg-white/5")}>all recent runs</button>
             {state.runs.slice(0, 25).map((r) => (
-              <div key={r.id} className={"rounded-md border " + (runFilter === r.id ? "border-accent/50 bg-accent/10" : "border-transparent hover:bg-white/5")}>
-                <button onClick={() => setRunFilter(r.id)} className="w-full text-left px-2 py-1.5">
-                  <div className="flex items-center justify-between gap-1 mono text-[10.5px]"><span className="truncate">{agentName(r.agentId)}</span><span className="flex items-center gap-1">{r.stuck && <StuckBadge minutes={r.stuckMinutes} />}<span style={{ color: statusColor(r.status) }}>{r.status}</span></span></div>
+              <div key={r.id} className="rounded-md border border-transparent hover:bg-white/5">
+                <button type="button" title="Open in Live Console" onClick={() => openConsole({ kind: "run", id: r.id })} className="w-full text-left px-2 py-1.5">
+                  <div className="flex items-center justify-between gap-1 mono text-[10.5px]"><span className="truncate">{agentName(r.agentId)}</span><span className="flex items-center gap-1">{r.stuck && <StuckBadge minutes={r.stuckMinutes} />}{!r.stuck && r.status === "failed" && <FailedBadge />}<span style={{ color: statusColor(r.status) }}>{r.status}</span></span></div>
                   <div className="mono text-[9.5px] text-white/35 truncate">{r.issueIdentifier || ""} · {fmtDur(r.startedAt || r.createdAt, r.finishedAt)} · {ago(r.createdAt)}</div>
                 </button>
                 {(["running", "queued", "starting"].includes(r.status) || r.stuck || r.status === "failed") && (
@@ -106,24 +93,53 @@ export default function MatrixView({ state, logs, setSelected }) {
             ))}
           </div>
         </div>
-        <div className="glass p-3 flex flex-col min-h-0 gap-2">
+        <div className="glass p-3 flex flex-col min-h-0 gap-3 overflow-y-auto scroll-thin">
           <div className="flex items-center justify-between gap-2">
-            <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Live grok_local log stream</div>
-            <div className="flex items-center gap-1.5">
-              {activeRuns.length ? activeRuns.map((r) => <StatusPill key={r.id} status={r.status} />) : <span className="mono text-[10px] text-white/35">idle</span>}
-            </div>
+            <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Active runs · live console</div>
+            <div className="mono text-[10px] text-white/35">{activeRuns.length} active</div>
           </div>
-          <div className="flex-1 min-h-0"><LogTerminal logs={shownLogs} agents={state.agents} runs={state.runs} /></div>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {candidates.length > 0 && (
-              <Select ariaLabel="Steer target" value={targetIssue?.id || candidates[0].id} onValueChange={setTarget} className="max-w-full sm:max-w-[260px]" options={candidates.map((i) => ({ value: i.id, label: i.identifier + " · " + i.title.slice(0, 48) }))} />
-            )}
-            <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer message…" className="flex-1 min-w-[160px] text-xs mono h-8" />
-            <Btn tone="accent" disabled={busy || !steer.trim() || !targetIssue} onClick={sendSteer}>Steer</Btn>
-            <Btn disabled={busy || !targetIssue || targetIssue.status !== "in_review"} title="Approve issue in review (marks done)" onClick={() => run("approve", "/api/control/issues/" + targetIssue.id + "/approve")}>Approve</Btn>
-            {activeRuns.length > 0 && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(activeRuns[0].id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
-            {targetIssue?.assigneeAgentId && <Btn disabled={busy} onClick={() => run("wake", "/api/control/agents/" + targetIssue.assigneeAgentId + "/wake")}>Wake</Btn>}
-            {state.approvals.map((a) => <Btn key={a.id} tone="accent" disabled={busy} onClick={() => run("approve", "/api/control/approvals/" + a.id + "/approve")}>Approve {a.type}</Btn>)}
+          <div className="space-y-1.5">
+            {activeRuns.map((r) => (
+              <div key={r.id} className="bg-black/25 rounded-md px-2.5 py-2 flex flex-wrap items-center gap-2">
+                <StatusPill status={r.status} />
+                {r.stuck && <StuckBadge minutes={r.stuckMinutes} />}
+                <span className="text-xs text-white/85 truncate">{agentName(r.agentId)}</span>
+                <span className="mono text-[10px] text-accent/90">{r.issueIdentifier || ""}</span>
+                <span className="mono text-[10px] text-white/35">{fmtDur(r.startedAt || r.createdAt, r.finishedAt)}</span>
+                <Btn className="ml-auto" disabled={!!busy} onClick={() => openConsole({ kind: "run", id: r.id })}>Open Live Console <ArrowRight size={12} strokeWidth={1.75} /></Btn>
+              </div>
+            ))}
+            {activeRuns.length === 0 && <div className="mono text-[11px] text-white/35">No active runs. Pick a run on the left to inspect it.</div>}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+            <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-2">Approvals</div>
+            <div className="mono text-[10px] text-white/35 pt-2">{approvals.length + gates.length} pending</div>
+          </div>
+          <div className="space-y-1.5">
+            {approvals.map((a) => (
+              <div key={a.id} className="bg-black/25 rounded-md px-2.5 py-2">
+                <div className="text-xs text-white/85">{a.payload?.summary || a.payload?.title || a.type || "approval"}</div>
+                <div className="mono text-[10px] text-white/35 mt-0.5">{a.type} · {agentName(a.agentId)} · {ago(a.createdAt)}</div>
+                <div className="flex gap-1.5 mt-2">
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/control/approvals/" + a.id + "/approve", { decisionNote: "Approved from Swarm dashboard" })}>Approve</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/control/approvals/" + a.id + "/reject", { decisionNote: "Rejected from Swarm dashboard" })}>Reject</Btn>
+                </div>
+              </div>
+            ))}
+            {gates.map((g) => (
+              <div key={g.id} className="bg-black/25 rounded-md px-2.5 py-2">
+                <div className="text-xs text-white/85"><span className="mono text-accent/90">{g.playbookName}</span> · step {g.stepIndex + 1}/{g.stepCount} {g.stepLabel}</div>
+                <div className="mono text-[10px] text-white/35 mt-0.5">playbook gate · waiting since {ago(g.since)}</div>
+                <div className="flex gap-1.5 mt-2">
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/playbook-runs/" + encodeURIComponent(g.id) + "/approve")}>Approve</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/playbook-runs/" + encodeURIComponent(g.id) + "/reject")}>Reject</Btn>
+                </div>
+              </div>
+            ))}
+            {approvals.length + gates.length === 0 && <div className="mono text-[11px] text-white/35">No pending approvals.</div>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             {msg && <span className={"mono text-[10px] " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
             {!state.controlEnabled && <span className="mono text-[10px] text-yellow-300/80">control API not configured</span>}
           </div>

@@ -1,7 +1,7 @@
 import React from "react";
 import { CheckCircle2 } from "lucide-react";
 import { ago, fmtCost } from "../App.jsx";
-import { Btn, StuckBadge, useAction } from "../views/CardsView.jsx";
+import { Btn, StuckBadge, FailedBadge, useAction } from "../views/CardsView.jsx";
 import { Drawer } from "../ui/index.js";
 
 function approvalText(a) {
@@ -14,6 +14,7 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
   const agentName = (id) => state.agents.find((a) => a.id === id)?.name || "agent";
   const groups = [
     { key: "stuck", label: "Stuck", items: attention?.stuckRuns || [] },
+    { key: "gates", label: "Playbook gates", items: attention?.playbookGates || [] },
     { key: "approvals", label: "Approvals", items: attention?.approvals || [] },
     { key: "failed", label: "Failed runs", items: attention?.failedRuns || [] },
     { key: "blocked", label: "Blocked issues", items: attention?.blockedIssues || [] },
@@ -46,6 +47,17 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
                 </div>
               </div>
             ))}
+            {g.key === "gates" && g.items.map((gate) => (
+              <div key={gate.id} className="bg-black/30 rounded-md px-2.5 py-2" data-playbook-gate={gate.id}>
+                <div className="text-xs text-white/85"><span className="mono text-accent/90">{gate.playbookName}</span> · step {gate.stepIndex + 1}/{gate.stepCount} {gate.stepLabel}{gate.reason === "push" ? " (approve before push)" : ""}</div>
+                <div className="text-[11px] text-white/55 truncate" title={gate.task || ""}>{gate.task}</div>
+                <div className="mono text-[10px] text-white/35 mt-0.5">waiting since {ago(gate.since)}{gate.agentName ? " · " + gate.agentName : ""} · ${Number(gate.costUsd || 0).toFixed(2)}{gate.budgetCapUsd ? " / $" + Number(gate.budgetCapUsd).toFixed(2) : ""}</div>
+                <div className="flex gap-1.5 mt-2">
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/playbook-runs/" + encodeURIComponent(gate.id) + "/approve")}>{busy === "approve" ? "…" : "Approve"}</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/playbook-runs/" + encodeURIComponent(gate.id) + "/reject")}>{busy === "reject" ? "…" : "Reject"}</Btn>
+                </div>
+              </div>
+            ))}
             {g.key === "approvals" && g.items.map((a) => (
               <div key={a.id} className="bg-black/30 rounded-md px-2.5 py-2">
                 <div className="text-xs text-white/85">{approvalText(a)}</div>
@@ -59,11 +71,10 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
             ))}
             {g.key === "failed" && g.items.map((r) => (
               <div key={r.id} className="bg-black/30 rounded-md px-2.5 py-2">
-                <div className="text-xs"><span className="text-white/85">{agentName(r.agentId)}</span> <span className="mono text-accent/90">{r.issueIdentifier}</span></div>
+                <div className="flex items-center gap-1.5 text-xs"><FailedBadge /><span className="text-white/85">{agentName(r.agentId)}</span> <span className="mono text-accent/90">{r.issueIdentifier}</span></div>
                 <div className="text-[11px] text-white/55 truncate" title={r.issueTitle || r.error || ""}>{r.issueTitle || r.error || "failed"}</div>
                 <div className="mono text-[10px] text-red-300/80 truncate">{r.error || "failed"} · {ago(r.finishedAt || r.createdAt)}</div>
                 <div className="flex gap-1.5 mt-2">
-                  {r.stuck && <StuckBadge minutes={r.stuckMinutes} />}
                   <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(r.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>
                   <Btn disabled={!!busy} onClick={() => inspectRun(r)}>Inspect</Btn>
                 </div>

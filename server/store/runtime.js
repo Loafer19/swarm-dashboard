@@ -4,8 +4,34 @@ import { tickDemo, materializeDemo, demoLogs } from "../adapters/demo.js";
 import { pool, loadPaperclipState, fetchLogs, emptyState } from "../adapters/paperclip.js";
 import { ACTIVE } from "./stuck.js";
 import { DASHBOARD_PASSWORD, DAILY_BUDGET_USD } from "../config.js";
+import { effectiveCompanyDailyBudget } from "./budgets.js";
 
 export function createRuntime(memory, demoStore) {
+  let playbooks = null;
+  let enforcer = null;
+
+  // Company daily budget comes from /data (saved in Analytics) and falls back to DAILY_BUDGET_USD.
+  function applyCompanyBudget(s) {
+    if (!s) return s;
+    const v = effectiveCompanyDailyBudget(DAILY_BUDGET_USD);
+    s.dailyBudgetUsd = v;
+    if (s.analytics) s.analytics.dailyBudgetUsd = v;
+    return s;
+  }
+
+  // Pending Playbook approval gates are part of the attention inbox (and its counter).
+  function applyPlaybookGates(s) {
+    if (!s || !playbooks) return s;
+    let gates = [];
+    try { gates = playbooks.pendingGates(); } catch { gates = []; }
+    const attention = s.attention || { approvals: [], failedRuns: [], blockedIssues: [], errorAgents: [], count: 0 };
+    const before = (attention.playbookGates || []).length;
+    attention.playbookGates = gates;
+    attention.count = (attention.count || 0) - before + gates.length;
+    s.attention = attention;
+    return s;
+  }
+
   async function loadState() {
     if (!pool) {
       tickDemo(demoStore);
@@ -71,7 +97,7 @@ export function createRuntime(memory, demoStore) {
 
   async function refresh(broadcast = true) {
     try {
-      const s = await loadState();
+      const s = applyPlaybookGates(applyCompanyBudget(await loadState()));
       memory.lastError = null;
       const h = crypto.createHash("sha1").update(JSON.stringify({ ...s, generatedAt: 0 })).digest("hex");
       const changed = h !== memory.stateHash;
@@ -80,6 +106,7 @@ export function createRuntime(memory, demoStore) {
       if (broadcast && changed) memory.sendAll({ type: "state", state: memory.state });
       if (broadcast) await pushLogs();
       if (broadcast && changed && memory.telegram) memory.telegram.onState(memory.state).catch(() => {});
+      if (enforcer) enforcer.check(memory.state).catch((e) => console.warn("budget enforce: " + (e.message || e)));
     } catch (e) {
       memory.lastError = String(e.message || e);
       if (memory.state && memory.state.source === "paperclip") memory.state = { ...memory.state, dbError: memory.lastError };
@@ -88,5 +115,9 @@ export function createRuntime(memory, demoStore) {
     }
   }
 
-  return { loadState, refresh, pushLogs, watchedRunIds };
+  return {
+    loadState, refresh, pushLogs, watchedRunIds,
+    setPlaybooks(p) { playbooks = p; },
+    setEnforcer(e) { enforcer = e; },
+  };
 }

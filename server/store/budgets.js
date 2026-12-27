@@ -29,6 +29,57 @@ export function getBudgets() {
   return load().agents;
 }
 
+// Company-wide daily budget (USD), persisted in the same /data file.
+// `stored` is false until someone saves it from the dashboard; callers then fall back to DAILY_BUDGET_USD.
+export function getCompanyDailyBudget() {
+  const data = load();
+  if (!Object.prototype.hasOwnProperty.call(data, "companyDailyUsd")) return { dailyUsd: null, stored: false, updatedAt: null };
+  const v = data.companyDailyUsd;
+  return { dailyUsd: v == null ? null : Number(v), stored: true, updatedAt: data.companyDailyUpdatedAt || null };
+}
+
+export function putCompanyDailyBudget(value) {
+  const dailyUsd = parseUsd(value, "dailyUsd");
+  const data = load();
+  data.companyDailyUsd = dailyUsd === undefined ? null : dailyUsd;
+  data.companyDailyUpdatedAt = new Date().toISOString();
+  save(data);
+  return getCompanyDailyBudget();
+}
+
+export function effectiveCompanyDailyBudget(envDefault) {
+  const c = getCompanyDailyBudget();
+  if (c.stored) return c.dailyUsd;
+  return envDefault == null ? null : Number(envDefault);
+}
+
+// Enforcement bookkeeping: remember which agent/period was already auto-stopped so we do it once.
+export function getEnforced() {
+  const data = load();
+  return data.enforced && typeof data.enforced === "object" ? data.enforced : {};
+}
+
+export function markEnforced(key, info) {
+  const data = load();
+  const enforced = data.enforced && typeof data.enforced === "object" ? data.enforced : {};
+  enforced[key] = { at: new Date().toISOString(), ...(info || {}) };
+  const cutoff = Date.now() - 62 * 86400000;
+  for (const [k, v] of Object.entries(enforced)) {
+    const t = new Date(v?.at || 0).getTime();
+    if (!Number.isFinite(t) || t < cutoff) delete enforced[k];
+  }
+  data.enforced = enforced;
+  save(data);
+}
+
+export function clearEnforced(prefixMatch) {
+  const data = load();
+  const enforced = data.enforced && typeof data.enforced === "object" ? data.enforced : {};
+  let changed = false;
+  for (const k of Object.keys(enforced)) if (k.startsWith(prefixMatch)) { delete enforced[k]; changed = true; }
+  if (changed) { data.enforced = enforced; save(data); }
+}
+
 export function putBudget(agentId, patch) {
   const id = String(agentId || "");
   if (!id) {
@@ -47,6 +98,10 @@ export function putBudget(agentId, patch) {
   data.agents[id] = next;
   save(data);
   return next;
+}
+
+export function enforcementEnabled() {
+  return process.env.BUDGET_ENFORCE !== "0";
 }
 
 function num(v) {
@@ -103,7 +158,16 @@ export function attachBudgets(agents, events, { now = Date.now(), hints = {} } =
       monthlyPct: monthlyPct == null ? null : Math.round(monthlyPct * 10) / 10,
       pct: Math.round(pct * 10) / 10,
       level,
+      enforcedAt: null,
+      enforceEnabled: enforcementEnabled(),
     };
+    const enf = data.enforced && typeof data.enforced === "object" ? data.enforced : null;
+    if (enf) {
+      const dayKey = "agent:" + agent.id + ":daily:" + dayStart.toISOString().slice(0, 10);
+      const monthKey = "agent:" + agent.id + ":monthly:" + dayStart.toISOString().slice(0, 7);
+      const hit = enf[dayKey] || enf[monthKey];
+      if (hit && level === "over") agent.budget.enforcedAt = hit.at || null;
+    }
   }
   if (dirty) save(data);
   return data.agents;

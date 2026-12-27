@@ -72,14 +72,18 @@ export function createControl({ memory, demoStore, refresh }) {
       if (!title) { const e = new Error("title required"); e.status = 400; throw e; }
       if (!pool) {
         const description = arg && typeof arg === "object" ? String(arg.description || "") : "";
-        const issue = createDemoIssue(demoStore, { title, description, priority: "medium", status: "todo" });
+        const assigneeAgentId = arg && typeof arg === "object" && arg.assigneeAgentId ? String(arg.assigneeAgentId) : null;
+        const issue = createDemoIssue(demoStore, { title, description, priority: "medium", status: "todo", assigneeAgentId });
         setTimeout(() => refresh(true), 40);
         return { summary: (issue.identifier || issue.id) + " " + title, issue };
       }
       const companyId = memory.state?.company?.id;
       if (!companyId || !uuid(companyId)) { const e = new Error("company unknown"); e.status = 503; throw e; }
       const description = arg && typeof arg === "object" ? String(arg.description || "").slice(0, 8000) : "";
-      const created = await pc("POST", "/companies/" + companyId + "/issues", { title, description, priority: "medium", status: "todo" });
+      const body = { title, description, priority: "medium", status: "todo" };
+      const assigneeAgentId = arg && typeof arg === "object" ? optId(arg.assigneeAgentId, "assigneeAgentId") : null;
+      if (assigneeAgentId) body.assigneeAgentId = assigneeAgentId;
+      const created = await pc("POST", "/companies/" + companyId + "/issues", body);
       setTimeout(() => refresh(true), 400);
       return { summary: (created.identifier || created.id || "issue") + " " + title, issue: created };
     }

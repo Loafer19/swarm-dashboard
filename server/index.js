@@ -14,6 +14,7 @@ import { createControl } from "./routes/control.js";
 import { mountRoutes } from "./routes/index.js";
 import { createPlaybooks } from "./store/playbooks.js";
 import { authed } from "./routes/auth.js";
+import { createBudgetEnforcer } from "./store/budget-enforce.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,6 +22,8 @@ const memory = createMemory();
 const demoStore = createDemoStore();
 const runtime = createRuntime(memory, demoStore);
 const playbooks = createPlaybooks({ memory, refresh: (b) => runtime.refresh(b) });
+runtime.setPlaybooks(playbooks);
+runtime.setEnforcer(createBudgetEnforcer({ memory, demoStore, refresh: (b) => runtime.refresh(b) }));
 const control = createControl({ memory, demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
 
 const app = express();

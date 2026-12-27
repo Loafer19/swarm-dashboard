@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { GanttChart } from "lucide-react";
 import { STATUS_COLORS, fmtCost, fmtDur, fmtNum, timeKyiv } from "../App.jsx";
-import { StuckBadge } from "./CardsView.jsx";
+import { StuckBadge, FailedBadge } from "./CardsView.jsx";
 import { Button } from "../ui/index.js";
 
 const WINDOWS = [
@@ -94,7 +94,12 @@ export default function TimelineView({ state, setSelected, loadLogs }) {
           {lanes.map(({ agent, placed, tracks }) => (
             <div key={agent.id} className="flex border-b border-white/5" style={{ minHeight: Math.max(40, tracks * 22 + 10) }}>
               <button type="button" onClick={() => setSelected({ kind: "agent", id: agent.id })} className={labelCol + " shrink-0 sticky left-0 z-10 px-2 py-2 text-left hover:text-accent min-w-0"} style={{ background: "#0b0d12" }}>
-                <div className="text-xs truncate flex items-center gap-1">{agent.name}{agent.stuck && <StuckBadge minutes={agent.stuckMinutes} />}</div>
+                <div className="text-xs truncate" title={agent.name}>{agent.name}</div>
+                {(agent.stuck || agent.failed) && (
+                  <div className="timeline-label-badge mt-0.5 flex flex-wrap gap-1">
+                    {agent.stuck ? <StuckBadge minutes={agent.stuckMinutes} /> : <FailedBadge />}
+                  </div>
+                )}
                 <div className="mono text-[9px] text-white/35 truncate">{agent.status}</div>
               </button>
               <div className="relative flex-1 my-1">

@@ -1215,3 +1215,11 @@ button.pb-step:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .pb-activity-console { height: 420px; }
   .pb-step-activity .seg { flex-wrap: wrap; }
 }
+
+/* Audit fixes: mobile header keeps Inbox / Settings on screen; timeline labels wrap badges */
+@media (max-width: 639px) {
+  .header-actions { flex-shrink: 1; }
+  .view-tabs > button { flex: 1 1 auto; justify-content: center; }
+}
+.timeline-label-badge { display: inline-flex; flex-shrink: 0; }
+.timeline-label-badge .ui-badge { padding: 1px 5px; font-size: 9px; letter-spacing: 0.02em; white-space: nowrap; }

@@ -2,12 +2,11 @@ import React, { useEffect, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
 import { Input } from "../ui/index.js";
-import { StatusPill, Btn, useAction, StuckBadge } from "../views/CardsView.jsx";
-import LogTerminal from "./LogTerminal.jsx";
+import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
-import { BudgetEditor } from "./BudgetBars.jsx";
+import { BudgetBars } from "./BudgetBars.jsx";
 
-export default function Inspector({ state, logs, selected, setSelected, onClose, loadLogs }) {
+export default function Inspector({ state, logs, selected, setSelected, onClose, loadLogs, onOpenAnalytics }) {
   const { busy, msg, run } = useAction();
   const [steer, setSteer] = useState("");
   const [comments, setComments] = useState([]);
@@ -73,6 +72,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <StatusPill status={focusRun.status} />
                 {focusRun.stuck && <StuckBadge minutes={focusRun.stuckMinutes} />}
+                {!focusRun.stuck && focusRun.status === "failed" && <FailedBadge />}
                 <span className="mono text-[11px] text-white/45">{fmtDur(focusRun.startedAt || focusRun.createdAt, focusRun.finishedAt)} · {fmtNum((focusRun.inputTokens || 0) + (focusRun.outputTokens || 0))} tok · {fmtCost(focusRun.costCents)}</span>
               </div>
               {focusRun.error && <div className="text-red-300 text-xs mt-2">{focusRun.error}</div>}
@@ -96,6 +96,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               <div className="flex flex-col items-end gap-1">
                 <StatusPill status={agent.status} />
                 {agent.stuck && <StuckBadge minutes={agent.stuckMinutes} />}
+                {!agent.stuck && agent.failed && <FailedBadge />}
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2 mono text-[11px]">
@@ -115,8 +116,12 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
             </div>
             <div>
-              <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Cost caps</div>
-              <BudgetEditor agent={agent} />
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="mono text-[10px] uppercase tracking-widest text-white/40">Budget</div>
+                {onOpenAnalytics && <button type="button" onClick={onOpenAnalytics} className="mono text-[10px] text-accent/90 hover:text-accent inline-flex items-center gap-1">Edit in Analytics <ArrowRight size={12} strokeWidth={1.75} /></button>}
+              </div>
+              {agent.budget ? <BudgetBars budget={agent.budget} /> : <div className="text-xs text-white/30">no budget data</div>}
+              {agent.budget?.enforcedAt && <div className="mono text-[10px] text-red-300/90 mt-1">Auto-stopped at limit · {timeKyiv(agent.budget.enforcedAt)}</div>}
             </div>
             <div>
               <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Assigned issues</div>
@@ -158,10 +163,12 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
           {agentRuns.length === 0 && <div className="text-xs text-white/30">no runs yet</div>}
         </div>
 
-        <div>
-          <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Live logs</div>
-          <LogTerminal logs={agentLogs} agents={state.agents} runs={state.runs} height="h-56" />
-        </div>
+        {(agent || focusRun) && (
+          <button type="button" onClick={() => setTab("console")} className="w-full glass px-3 py-2 flex items-center justify-between gap-2 mono text-[11px] text-white/70 hover:text-white">
+            <span className="truncate">Logs live in the Live console{agentLogs.length ? " · " + agentLogs.length + " lines" : ""}</span>
+            <span className="text-accent inline-flex items-center gap-1 shrink-0 whitespace-nowrap">Open Live Console <ArrowRight size={12} strokeWidth={1.75} /></span>
+          </button>
+        )}
 
         {issueId && (
           <div>
