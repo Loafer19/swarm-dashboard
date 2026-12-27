@@ -4,11 +4,26 @@ import { pushToast } from "../toast.js";
 import { Button, Drawer, Input, Toggle } from "../ui/index.js";
 import { PLUGINS } from "../plugins.js";
 
+const DEFAULT_ALERTS = {
+  stuck: true,
+  failed: true,
+  budget: true,
+  attention: true,
+  completions: true,
+  progress: true,
+  gates: true,
+  eveningDigest: false,
+};
+
 const ALERTS = [
   { id: "stuck", label: "Stuck tasks" },
   { id: "failed", label: "Failed runs" },
   { id: "budget", label: "Budget caps" },
   { id: "attention", label: "Approvals & errors" },
+  { id: "completions", label: "Completions" },
+  { id: "progress", label: "Live progress cards" },
+  { id: "gates", label: "Playbook gates" },
+  { id: "eveningDigest", label: "Evening digest (21:00)" },
 ];
 
 export default function SettingsDrawer({ onClose, container, plugins = {}, onTogglePlugin, focus }) {
@@ -26,14 +41,18 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
   const [chatId, setChatId] = useState("");
   const [secret, setSecret] = useState("");
   const [enabled, setEnabled] = useState(true);
-  const [alerts, setAlerts] = useState({ stuck: true, failed: true, budget: true, attention: true });
+  const [alerts, setAlerts] = useState(DEFAULT_ALERTS);
+  const [minCompletionMinutes, setMinCompletionMinutes] = useState("2");
+  const [minCompletionCost, setMinCompletionCost] = useState("0.25");
   const [busy, setBusy] = useState(false);
 
   const load = () => api("/api/telegram/config").then((s) => {
     setStatus(s);
     setChatId(s.chatId || "");
     setEnabled(s.enabled !== false);
-    setAlerts(s.alerts || { stuck: true, failed: true, budget: true, attention: true });
+    setAlerts({ ...DEFAULT_ALERTS, ...(s.alerts || {}) });
+    if (s.minCompletionMinutes != null) setMinCompletionMinutes(String(s.minCompletionMinutes));
+    if (s.minCompletionCost != null) setMinCompletionCost(String(s.minCompletionCost));
   }).catch((e) => setStatus({ configured: false, lastError: e.message }));
 
   useEffect(() => { load(); }, []);
@@ -41,7 +60,13 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
   const save = async () => {
     setBusy(true);
     try {
-      const body = { chatId, enabled, alerts };
+      const body = {
+        chatId,
+        enabled,
+        alerts,
+        minCompletionMinutes: Number(minCompletionMinutes),
+        minCompletionCost: Number(minCompletionCost),
+      };
       if (token) body.token = token;
       if (secret) body.secret = secret;
       const next = await api("/api/telegram/config", { method: "PUT", body: JSON.stringify(body) });
@@ -49,6 +74,18 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
       setToken("");
       setSecret("");
       pushToast({ ok: true, text: "telegram settings saved" });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const unmute = async () => {
+    setBusy(true);
+    try {
+      const next = await api("/api/telegram/config", { method: "PUT", body: JSON.stringify({ mutedUntil: null }) });
+      setStatus(next);
+      pushToast({ ok: true, text: "telegram unmuted" });
     } catch (e) {
       pushToast({ ok: false, text: e.message });
     } finally {
@@ -80,6 +117,11 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
       setBusy(false);
     }
   };
+
+  const isMuted = Boolean(status?.mutedUntil && Number(status.mutedUntil) > Date.now());
+  const mutedLabel = isMuted
+    ? new Date(status.mutedUntil).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", hour12: false }) + " Kyiv"
+    : "";
 
   return (
     <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings" label="Settings" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }} footer={
@@ -115,11 +157,17 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
             <span className="w-2 h-2 rounded-full" style={{ background: status?.configured ? "#3ddc97" : "#8b90a0" }} />
             {status?.configured ? "configured" : "not configured"}
             {status?.polling ? " · polling" : ""}
+            {isMuted ? " · muted until " + mutedLabel : ""}
           </div>
           <div className="text-white/50">chat {status?.chatId || "—"}</div>
           <div className="text-white/50">token {status?.tokenSet ? status.tokenMasked : "—"}</div>
           <div className="text-white/50">last sent {status?.lastSentAt || "—"}</div>
           {status?.lastError && <div className="text-red-300 break-words">last error {status.lastError}</div>}
+          {isMuted && (
+            <div className="pt-1">
+              <Button variant="secondary" size="sm" disabled={busy} onClick={unmute}>Unmute now</Button>
+            </div>
+          )}
         </div>
         <p className="text-xs text-white/45">Optional. The control room works with Telegram unset. Values are stored on the server and never shown in full.</p>
         <label className="block text-xs text-white/50">Bot token
@@ -133,12 +181,20 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
         </label>
         <Toggle id="tg-enabled" checked={enabled} onCheckedChange={setEnabled} label="Bridge enabled" />
         <div>
-          <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Alerts</div>
+          <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Alerts &amp; Notifications</div>
           <div className="alert-toggles">
             {ALERTS.map((a) => (
               <Toggle key={a.id} id={"tg-alert-" + a.id} checked={Boolean(alerts[a.id])} onCheckedChange={(on) => setAlerts((prev) => ({ ...prev, [a.id]: on }))} label={a.label} />
             ))}
           </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-xs text-white/50">Min completion (min)
+            <Input type="number" min="0" step="0.5" value={minCompletionMinutes} onChange={(e) => setMinCompletionMinutes(e.target.value)} className="mt-1 mono" />
+          </label>
+          <label className="block text-xs text-white/50">Min completion ($)
+            <Input type="number" min="0" step="0.05" value={minCompletionCost} onChange={(e) => setMinCompletionCost(e.target.value)} className="mt-1 mono" />
+          </label>
         </div>
         <div className="glass p-3 text-[11px] text-white/55 space-y-1">
           <div className="mono text-[10px] uppercase tracking-widest text-white/40">Webhook</div>

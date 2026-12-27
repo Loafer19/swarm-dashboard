@@ -129,6 +129,25 @@ export function createControl({ memory, demoStore, refresh }) {
       setTimeout(() => refresh(true), pool ? 400 : 40);
       return { summary: (action === "wake" ? "woke " : "retried ") + agent.name, agentId: agent.id };
     }
+    if (action === "steer") {
+      const issueId = String(arg?.issueId || "").trim();
+      const body = String(arg?.body || "").trim();
+      const agentId = arg?.agentId ? String(arg.agentId).trim() : null;
+      if (!issueId) { const e = new Error("issueId required"); e.status = 400; throw e; }
+      if (!body) { const e = new Error("Empty steer message"); e.status = 400; throw e; }
+      if (!pool) {
+        applyDemoControl(demoStore, { route: "/api/control/issues/" + issueId + "/steer", id: issueId, body: { body, agentId } });
+        setTimeout(() => refresh(true), 40);
+        return { summary: "steered " + issueId, issueId, agentId };
+      }
+      if (!uuid(issueId)) { const e = new Error("bad issue id"); e.status = 400; throw e; }
+      await pc("POST", "/issues/" + issueId + "/comments", { body });
+      if (agentId && uuid(agentId)) {
+        try { await pc("POST", "/agents/" + agentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: Telegram steer" }); } catch {}
+      }
+      setTimeout(() => refresh(true), 400);
+      return { summary: "steered " + issueId, issueId, agentId };
+    }
     const out = await executeTask(action, arg);
     setTimeout(() => refresh(true), pool ? 400 : 40);
     return { summary: (out?.issueIdentifier || out?.runId || out?.agentId || action) + " " + (out?.status || "ok") };
