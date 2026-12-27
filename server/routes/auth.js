@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import { DASHBOARD_PASSWORD } from "../config.js";
 import { pool } from "../adapters/paperclip.js";
+import { adapterMeta } from "../adapters/registry.js";
 
 const loginAttempts = new Map();
 
@@ -29,7 +30,11 @@ export function authed(req) {
 }
 
 export function mountAuth(app, memory) {
-  app.get("/healthz", (_req, res) => res.json({ ok: true, mode: memory.state?.mode || "starting", db: Boolean(pool), error: memory.lastError }));
+  app.get("/healthz", (_req, res) => {
+    let adapter = memory.state?.adapter || null;
+    if (!adapter) { try { adapter = adapterMeta(); } catch { adapter = null; } }
+    res.json({ ok: true, mode: memory.state?.mode || "starting", db: Boolean(pool), error: memory.lastError, adapter });
+  });
 
   app.post("/api/login", (req, res) => {
     const ip = req.ip;

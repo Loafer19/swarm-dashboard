@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { pool, pc, uuid, q, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/paperclip.js";
+import { getActiveAdapter } from "../adapters/registry.js";
 import { syncDemoStepLogs } from "./playbook-activity.js";
 
 const PLAYBOOKS_FILE = "playbooks.json";
@@ -155,8 +156,13 @@ export function createPlaybooks({ memory, refresh }) {
   let lastPersist = 0;
   let ticking = false;
 
-  const isLive = () => Boolean(pool);
-  const mode = () => (isLive() ? "paperclip" : "demo");
+  const mode = () => {
+    try {
+      const id = getActiveAdapter().id;
+      if (id === "paperclip" || id === "local" || id === "demo") return id;
+    } catch { /* registry is ready before the first request */ }
+    return pool ? "paperclip" : "demo";
+  };
 
   function loadPlaybooks() {
     if (playbooks) return playbooks;
@@ -368,7 +374,22 @@ export function createPlaybooks({ memory, refresh }) {
   // Cancel whatever Paperclip run is behind step s. If the runId is not known yet, look it up,
   // and keep watching for a late-arriving run so it gets cancelled as soon as it appears.
   function cancelStepRuns(run, s) {
-    if (!s || run.mode !== "paperclip") return;
+    if (!s) return;
+    if (run.mode === "local") {
+      s.cancelRequested = true;
+      const local = getActiveAdapter();
+      const ids = new Set();
+      if (s.runId) ids.add(s.runId);
+      const since = new Date(s.dispatchedAt || s.startedAt || 0).getTime() - 5000;
+      for (const row of local.peekRuns?.() || []) {
+        if (!PAPERCLIP_ACTIVE.has(row.status) && row.status !== "running") continue;
+        if (s.runId && row.id === s.runId) ids.add(row.id);
+        else if (s.issueId && row.issueId === s.issueId && new Date(row.createdAt || row.startedAt || 0).getTime() >= since) ids.add(row.id);
+      }
+      for (const id of ids) local.stopRun(id).catch(() => {});
+      return;
+    }
+    if (run.mode !== "paperclip") return;
     if (s.runId) cancelPcRun(s.runId);
     for (const r of matchingPcRuns(s)) if (PAPERCLIP_ACTIVE.has(r.status)) cancelPcRun(r.id);
     s.cancelRequested = true;
@@ -454,7 +475,17 @@ export function createPlaybooks({ memory, refresh }) {
     s.agentId = agent?.id || s.agentId || null;
     s.agentName = agent?.name || null;
     s.expectedSec = Math.round(historyAvgSec(run.playbookId, s.stepId, s.label) || s.estimatedSec || 60);
-    if (run.mode === "demo") {
+    if (run.mode === "local") {
+      s.status = "starting";
+      s.tokens = 0;
+      s.costUsd = 0;
+      dispatchLocal(run, idx).catch((e) => {
+        s.status = "failed";
+        s.error = String(e.message || e).slice(0, 300);
+        s.finishedAt = nowIso();
+        finishRun(run, "failed", s.label + ": " + s.error);
+      });
+    } else if (run.mode === "demo") {
       s.status = "running";
       // Compressed, realistic-looking simulation: a few seconds per step.
       s.simDurationSec = Math.round((6 + Math.min(8, (s.estimatedSec || 60) / 40) + Math.random() * 2) * 10) / 10;
@@ -480,6 +511,39 @@ export function createPlaybooks({ memory, refresh }) {
     saveRuns();
     broadcast(run);
     ensureTimer();
+  }
+
+  async function dispatchLocal(run, idx) {
+    const s = run.steps[idx];
+    const local = getActiveAdapter();
+    if (!s.agentId) throw new Error("no agent available for step " + s.label);
+    const agent = (memory.state?.agents || []).find((a) => a.id === s.agentId);
+    if (agent?.rawStatus === "paused") throw new Error(s.label + ": agent is paused");
+    const title = ("[" + run.playbookName + " · " + (idx + 1) + "/" + run.steps.length + " " + s.label + "] " + run.task).slice(0, 200);
+    const description = s.prompt + "\n\n---\nPlaybook run " + run.id + " · step " + (idx + 1) + " (" + s.label + "). When done, leave a short summary for the next step.";
+    const issue = await local.createTask({
+      title,
+      description: description.slice(0, 8000),
+      priority: "medium",
+      status: "todo",
+      assigneeAgentId: s.agentId,
+      wake: true,
+      source: "playbook",
+    });
+    s.issueId = issue.id;
+    s.issueIdentifier = issue.identifier || null;
+    s.runId = issue.runId || null;
+    s.dispatchedAt = nowIso();
+    if (!ACTIVE_RUN.has(run.status)) {
+      s.cancelRequested = true;
+      if (s.runId) local.stopRun(s.runId).catch(() => {});
+      saveRuns();
+      return;
+    }
+    if (s.status === "starting") s.status = "running";
+    saveRuns();
+    broadcast(run);
+    setTimeout(() => refresh?.(true), 40);
   }
 
   async function dispatchLive(run, idx) {
@@ -642,6 +706,68 @@ export function createPlaybooks({ memory, refresh }) {
     }
   }
 
+  async function tickLocal(run) {
+    const idx = run.currentStepIndex;
+    const s = run.steps[idx];
+    if (!s || !["running", "starting"].includes(s.status)) return;
+    const local = getActiveAdapter();
+    const runsAll = local.peekRuns?.() || memory.state?.runs || [];
+    let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
+    if (!pr && s.issueId) {
+      const since = new Date(s.dispatchedAt || s.startedAt || 0).getTime() - 5000;
+      const cands = runsAll.filter((r) => r.issueId === s.issueId && new Date(r.createdAt || r.startedAt || 0).getTime() >= since);
+      pr = cands.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] || null;
+      if (pr) s.runId = pr.id;
+    }
+    if (pr) {
+      s.tokens = (pr.inputTokens || 0) + (pr.outputTokens || 0);
+      s.costUsd = Math.round(Number(pr.costCents || 0)) / 100;
+      if (s.status === "starting") s.status = "running";
+    }
+    if (checkBudget(run)) return;
+    const age = Date.now() - new Date(s.startedAt).getTime();
+    if (!pr) {
+      if (age > LIVE_START_TIMEOUT_MS) {
+        s.status = "failed";
+        s.error = "agent did not start a run in time";
+        s.finishedAt = nowIso();
+        finishRun(run, "failed", s.label + ": " + s.error);
+      } else broadcast(run);
+      return;
+    }
+    if (PAPERCLIP_ACTIVE.has(pr.status)) {
+      if (age > LIVE_STEP_TIMEOUT_MS) {
+        local.stopRun(pr.id).catch(() => {});
+        s.status = "failed";
+        s.error = "step timed out";
+        s.finishedAt = nowIso();
+        finishRun(run, "timed_out", s.label + " timed out");
+        return;
+      }
+      broadcast(run);
+      if (Date.now() - lastPersist > 5000) saveRuns();
+      return;
+    }
+    s.finishedAt = pr.finishedAt || nowIso();
+    s.durationSec = Math.round(stepElapsedSec(s, Date.now()) * 10) / 10;
+    if (pr.status === "succeeded" || pr.status === "completed") {
+      s.status = "done";
+      try {
+        const logs = await local.getRunLog(pr.id, {});
+        const text = logs.map((l) => l.message).filter(Boolean).slice(-20).join("\n");
+        s.output = (text || (s.issueIdentifier ? s.issueIdentifier + " " : "") + s.label + " finished").slice(-3000);
+      } catch {
+        s.output = s.label + " finished";
+      }
+      if (checkBudget(run)) return;
+      advance(run, idx);
+    } else {
+      s.status = "failed";
+      s.error = pr.error || ("run " + pr.status);
+      finishRun(run, pr.status === "cancelled" ? "stopped" : "failed", s.label + ": " + s.error);
+    }
+  }
+
   async function tick() {
     if (ticking) return;
     ticking = true;
@@ -650,6 +776,7 @@ export function createPlaybooks({ memory, refresh }) {
       for (const run of loadRuns()) {
         if (run.status !== "running") continue;
         if (run.mode === "demo") tickDemo(run);
+        else if (run.mode === "local") await tickLocal(run);
         else await tickLive(run);
       }
     } finally {
@@ -809,6 +936,24 @@ export function createPlaybooks({ memory, refresh }) {
       syncDemoStepLogs(run, s, idx);
       logs = Array.isArray(s.logs) ? s.logs : [];
       if (!s.startedAt) note = s.status === "waiting_approval" ? "Waiting for approval before this step starts." : "This step has not started yet.";
+    } else if (run.mode === "local") {
+      const local = getActiveAdapter();
+      let localRunId = s.runId || null;
+      const all = local.peekRuns?.() || memory.state?.runs || [];
+      if (!localRunId && s.issueId) {
+        const since = new Date(s.dispatchedAt || s.startedAt || 0).getTime() - 5000;
+        const cands = all.filter((r) => r.issueId === s.issueId && new Date(r.createdAt || r.startedAt || 0).getTime() >= since);
+        localRunId = cands.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0]?.id || null;
+      }
+      if (localRunId) {
+        logs = await local.getRunLog(localRunId, {});
+        const pr = all.find((r) => r.id === localRunId);
+        paperclipRun = pr ? { id: pr.id, status: pr.status, agentId: pr.agentId, issueIdentifier: pr.issueIdentifier || s.issueIdentifier || null, inputTokens: pr.inputTokens || 0, outputTokens: pr.outputTokens || 0, costCents: pr.costCents ?? null, startedAt: pr.startedAt || null, finishedAt: pr.finishedAt || null, branch: pr.branch || null, worktreePath: pr.worktreePath || null } : { id: localRunId, status: s.status === "done" ? "succeeded" : s.status };
+      } else if (!s.startedAt) {
+        note = s.status === "waiting_approval" ? "Waiting for approval before this step starts." : "This step has not started yet.";
+      } else {
+        note = "Waiting for the local CLI run to appear…";
+      }
     } else {
       let pcRunId = s.runId || null;
       const all = memory.state?.runs || [];

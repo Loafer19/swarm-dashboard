@@ -147,7 +147,7 @@ export default function CardsView({ state, setSelected }) {
   return (
     <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-3 sm:p-4 lg:p-6 space-y-5">
       {state.mode === "idle" && (
-        <div className="glass px-4 py-2.5 mono text-[11px] text-white/55 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Swarm idle — no active runs right now. Showing live Paperclip state.</div>
+        <div className="glass px-4 py-2.5 mono text-[11px] text-white/55 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-400" /> {state.adapter?.id === "local" ? "Swarm idle — no active runs right now. Showing the local CLI runner." : state.adapter?.id === "demo" ? "Swarm idle — no active runs right now. Showing the demo sandbox." : "Swarm idle — no active runs right now. Showing live Paperclip state."}</div>
       )}
       {agents.length === 0 ? (
         <div className="glass p-10 text-center text-white/40 mono text-sm flex flex-col items-center gap-2"><Users size={18} strokeWidth={1.75} /> No agents for this filter.</div>

@@ -12,3 +12,9 @@ export const DAILY_BUDGET_USD = process.env.DAILY_BUDGET_USD != null && process.
   ? Number(process.env.DAILY_BUDGET_USD)
   : null;
 export const FORCE_DEMO = process.env.SWARM_FORCE_DEMO === "1";
+
+const ADAPTER_MODES = new Set(["auto", "paperclip", "local", "demo"]);
+const requestedAdapter = String(process.env.SWARM_ADAPTER || "auto").trim().toLowerCase();
+// auto: Paperclip when the DB is configured, else local when agents are configured, else demo.
+export const SWARM_ADAPTER = ADAPTER_MODES.has(requestedAdapter) ? requestedAdapter : "auto";
+export const SWARM_LOCAL_ENABLED = process.env.SWARM_LOCAL_ENABLED === "1";

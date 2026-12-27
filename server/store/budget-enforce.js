@@ -1,7 +1,8 @@
 // Real enforcement of per-agent budget caps: when an agent goes over its daily or monthly
 // limit, pause the agent and cancel its active runs (once per agent per period), and alert Telegram.
-import { pool, pc, uuid } from "../adapters/paperclip.js";
+import { pc, uuid } from "../adapters/paperclip.js";
 import { applyDemoControl } from "../adapters/demo.js";
+import { getActiveAdapter } from "../adapters/registry.js";
 import { ACTIVE } from "./stuck.js";
 import { enforcementEnabled, getEnforced, markEnforced } from "./budgets.js";
 
@@ -12,7 +13,13 @@ export function createBudgetEnforcer({ memory, demoStore, refresh }) {
   let busy = false;
 
   async function pauseAgent(agent, activeRuns) {
-    if (!pool) {
+    const adapter = getActiveAdapter();
+    if (adapter.id === "local") {
+      if (agent.rawStatus !== "paused") await adapter.pauseAgent(agent.id);
+      else for (const r of activeRuns) await adapter.stopRun(r.id);
+      return;
+    }
+    if (adapter.id !== "paperclip") {
       if (agent.rawStatus !== "paused") applyDemoControl(demoStore, { route: "/api/control/agents/" + agent.id + "/pause", id: agent.id, body: {} });
       else for (const r of activeRuns) applyDemoControl(demoStore, { route: "/api/control/runs/" + r.id + "/stop", id: r.id, body: {} });
       return;
