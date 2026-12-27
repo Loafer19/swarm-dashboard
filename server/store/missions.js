@@ -215,15 +215,47 @@ function demoScale() {
   return Number.isFinite(s) && s > 0 ? s : 1;
 }
 
+function extractBalancedJsonObjects(raw) {
+  const found = [];
+  let depth = 0, start = -1, inStr = false, esc = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inStr) {
+      if (esc) { esc = false; continue; }
+      if (ch === "\\") { esc = true; continue; }
+      if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start >= 0) {
+          found.push(raw.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
+  }
+  return found;
+}
+
 function parseJsonDecision(text) {
   const raw = String(text || "").trim();
   if (!raw) return null;
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidates = [];
-  if (fenced?.[1]) candidates.push(fenced[1].trim());
+  for (const m of raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    if (m[1]) candidates.push(m[1].trim());
+  }
   const firstBrace = raw.indexOf("{");
   const lastBrace = raw.lastIndexOf("}");
   if (firstBrace >= 0 && lastBrace > firstBrace) candidates.push(raw.slice(firstBrace, lastBrace + 1));
+  // Prefer the last balanced top-level JSON object (handles prose/snippets before the final decision)
+  const balanced = extractBalancedJsonObjects(raw);
+  for (let i = balanced.length - 1; i >= 0; i--) candidates.push(balanced[i]);
   candidates.push(raw);
   for (const c of candidates) {
     try {
@@ -253,7 +285,7 @@ function pickOutput(...sources) {
   // Combine distinct sources so prose answers are not lost.
   const uniq = [];
   for (const t of texts) if (!uniq.some((u) => u.includes(t))) uniq.push(t);
-  return uniq.join("\n\n").slice(-12000);
+  return uniq.join("\n\n").slice(-64000);
 }
 
 function matchAgent(agents, preferredId, roleHint) {
@@ -1854,8 +1886,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
                 }
               }
             }
-            if (extracted.length) streamText = extracted.slice(-3).join("\n\n").slice(-12000);
+            if (extracted.length) streamText = extracted.slice(-3).join("\n\n").slice(-64000);
             logs = meaningfulLogText(rows, { dropStderr: false });
+            return pickOutput(direct, ...extracted.slice(-4).reverse(), streamText, comments, logs);
           }
           return pickOutput(direct, streamText, comments, logs);
         }
