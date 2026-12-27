@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, Clock, Coins, Copy, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Workflow, X,
 } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
+import MissionsPanel from "../features/MissionsPanel.jsx";
 import { onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
@@ -84,8 +85,79 @@ function layerGroups(steps) {
   return [...cols.keys()].sort((a, b) => a - b).map((d) => cols.get(d));
 }
 
-function layoutDag(steps, box) {
-  const groups = layerGroups(steps);
+function expandPreviewFanout(rawSteps, mini) {
+  const base = (rawSteps || []).map((s, i) => ({
+    ...s,
+    _id: nodeKey(s, i),
+    dependsOn: Array.isArray(s.dependsOn) ? [...s.dependsOn] : [],
+  }));
+  const out = [...base];
+  for (const p of base) {
+    if (!p.fanout?.enabled) continue;
+    const hasChildren = base.some((s) => s.parentStepId === p._id || (s.isDynamic && (s.dependsOn || []).includes(p._id)));
+    if (hasChildren) continue;
+    const maxW = Math.max(1, Math.min(8, Math.round(Number(p.fanout?.maxWorkers) || 4)));
+    const virtuals = [];
+    if (mini) {
+      virtuals.push({
+        id: p._id + "__virt_1",
+        _id: p._id + "__virt_1",
+        label: "Worker 1",
+        isVirtualFanout: true,
+        maxWorkers: maxW,
+        parentStepId: p._id,
+        dependsOn: [p._id],
+        status: "virtual",
+      });
+      if (maxW > 1) {
+        virtuals.push({
+          id: p._id + "__virt_2",
+          _id: p._id + "__virt_2",
+          label: "×" + maxW + " workers",
+          isVirtualFanout: true,
+          maxWorkers: maxW,
+          parentStepId: p._id,
+          dependsOn: [p._id],
+          status: "virtual",
+        });
+      }
+    } else {
+      const count = maxW >= 3 ? 3 : maxW;
+      for (let i = 1; i <= count; i++) {
+        const isOverflow = maxW >= 3 && i === 3;
+        virtuals.push({
+          id: p._id + "__virt_" + i,
+          _id: p._id + "__virt_" + i,
+          label: isOverflow ? ("… up to " + maxW + " workers") : ("Worker " + i),
+          isVirtualFanout: true,
+          maxWorkers: maxW,
+          parentStepId: p._id,
+          dependsOn: [p._id],
+          status: "virtual",
+        });
+      }
+    }
+    const vIds = virtuals.map((v) => v._id);
+    for (const node of out) {
+      if (node._id === p._id || vIds.includes(node._id)) continue;
+      if ((node.dependsOn || []).includes(p._id)) {
+        const rewired = [];
+        for (const d of node.dependsOn) {
+          if (d === p._id) rewired.push(...vIds);
+          else rewired.push(d);
+        }
+        node.dependsOn = [...new Set(rewired)];
+      }
+    }
+    const at = out.findIndex((n) => n._id === p._id);
+    out.splice(at + 1, 0, ...virtuals);
+  }
+  return out;
+}
+
+function layoutDag(steps, box, mini = false) {
+  const expanded = expandPreviewFanout(steps, mini);
+  const groups = layerGroups(expanded);
   const pos = new Map();
   let bottom = box.pad;
   groups.forEach((col, ci) => {
@@ -107,7 +179,12 @@ function layoutDag(steps, box) {
       const x2 = to.x;
       const y2 = to.y + box.h / 2;
       const c = Math.max(18, (x2 - x1) / 2);
-      edges.push({ id: dep + ">" + n._id, d: "M " + x1 + " " + y1 + " C " + (x1 + c) + " " + y1 + ", " + (x2 - c) + " " + y2 + ", " + x2 + " " + y2 });
+      const dashed = Boolean(from.n.isVirtualFanout || to.n.isVirtualFanout);
+      edges.push({
+        id: dep + ">" + n._id,
+        dashed,
+        d: "M " + x1 + " " + y1 + " C " + (x1 + c) + " " + y1 + ", " + (x2 - c) + " " + y2 + ", " + x2 + " " + y2,
+      });
     }
   }
   const width = box.pad * 2 + groups.length * box.w + Math.max(0, groups.length - 1) * box.colGap;
@@ -150,22 +227,38 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
   const box = mini
     ? { w: 112, h: 36, colGap: 28, rowGap: 8, pad: 8 }
     : { w: 208, h: 148, colGap: 52, rowGap: 14, pad: 12 };
-  const layout = layoutDag(steps || [], box);
+  const layout = layoutDag(steps || [], box, mini);
   return (
     <div className={"pb-dag scroll-thin" + (mini ? " pb-dag-mini" : "")} data-dag={mini ? "preview" : "run"}>
       <div className="pb-dag-canvas" style={{ width: layout.width, height: layout.height }}>
         <svg className="pb-dag-svg" width={layout.width} height={layout.height} aria-hidden="true">
-          {layout.edges.map((e) => <path key={e.id} d={e.d} className="pb-dag-edge" />)}
+          {layout.edges.map((e) => <path key={e.id} d={e.d} className={"pb-dag-edge" + (e.dashed ? " pb-dag-edge-dashed" : "")} />)}
         </svg>
         {[...layout.pos.values()].map(({ x, y, n }) => {
-          const st = visualStatus(n);
-          const gated = st === "waiting_gate";
-          const selected = selectedId === n._id;
-          const interactive = !mini && Boolean(onSelect);
+          const isVirtual = Boolean(n.isVirtualFanout);
+          const st = isVirtual ? "virtual" : visualStatus(n);
+          const gated = !isVirtual && st === "waiting_gate";
+          const selected = !isVirtual && selectedId === n._id;
+          const interactive = !mini && !isVirtual && Boolean(onSelect);
           const body = (
             <>
               {mini ? (
-                <div className="pb-node-mini-label" title={n.label}>{n.label}</div>
+                <div className="pb-node-mini-label" title={n.label}>
+                  {isVirtual && <Split size={10} strokeWidth={2} className="shrink-0 opacity-80" />}
+                  <span className="truncate">{n.label}</span>
+                </div>
+              ) : isVirtual ? (
+                <>
+                  <div className="pb-node-title">
+                    <Split size={12} strokeWidth={2} className="text-accent shrink-0" />
+                    <span>{n.label}</span>
+                  </div>
+                  <div className="pb-node-agent mono">dynamic · up to {n.maxWorkers}</div>
+                  <div className="pb-node-meta mono">
+                    <span className="pb-node-status">fan-out slot</span>
+                    <span>parallel</span>
+                  </div>
+                </>
               ) : (
                 <>
                   <div className="pb-node-title">
@@ -253,7 +346,7 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
         <Workflow size={16} strokeWidth={1.75} className="pb-card-icon" />
       </div>
       <p className="pb-card-desc">{pb.description || "No description."}</p>
-      <DagSummary steps={pb.steps} />
+      <DagGraph steps={pb.steps} variant="mini" />
       <div className="pb-card-badges">
         <span className="pb-chip mono"><Coins size={11} strokeWidth={1.75} /> ${Number(pb.budgetCapUsd || 0).toFixed(2)} cap</span>
         <span className={"pb-chip mono" + (pb.approveBeforePush ? " pb-chip-on" : "")}>
@@ -658,7 +751,9 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 }
 
 // ---------------- View ----------------
-export default function PlaybooksView({ state, container, initialRunId = null }) {
+export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", initialMissionId = null }) {
+  const [tab, setTab] = useState(initialTab === "missions" ? "missions" : "dag");
+  const [activeMissionsCount, setActiveMissionsCount] = useState(0);
   const [playbooks, setPlaybooks] = useState([]);
   const [runs, setRuns] = useState([]);
   const [mode, setMode] = useState(null);
@@ -699,6 +794,14 @@ export default function PlaybooksView({ state, container, initialRunId = null })
       });
     } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
       setPlaybooks(m.playbooks);
+    }
+  }), []);
+  useEffect(() => {
+    api("/api/missions").then((r) => setActiveMissionsCount(Number(r.activeCount || 0))).catch(() => {});
+  }, []);
+  useEffect(() => onWsMessage((m) => {
+    if (m.type === "mission") {
+      api("/api/missions").then((r) => setActiveMissionsCount(Number(r.activeCount || 0))).catch(() => {});
     }
   }), []);
   // Fallback refresh while the shared socket is down.
@@ -770,11 +873,32 @@ export default function PlaybooksView({ state, container, initialRunId = null })
       <div className="pb-view-inner">
         <div className="pb-top">
           <div className="min-w-0">
-            <h2 className="pb-h2"><Workflow size={16} strokeWidth={1.75} /> Playbooks</h2>
-            <div className="mono text-[11px] text-white/55">DAG playbooks with parallel branches, dynamic fan-out, budget caps, and approve gates{mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip live") : ""}</div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="pb-h2"><Workflow size={16} strokeWidth={1.75} /> Playbooks</h2>
+              <div className="pb-seg" role="tablist" aria-label="Orchestration mode">
+                <button type="button" role="tab" aria-selected={tab === "dag"} className={"pb-seg-btn" + (tab === "dag" ? " pb-seg-on" : "")} onClick={() => setTab("dag")} data-tab="dag">
+                  <Workflow size={12} strokeWidth={1.75} /> DAG Pipelines
+                </button>
+                <button type="button" role="tab" aria-selected={tab === "missions"} className={"pb-seg-btn" + (tab === "missions" ? " pb-seg-on" : "")} onClick={() => setTab("missions")} data-tab="missions">
+                  <Cpu size={12} strokeWidth={1.75} /> Supervisor Missions
+                  {activeMissionsCount > 0 && <span className="pb-seg-badge mono">{activeMissionsCount}</span>}
+                </button>
+              </div>
+            </div>
+            <div className="mono text-[11px] text-white/55 mt-1">
+              {tab === "dag"
+                ? "DAG pipelines with parallel branches, dynamic fan-out, budget caps, and approve gates"
+                : "Active Supervisor orchestrator loop: observe → decide → act across dynamic workers"}
+              {mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip live") : ""}
+            </div>
           </div>
-          <Button variant="primary" size="md" onClick={() => setEditor({ initial: null })} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
+          {tab === "dag" && (
+            <Button variant="primary" size="md" onClick={() => setEditor({ initial: null })} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
+          )}
         </div>
+        {tab === "missions" ? (
+          <MissionsPanel state={state} container={container} initialMissionId={initialMissionId} onActiveCountChange={setActiveMissionsCount} />
+        ) : (<>
 
         <div className="pb-grid">
           {playbooks.map((pb) => (
@@ -818,6 +942,7 @@ export default function PlaybooksView({ state, container, initialRunId = null })
             </div>
           </Panel>
         </div>
+        </>)}
       </div>
 
       {launch && <LaunchModal pb={launch} onClose={() => setLaunch(null)} onStart={start} />}

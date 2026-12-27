@@ -6,10 +6,11 @@ import { mountHistory } from "./history.js";
 import { mountDemo } from "./demo.js";
 import { mountTelegramWebhook, mountTelegramApi } from "./telegram.js";
 import { mountPlaybooks } from "./playbooks.js";
+import { mountMissions } from "./missions.js";
 import { mountPlugins } from "./plugins.js";
 import { mountLocal } from "./local.js";
 
-export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks }) {
+export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions }) {
   mountAuth(app, memory);
   mountTelegramWebhook(app, memory);
   app.use("/api", (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: "auth_required" })));
@@ -22,5 +23,6 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   mountDemo(app, { demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
   mountTelegramApi(app, memory);
   if (playbooks) mountPlaybooks(app, playbooks);
+  if (missions) mountMissions(app, missions);
   app.use("/api", (_req, res) => res.status(404).json({ error: "not_found" }));
 }

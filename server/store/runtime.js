@@ -9,6 +9,7 @@ import { effectiveCompanyDailyBudget } from "./budgets.js";
 
 export function createRuntime(memory, demoStore) {
   let playbooks = null;
+  let missions = null;
   let enforcer = null;
 
   // Company daily budget comes from /data (saved in Analytics) and falls back to DAILY_BUDGET_USD.
@@ -29,6 +30,18 @@ export function createRuntime(memory, demoStore) {
     const before = (attention.playbookGates || []).length;
     attention.playbookGates = gates;
     attention.count = (attention.count || 0) - before + gates.length;
+    s.attention = attention;
+    return s;
+  }
+
+  function applyMissionEscalations(s) {
+    if (!s || !missions) return s;
+    let escalations = [];
+    try { escalations = missions.pendingEscalations(); } catch { escalations = []; }
+    const attention = s.attention || { approvals: [], failedRuns: [], blockedIssues: [], errorAgents: [], count: 0 };
+    const before = (attention.missionEscalations || []).length;
+    attention.missionEscalations = escalations;
+    attention.count = (attention.count || 0) - before + escalations.length;
     s.attention = attention;
     return s;
   }
@@ -129,7 +142,7 @@ export function createRuntime(memory, demoStore) {
 
   async function refresh(broadcast = true) {
     try {
-      const s = applyAdapter(applyPlaybookGates(applyCompanyBudget(await loadState())));
+      const s = applyAdapter(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState()))));
       memory.lastError = null;
       const h = crypto.createHash("sha1").update(JSON.stringify({ ...s, generatedAt: 0 })).digest("hex");
       const changed = h !== memory.stateHash;
@@ -151,6 +164,7 @@ export function createRuntime(memory, demoStore) {
   return {
     loadState, refresh, pushLogs, watchedRunIds,
     setPlaybooks(p) { playbooks = p; },
+    setMissions(m) { missions = m; },
     setEnforcer(e) { enforcer = e; },
   };
 }

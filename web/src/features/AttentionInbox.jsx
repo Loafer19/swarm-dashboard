@@ -14,6 +14,7 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
   const agentName = (id) => state.agents.find((a) => a.id === id)?.name || "agent";
   const groups = [
     { key: "stuck", label: "Stuck", items: attention?.stuckRuns || [] },
+    { key: "missions", label: "Mission escalations", items: attention?.missionEscalations || [] },
     { key: "gates", label: "Playbook gates", items: attention?.playbookGates || [] },
     { key: "approvals", label: "Approvals", items: attention?.approvals || [] },
     { key: "failed", label: "Failed runs", items: attention?.failedRuns || [] },
@@ -44,6 +45,22 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
                   <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(r.id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>
                   <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(r.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>
                   <Btn disabled={!!busy} onClick={() => inspectRun(r)}>Inspect</Btn>
+                </div>
+              </div>
+            ))}
+            {g.key === "missions" && g.items.map((escItem) => (
+              <div key={escItem.missionId} className="bg-black/30 rounded-md px-2.5 py-2 border border-amber-400/20">
+                <div className="flex items-center gap-1.5 text-xs min-w-0">
+                  <span className="mono text-[10px] text-amber-300 uppercase shrink-0">SUPERVISOR</span>
+                  <span className="text-white/90 font-medium truncate">{escItem.title}</span>
+                </div>
+                <div className="text-[11px] text-white/70 mt-0.5">{escItem.question}</div>
+                <div className="mono text-[10px] text-white/40 mt-0.5">
+                  Cycle {escItem.cycle}/{escItem.maxCycles} · waiting since {ago(escItem.since)} · ${Number(escItem.costUsd || 0).toFixed(2)}{escItem.budgetCapUsd ? " / $" + Number(escItem.budgetCapUsd).toFixed(2) : ""}
+                </div>
+                <div className="flex gap-1.5 mt-2">
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/missions/" + encodeURIComponent(escItem.missionId) + "/approve", { note: "Approved from Attention Inbox" })}>{busy === "approve" ? "…" : "Approve"}</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/missions/" + encodeURIComponent(escItem.missionId) + "/reject", { reason: "Rejected from Attention Inbox" })}>{busy === "reject" ? "…" : "Reject"}</Btn>
                 </div>
               </div>
             ))}
