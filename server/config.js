@@ -18,3 +18,12 @@ const requestedAdapter = String(process.env.SWARM_ADAPTER || "auto").trim().toLo
 // auto: Paperclip when the DB is configured, else local when agents are configured, else demo.
 export const SWARM_ADAPTER = ADAPTER_MODES.has(requestedAdapter) ? requestedAdapter : "auto";
 export const SWARM_LOCAL_ENABLED = process.env.SWARM_LOCAL_ENABLED === "1";
+
+// Optional lightweight direct-API supervisor (OpenAI-compatible /chat/completions).
+// Off unless SUPERVISOR_API_KEY (or XAI_API_KEY) is explicitly set; otherwise missions use the CLI/agent supervisor.
+export const SUPERVISOR_API_KEY = process.env.SUPERVISOR_API_KEY || process.env.XAI_API_KEY || "";
+export const SUPERVISOR_API_BASE = (process.env.SUPERVISOR_API_BASE || "https://api.x.ai/v1").replace(/\/+$/, "");
+export const SUPERVISOR_MODEL = process.env.SUPERVISOR_MODEL || "grok-4-1-fast-non-reasoning";
+export function supervisorApiConfigured() {
+  return Boolean(SUPERVISOR_API_KEY);
+}

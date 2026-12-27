@@ -9,6 +9,9 @@ import {
   pc, fetchLogs, PAPERCLIP_API_KEY,
   meaningfulLogText, runResultText, fetchPaperclipRunResult, fetchPaperclipIssueComments, agentCommentText,
 } from "../adapters/paperclip.js";
+import {
+  SUPERVISOR_API_KEY, SUPERVISOR_API_BASE, SUPERVISOR_MODEL, supervisorApiConfigured,
+} from "../config.js";
 
 const FILE = "missions.json";
 const MAX_MISSIONS = 60;
@@ -23,6 +26,47 @@ const AUTONOMY_POLICIES = new Set(["co_pilot", "guardrailed", "full_auto"]);
 const DEFAULT_STUCK_TIMEOUT_SEC = 300;
 const BLACKBOARD_KEYS = ["decisions", "contracts", "lockedFiles", "findings"];
 const BLACKBOARD_MAX_ITEMS = 40;
+const SUPERVISOR_PROMPT_CAP = 8000;
+const SUPERVISOR_BLACKBOARD_CAP = 2400;
+const SUPERVISOR_MODES = new Set(["auto", "api", "agent"]);
+const RUN_ACTIVE = new Set(["pending", "running", "starting", "queued", "in_progress"]);
+const CLOSED_ISSUE = new Set(["done", "cancelled"]);
+
+function normalizeSupervisorMode(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  return SUPERVISOR_MODES.has(raw) ? raw : "auto";
+}
+
+// "api" only when explicitly requested or auto AND a key is configured; never silently bills otherwise.
+function resolveSupervisorMode(m) {
+  const requested = normalizeSupervisorMode(m?.supervisorMode);
+  if (requested === "agent") return "agent";
+  return supervisorApiConfigured() ? "api" : "agent";
+}
+
+function runTokens(r) {
+  if (!r) return 0;
+  const split = Number(r.inputTokens || 0) + Number(r.outputTokens || 0);
+  const direct = r.tokens != null ? Number(r.tokens) : 0;
+  return Math.max(0, Math.round(Math.max(Number.isFinite(direct) ? direct : 0, split)));
+}
+
+function runCostUsd(r) {
+  if (!r) return 0;
+  if (r.costUsd != null && Number.isFinite(Number(r.costUsd))) return Number(r.costUsd);
+  return Number(r.costCents || 0) / 100;
+}
+
+function pushUnique(list, id) {
+  const arr = Array.isArray(list) ? list : [];
+  if (id && !arr.includes(id)) arr.push(id);
+  return arr;
+}
+
+function fmtTokensShort(n) {
+  const v = Math.round(Number(n) || 0);
+  return v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e3 ? (v / 1e3).toFixed(1) + "k" : String(v);
+}
 
 function normalizePolicy(value, requireHumanApproval) {
   const raw = String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
@@ -126,6 +170,29 @@ function blackboardText(m) {
     lines.push(k + ":");
     for (const item of bb[k]) lines.push("  - " + item);
   }
+  return lines.join("\n");
+}
+
+// Concise Blackboard for supervisor prompts: newest entries first per section, hard char cap.
+function cappedBlackboardText(m, maxChars = SUPERVISOR_BLACKBOARD_CAP) {
+  const bb = ensureBlackboard(m);
+  if (!blackboardCount(bb)) return "BLACKBOARD: (empty — record agreed decisions, contracts, locked files and findings with update_blackboard)";
+  const lines = ["BLACKBOARD (shared mission memory — respect locked files and agreed contracts; newest entries first):"];
+  let used = lines[0].length;
+  let omitted = 0;
+  for (const k of BLACKBOARD_KEYS) {
+    if (!bb[k].length) continue;
+    lines.push(k + ":");
+    used += k.length + 2;
+    const items = bb[k].slice().reverse();
+    for (const item of items) {
+      const line = "  - " + String(item).slice(0, 240);
+      if (used + line.length + 1 > maxChars) { omitted += 1; continue; }
+      lines.push(line);
+      used += line.length + 1;
+    }
+  }
+  if (omitted) lines.push("  … " + omitted + " older blackboard entr" + (omitted === 1 ? "y" : "ies") + " omitted");
   return lines.join("\n");
 }
 
@@ -260,6 +327,13 @@ function decorateMission(m) {
     supervisorAgentName: m.supervisorAgentName || "Supervisor",
     workerAgentIds: Array.isArray(m.workerAgentIds) ? m.workerAgentIds : [],
     budgetCapUsd: m.budgetCapUsd,
+    maxTokens: Number(m.maxTokens || 0) || null,
+    supervisorMode: normalizeSupervisorMode(m.supervisorMode),
+    supervisorModeActive: resolveSupervisorMode(m),
+    supervisorApiConfigured: supervisorApiConfigured(),
+    supervisorTokens: Math.round(Number(m._supervisorTokens || 0)),
+    unattachedTokens: Math.round(Number(m._unattachedTokens || 0)),
+    supervisorIssueIds: Array.isArray(m.supervisorIssueIds) ? m.supervisorIssueIds : [],
     maxCycles: m.maxCycles,
     maxWorkers: m.maxWorkers,
     requireHumanApproval: Boolean(m.requireHumanApproval),
@@ -556,9 +630,92 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (m.decisions.length > 100) m.decisions = m.decisions.slice(-100);
   }
 
+  function missionRuns(m) {
+    try {
+      const adapter = getActiveAdapter();
+      if (m.adapterMode === "local" && typeof adapter?.peekRuns === "function") return adapter.peekRuns() || [];
+    } catch {}
+    return memory.state?.runs || [];
+  }
+
+  function supervisorIssueSet(m) {
+    const ids = new Set(Array.isArray(m.supervisorIssueIds) ? m.supervisorIssueIds : []);
+    if (m.supervisorRun?.issueId) ids.add(m.supervisorRun.issueId);
+    return ids;
+  }
+
+  function workerIssueSet(w) {
+    const ids = new Set(Array.isArray(w.issueIds) ? w.issueIds : []);
+    if (w.issueId) ids.add(w.issueId);
+    return ids;
+  }
+
+  // Sum EVERY run of every mission issue (all supervisor cycle issues, all runs and retries per
+  // worker issue) plus unattached runs of mission agents started inside the mission window
+  // (duplicate wakeups). Includes finished/cancelled runs, so their final usage is never dropped.
+  function syncUsage(m) {
+    if (m.adapterMode === "demo") return;
+    const runs = missionRuns(m);
+    if (!runs.length) return;
+    const seen = new Set();
+    const supIssues = supervisorIssueSet(m);
+    let supTokens = Number(m._supervisorApiTokens || 0);
+    let supCost = Number(m._supervisorApiCostUsd || 0);
+    const supRunIds = new Set([m.supervisorRun?.runId].filter(Boolean));
+    for (const r of runs) {
+      if ((r.issueId && supIssues.has(r.issueId)) || (!r.issueId && supRunIds.has(r.id))) {
+        seen.add(r.id);
+        supTokens += runTokens(r);
+        supCost += runCostUsd(r);
+      }
+    }
+    const workerAgents = new Set();
+    for (const w of m.workers || []) {
+      const ids = workerIssueSet(w);
+      if (w.agentId) workerAgents.add(w.agentId);
+      let tok = 0;
+      let cost = 0;
+      let matched = 0;
+      for (const r of runs) {
+        if (seen.has(r.id)) continue;
+        if ((r.issueId && ids.has(r.issueId)) || (!ids.size && w.runId && r.id === w.runId) || (w.runId && r.id === w.runId)) {
+          seen.add(r.id);
+          tok += runTokens(r);
+          cost += runCostUsd(r);
+          matched += 1;
+        }
+      }
+      if (matched) {
+        w.tokens = tok;
+        w.costUsd = Math.round(cost * 10000) / 10000;
+        w.runCount = matched;
+      }
+    }
+    const missionAgents = new Set([m.supervisorAgentId, ...(m.workerAgentIds || []), ...workerAgents].filter(Boolean));
+    const start = new Date(m.startedAt || m.createdAt || 0).getTime() - 5000;
+    const end = (m.finishedAt ? new Date(m.finishedAt).getTime() : Date.now()) + 60000;
+    let unTokens = 0;
+    let unCost = 0;
+    let unCount = 0;
+    for (const r of runs) {
+      if (r.issueId || seen.has(r.id) || !missionAgents.has(r.agentId)) continue;
+      const t = new Date(r.createdAt || r.startedAt || 0).getTime();
+      if (!t || t < start || t > end) continue;
+      seen.add(r.id);
+      unTokens += runTokens(r);
+      unCost += runCostUsd(r);
+      unCount += 1;
+    }
+    m._supervisorTokens = Math.round(supTokens);
+    m._supervisorCostUsd = Math.round(supCost * 10000) / 10000;
+    m._unattachedTokens = Math.round(unTokens);
+    m._unattachedCostUsd = Math.round(unCost * 10000) / 10000;
+    m._unattachedRuns = unCount;
+  }
+
   function recomputeTotals(m) {
-    let cost = Number(m._supervisorCostUsd || 0);
-    let tokens = Number(m._supervisorTokens || 0);
+    let cost = Number(m._supervisorCostUsd || 0) + Number(m._unattachedCostUsd || 0);
+    let tokens = Number(m._supervisorTokens || 0) + Number(m._unattachedTokens || 0);
     for (const w of m.workers || []) {
       cost += Number(w.costUsd || 0);
       tokens += Number(w.tokens || 0);
@@ -580,6 +737,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
     const supervisorCostUsd = Math.round(Number(m._supervisorCostUsd || 0) * 10000) / 10000;
     const supervisorTokens = Math.round(Number(m._supervisorTokens || 0));
+    const unattachedTokens = Math.round(Number(m._unattachedTokens || 0));
     workersCostUsd = Math.round(workersCostUsd * 10000) / 10000;
     workersTokens = Math.round(workersTokens);
     const now = Date.now();
@@ -595,6 +753,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       workersTokens,
       totalCostUsd: m.costUsd,
       totalTokens: m.tokens,
+      unattachedTokens,
+      supervisorMode: resolveSupervisorMode(m),
+      cycleTokens: 0,
+      deltaTokens: 0,
       activeWorkers,
       actionCount: Number(actionCount) || 0,
       summary: String(summary || "").slice(0, 220),
@@ -604,7 +766,44 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (idx >= 0) m.cycleMetrics[idx] = entry;
     else m.cycleMetrics.push(entry);
     if (m.cycleMetrics.length > 60) m.cycleMetrics = m.cycleMetrics.slice(-60);
+    recomputeCycleDeltas(m);
     return entry;
+  }
+
+  // Per-cycle spend = this cycle's cumulative total minus the previous cycle's cumulative total.
+  function recomputeCycleDeltas(m) {
+    const list = Array.isArray(m.cycleMetrics) ? m.cycleMetrics : [];
+    let prevTok = 0;
+    let prevCost = 0;
+    for (const c of list) {
+      const tok = Number(c.totalTokens || 0);
+      const cost = Number(c.totalCostUsd || 0);
+      c.cycleTokens = Math.max(0, Math.round(tok - prevTok));
+      c.deltaTokens = c.cycleTokens;
+      c.cycleCostUsd = Math.max(0, Math.round((cost - prevCost) * 10000) / 10000);
+      prevTok = Math.max(prevTok, tok);
+      prevCost = Math.max(prevCost, cost);
+    }
+  }
+
+  // Keep the latest cycle entry live so tokens that land after the decision (workers still
+  // running, cancelled runs reporting final usage) are attributed to the current cycle.
+  function refreshLatestCycleMetric(m) {
+    const list = Array.isArray(m.cycleMetrics) ? m.cycleMetrics : [];
+    if (!list.length) return;
+    const last = list[list.length - 1];
+    if (Number(last.cycle) !== Number(m.cycle || 1) && ACTIVE_MISSION.has(m.status)) return;
+    let workersTokens = 0;
+    let workersCostUsd = 0;
+    for (const w of m.workers || []) { workersTokens += Number(w.tokens || 0); workersCostUsd += Number(w.costUsd || 0); }
+    last.workersTokens = Math.round(workersTokens);
+    last.workersCostUsd = Math.round(workersCostUsd * 10000) / 10000;
+    last.supervisorTokens = Math.round(Number(m._supervisorTokens || 0));
+    last.supervisorCostUsd = Math.round(Number(m._supervisorCostUsd || 0) * 10000) / 10000;
+    last.unattachedTokens = Math.round(Number(m._unattachedTokens || 0));
+    last.totalTokens = Math.max(Number(last.totalTokens || 0), Math.round(Number(m.tokens || 0)));
+    last.totalCostUsd = Math.max(Number(last.totalCostUsd || 0), Number(m.costUsd || 0));
+    recomputeCycleDeltas(m);
   }
 
   function collectGateContext(m, opts = {}) {
@@ -722,6 +921,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       maxCycles: act.maxCycles || Math.min(4, m.maxCycles || 8),
       maxWorkers: act.maxWorkers || Math.min(3, m.maxWorkers || 5),
       budgetCapUsd: act.budgetCapUsd ? Math.min(remaining, Number(act.budgetCapUsd)) : remaining,
+      maxTokens: m.maxTokens || null,
+      supervisorMode: m.supervisorMode || "auto",
       autonomyPolicy: act.autonomyPolicy || policyOf(m),
       repoPath: act.repoPath || m.repoPath || null,
       requireIntegrationGate: act.requireIntegrationGate !== undefined ? act.requireIntegrationGate : m.requireIntegrationGate,
@@ -769,6 +970,84 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
   }
 
+  async function closeAdapterIssue(mode, issueId, status = "cancelled") {
+    if (!issueId || mode === "demo") return;
+    try {
+      const adapter = getActiveAdapter();
+      if (adapter && typeof adapter.closeIssue === "function") await adapter.closeIssue(issueId, status);
+    } catch { /* issue may already be closed */ }
+  }
+
+  // Cancel every active/queued run of the mission: all runs on supervisor cycle issues and worker
+  // issues (including follow-up/automation re-runs), plus unattached runs of mission agents
+  // started during the mission window. Optionally close the issues so automation cannot re-wake them.
+  async function cancelMissionRuns(m, { closeIssues = true, keepWorkers = false } = {}) {
+    if (m.adapterMode === "demo") return { cancelledRuns: 0, closedIssues: 0 };
+    try { await refresh?.(true); } catch {}
+    const runs = missionRuns(m);
+    const supIssues = supervisorIssueSet(m);
+    const workerIssues = new Set();
+    for (const w of m.workers || []) for (const id of workerIssueSet(w)) workerIssues.add(id);
+    const missionAgents = new Set([m.supervisorAgentId, ...(m.workerAgentIds || []), ...(m.workers || []).map((w) => w.agentId)].filter(Boolean));
+    const start = new Date(m.startedAt || m.createdAt || 0).getTime() - 5000;
+    const targets = new Set();
+    for (const r of runs) {
+      if (!RUN_ACTIVE.has(r.status)) continue;
+      if (r.issueId && (supIssues.has(r.issueId) || workerIssues.has(r.issueId))) targets.add(r.id);
+      else if (!r.issueId && missionAgents.has(r.agentId)) {
+        const t = new Date(r.createdAt || r.startedAt || 0).getTime();
+        if (t && t >= start) targets.add(r.id);
+      }
+    }
+    if (m.supervisorRun?.runId && ACTIVE_WORKER.has(m.supervisorRun.status)) targets.add(m.supervisorRun.runId);
+    if (!keepWorkers) {
+      for (const w of m.workers || []) if (w.runId && (ACTIVE_WORKER.has(w.status) || w.status === "cancelled")) targets.add(w.runId);
+    }
+    await Promise.all([...targets].map((id) => cancelAdapterRun(m.adapterMode, id)));
+    let closed = 0;
+    if (closeIssues) {
+      const ids = [...supIssues, ...workerIssues];
+      await Promise.all(ids.map((id) => closeAdapterIssue(m.adapterMode, id, "cancelled")));
+      closed = ids.length;
+      // Changing an issue status can itself enqueue an automation run; sweep again shortly after.
+      const sweep = async () => {
+        try { await refresh?.(true); } catch {}
+        const later = missionRuns(m).filter((r) => RUN_ACTIVE.has(r.status) && (
+          (r.issueId && (supIssues.has(r.issueId) || workerIssues.has(r.issueId)))
+          || (!r.issueId && missionAgents.has(r.agentId) && new Date(r.createdAt || r.startedAt || 0).getTime() >= start)
+        ));
+        await Promise.all(later.map((r) => cancelAdapterRun(m.adapterMode, r.id)));
+      };
+      setTimeout(() => { sweep().catch(() => {}); }, 4000).unref?.();
+      setTimeout(() => { sweep().catch(() => {}); }, 15000).unref?.();
+    }
+    return { cancelledRuns: targets.size, closedIssues: closed };
+  }
+
+  // Close supervisor cycle issues from earlier cycles so Paperclip automation cannot re-wake them.
+  async function closePriorSupervisorIssues(m, { keepIssueId = null } = {}) {
+    if (m.adapterMode === "demo") return;
+    const ids = [...supervisorIssueSet(m)].filter((id) => id !== keepIssueId && !(m._closedSupervisorIssues || []).includes(id));
+    if (!ids.length) return;
+    const runs = missionRuns(m);
+    for (const id of ids) {
+      for (const r of runs) {
+        if (r.issueId === id && RUN_ACTIVE.has(r.status)) await cancelAdapterRun(m.adapterMode, r.id);
+      }
+      await closeAdapterIssue(m.adapterMode, id, "done");
+      m._closedSupervisorIssues = pushUnique(m._closedSupervisorIssues, id);
+    }
+    // A status change can enqueue an automation run on the closed issue; cancel those shortly after.
+    const closedIds = new Set(ids);
+    const sweep = async () => {
+      try { await refresh?.(true); } catch {}
+      const later = missionRuns(m).filter((r) => r.issueId && closedIds.has(r.issueId) && RUN_ACTIVE.has(r.status));
+      await Promise.all(later.map((r) => cancelAdapterRun(m.adapterMode, r.id)));
+      if (later.length) { syncUsage(m); recomputeTotals(m); save(); }
+    };
+    setTimeout(() => { sweep().catch(() => {}); }, 4000).unref?.();
+  }
+
   function finishMission(m, status, { error = null, summary = null } = {}) {
     if (m.finishedAt && !ACTIVE_MISSION.has(m.status)) return;
     m.status = status;
@@ -783,14 +1062,30 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (ACTIVE_WORKER.has(w.status) || w.status === "stuck") {
         w.status = status === "done" ? "succeeded" : "cancelled";
         w.finishedAt = w.finishedAt || nowIso();
-        if (w.runId && status !== "done") cancelAdapterRun(m.adapterMode, w.runId);
       }
     }
     if (m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status)) {
-      m.supervisorRun.status = "cancelled";
-      if (m.supervisorRun.runId) cancelAdapterRun(m.adapterMode, m.supervisorRun.runId);
+      m.supervisorRun.status = status === "done" ? "succeeded" : "cancelled";
     }
+    m._supervisorApiAbort?.abort?.();
+    syncUsage(m);
     recomputeTotals(m);
+    refreshLatestCycleMetric(m);
+    if (m.adapterMode !== "demo") {
+      // Cancel all runs and close mission issues; then re-read final usage once runs settle.
+      cancelMissionRuns(m, { closeIssues: true })
+        .catch(() => {})
+        .then(() => new Promise((res) => setTimeout(res, 1500)))
+        .then(() => refresh?.(true))
+        .catch(() => {})
+        .then(() => {
+          syncUsage(m);
+          recomputeTotals(m);
+          refreshLatestCycleMetric(m);
+          save();
+          broadcast(m);
+        });
+    }
     save();
     broadcast(m);
     if (status === "done" && m.parentMissionId) {
@@ -804,7 +1099,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   function checkBudget(m) {
+    syncUsage(m);
     recomputeTotals(m);
+    if (Number(m.maxTokens) > 0 && Number(m.tokens || 0) > Number(m.maxTokens)) {
+      const msg = "Token budget " + fmtTokensShort(m.maxTokens) + " exceeded (" + fmtTokensShort(m.tokens) + " tokens used)";
+      recordDecision(m, {
+        action: "budget_stop",
+        summary: msg,
+        reason: "Hard mission token cap reached; cancelling active runs.",
+        costUsd: m.costUsd,
+      });
+      finishMission(m, "budget_stopped", { error: msg });
+      return true;
+    }
     if (!m.budgetCapUsd || m.budgetCapUsd <= 0) return false;
     if (m.costUsd <= m.budgetCapUsd) return false;
     const msg = "Budget cap $" + Number(m.budgetCapUsd).toFixed(2) + " exceeded ($" + m.costUsd.toFixed(2) + ")";
@@ -925,7 +1232,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       modelTier: w.modelTier || null,
       model: w.model || null,
     });
+    if (w.issueId && w.issueId !== created?.id) {
+      w.issueIds = pushUnique(w.issueIds, w.issueId);
+      closeAdapterIssue(m.adapterMode, w.issueId, "done").catch(() => {});
+    }
     w.issueId = created?.id || null;
+    w.issueIds = pushUnique(w.issueIds, w.issueId);
     w.issueIdentifier = created?.identifier || null;
     w.runId = created?.runId || null;
     if (created?.branch) w.branch = created.branch;
@@ -1130,6 +1442,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       workersSpawned: (m.workers || []).length,
       budgetCapUsd: m.budgetCapUsd,
       spentUsd: m.costUsd,
+      tokensUsed: Math.round(Number(m.tokens || 0)),
+      maxTokens: Number(m.maxTokens || 0) || null,
       requireHumanApproval: m.requireHumanApproval,
       autonomyPolicy: policyOf(m),
       stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
@@ -1150,17 +1464,24 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         heartbeatAgeSec: heartbeatAgeSec(w),
         stuckCount: w.stuckCount || 0,
         costUsd: w.costUsd,
+        tokens: Math.round(Number(w.tokens || 0)),
+        branch: w.branch || null,
         error: w.error,
-        outputTail: String(w.output || "").slice(-400),
+        outputTail: String(w.output || "").slice(-700),
       })),
     };
     const injected = renderMemoryInjection(m, supervisorActor(m));
-    if (!injected) snapshot.blackboard = ensureBlackboard(m);
     const actionEnum = injected
       ? '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"send_peer_message"|"spawn_sub_mission"|"update_blackboard"|"write_memory"|"escalate_to_human"|"complete"'
       : '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"send_peer_message"|"spawn_sub_mission"|"update_blackboard"|"escalate_to_human"|"complete"';
-    return [
+    // Memory injection may embed the full blackboard; cap it so state is never pushed past the prompt cap.
+    let memoryBlock = injected || cappedBlackboardText(m);
+    if (memoryBlock.length > SUPERVISOR_BLACKBOARD_CAP + 1200) {
+      memoryBlock = memoryBlock.slice(0, SUPERVISOR_BLACKBOARD_CAP + 1200) + "\n… (memory truncated)";
+    }
+    const head = [
       "You are the Supervisor Orchestrator for a Swarm Mission. Observe the current state and decide the next concrete actions.",
+      "SINGLE-TURN DECISION: Do NOT run shell, file, search or git tools, and do NOT explore or read the repository. Everything you need is in the Mission State and Blackboard below. Decide in ONE turn and output the JSON immediately. Delegate all repository reading, coding and testing to workers (tell them which files/branches to inspect in their prompt).",
       "Respond ONLY with a JSON object matching:",
       '{ "summary": "short status", "actions": [ { "type": ' + actionEnum + ', ... } ] }',
       "Rules:",
@@ -1178,12 +1499,100 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           ? "- Autonomy: full_auto. Emit complete once the goal is verified; do not wait for human approval unless budget or cycles run out."
           : "- Autonomy: guardrailed. Work autonomously within budget and worker limits; emit escalate_to_human on blockers or errors, and complete once verified.",
       m._jsonReminder ? "- IMPORTANT: your previous reply was not valid JSON. Reply with ONLY the JSON object, no prose." : "",
-      "",
-      injected || blackboardText(m),
-      "",
-      "STATE JSON:",
-      JSON.stringify(snapshot, null, 2),
-    ].join("\n");
+    ];
+    // Live mission state BEFORE the capped Blackboard, so state survives the prompt cap.
+    const stateBlock = ["", "STATE JSON:", JSON.stringify(snapshot, null, 2)];
+    const text = [...head, ...stateBlock, "", memoryBlock].join("\n");
+    if (text.length <= SUPERVISOR_PROMPT_CAP) return text;
+    // Too long: shrink worker output tails first, then hard-cap (state stays in front).
+    snapshot.workers = snapshot.workers.map((w) => ({ ...w, outputTail: String(w.outputTail || "").slice(-250) }));
+    return [...head, "", "STATE JSON:", JSON.stringify(snapshot, null, 2), "", memoryBlock].join("\n").slice(0, SUPERVISOR_PROMPT_CAP);
+  }
+
+  function supervisorSystemPrompt() {
+    return "You are the Supervisor Orchestrator for a Swarm Mission. You do not use tools. Reply with ONLY one JSON object describing the next actions, based purely on the Mission State and Blackboard in the user message.";
+  }
+
+  function extractJsonObject(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return null;
+    try { return JSON.parse(raw); } catch {}
+    const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced?.[1]) { try { return JSON.parse(fenced[1].trim()); } catch {} }
+    const a = raw.indexOf("{");
+    const b = raw.lastIndexOf("}");
+    if (a >= 0 && b > a) { try { return JSON.parse(raw.slice(a, b + 1)); } catch {} }
+    return null;
+  }
+
+  // One OpenAI-compatible /chat/completions call per supervisor cycle.
+  async function callSupervisorApi(m, prompt) {
+    const ctrl = new AbortController();
+    m._supervisorApiAbort = ctrl;
+    const timer = setTimeout(() => ctrl.abort(), 120000);
+    try {
+      const res = await fetch(SUPERVISOR_API_BASE + "/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + SUPERVISOR_API_KEY },
+        body: JSON.stringify({
+          model: SUPERVISOR_MODEL,
+          response_format: { type: "json_object" },
+          temperature: 0.2,
+          messages: [
+            { role: "system", content: supervisorSystemPrompt() },
+            { role: "user", content: prompt },
+          ],
+        }),
+        signal: ctrl.signal,
+      });
+      const bodyText = await res.text();
+      let data = null;
+      try { data = JSON.parse(bodyText); } catch { data = null; }
+      if (!res.ok) throw new Error("Supervisor API " + res.status + ": " + String(data?.error?.message || data?.error || bodyText).slice(0, 200));
+      const content = data?.choices?.[0]?.message?.content;
+      const text = typeof content === "string" ? content : content != null ? JSON.stringify(content) : "";
+      const usage = data?.usage || {};
+      const promptTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0) || 0;
+      const completionTokens = Number(usage.completion_tokens ?? usage.output_tokens ?? 0) || 0;
+      const cachedTokens = Number(usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens ?? 0) || 0;
+      return { text, promptTokens, completionTokens, cachedTokens, parsed: extractJsonObject(text) };
+    } finally {
+      clearTimeout(timer);
+      if (m._supervisorApiAbort === ctrl) m._supervisorApiAbort = null;
+    }
+  }
+
+  async function runApiSupervisorTurn(m, prompt) {
+    m._supervisorApiInFlight = true;
+    try {
+      const out = await callSupervisorApi(m, prompt);
+      const tokens = out.promptTokens + out.completionTokens;
+      m._supervisorApiTokens = Number(m._supervisorApiTokens || 0) + tokens;
+      m.supervisorRun.usage = { promptTokens: out.promptTokens, completionTokens: out.completionTokens, cachedTokens: out.cachedTokens, totalTokens: tokens };
+      m.supervisorRun.status = "succeeded";
+      m.supervisorRun.finishedAt = nowIso();
+      if (m.status !== "running") return;
+      const text = out.parsed ? JSON.stringify(out.parsed) : out.text;
+      await handleSupervisorOutput(m, text);
+    } catch (e) {
+      m.supervisorRun.status = "failed";
+      m.supervisorRun.finishedAt = nowIso();
+      if (m.status !== "running") return;
+      recordDecision(m, { action: "error", summary: "Supervisor API call failed: " + String(e.message || e).slice(0, 160) });
+      const hasActive = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
+      if (!hasActive && policyOf(m) !== "full_auto") {
+        escalateToHuman(m, "Supervisor API call failed: " + String(e.message || e).slice(0, 160) + ". Approve to retry, or nudge with guidance.", "Supervisor error");
+      } else {
+        m._needsDecision = true;
+      }
+    } finally {
+      m._supervisorApiInFlight = false;
+      syncUsage(m);
+      recomputeTotals(m);
+      refreshLatestCycleMetric(m);
+      save();
+      broadcast(m);
+    }
   }
 
   async function dispatchSupervisorTurn(m) {
@@ -1197,21 +1606,36 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
     const adapter = getActiveAdapter();
     const agents = memory.state?.agents || [];
+    const mode = resolveSupervisorMode(m);
     const supAgent = matchAgent(agents, m.supervisorAgentId, "architect|lead|supervisor|planner");
-    if (!supAgent) {
+    if (!supAgent && mode !== "api") {
       finishMission(m, "failed", { error: "No supervisor agent available" });
       return;
     }
-    m.supervisorAgentId = supAgent.id;
-    m.supervisorAgentName = supAgent.name;
+    if (supAgent) {
+      m.supervisorAgentId = supAgent.id;
+      m.supervisorAgentName = supAgent.name;
+    } else if (mode === "api") {
+      m.supervisorAgentName = m.supervisorAgentName || ("API · " + SUPERVISOR_MODEL);
+    }
+    // Previous cycle's supervisor issue is finished: close it so automation cannot re-wake it.
+    await closePriorSupervisorIssues(m);
+    if (m.status !== "running") return;
     m.cycle = (m.cycle || 0) + 1;
     m._needsDecision = false;
     m._lastDecisionAt = Date.now();
     const prompt = buildSupervisorPrompt(m);
     m.pendingNudges = [];
-    m.supervisorRun = { status: "running", cycle: m.cycle, startedAt: nowIso(), issueId: null, runId: null };
+    m.supervisorRun = { status: "running", cycle: m.cycle, startedAt: nowIso(), issueId: null, runId: null, mode };
+    m.supervisorModeActive = mode;
     save();
     broadcast(m);
+
+    if (mode === "api") {
+      // No Paperclip/local supervisor issue or run is created in API mode.
+      await runApiSupervisorTurn(m, prompt.slice(0, SUPERVISOR_PROMPT_CAP));
+      return;
+    }
 
     try {
       const created = await adapter.createTask({
@@ -1225,6 +1649,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       });
       m.supervisorRun.issueId = created?.id || null;
       m.supervisorRun.runId = created?.runId || null;
+      m.supervisorIssueIds = pushUnique(m.supervisorIssueIds, m.supervisorRun.issueId);
+      if (!ACTIVE_MISSION.has(m.status)) {
+        // Mission stopped while the supervisor issue was being created.
+        cancelMissionRuns(m, { closeIssues: true }).catch(() => {});
+      }
       save();
       broadcast(m);
     } catch (e) {
@@ -1431,7 +1860,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       const outAt = r.lastOutputAt || null;
       if (!w.lastActivityAt) w.lastActivityAt = w.startedAt || nowIso();
       const heartbeat = cost !== w.costUsd || tokens !== w.tokens || (outAt && outAt !== w._lastOutputAt);
-      if (cost !== w.costUsd || tokens !== w.tokens) { w.costUsd = cost; w.tokens = tokens; changed = true; }
+      // Usage itself is summed across all runs of the worker issue by syncUsage() below.
+      if (cost !== w._lastRunCost || tokens !== w._lastRunTokens) { w._lastRunCost = cost; w._lastRunTokens = tokens; changed = true; }
       if (heartbeat) {
         w.lastActivityAt = nowIso();
         if (outAt) w._lastOutputAt = outAt;
@@ -1467,15 +1897,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (applyStuckWatchdog(m)) changed = true;
 
     // Check in-flight supervisor turn
-    if (m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status)) {
+    if (m.supervisorRun && m.supervisorRun.mode !== "api" && ACTIVE_WORKER.has(m.supervisorRun.status)) {
       const sr = findRun(m.supervisorRun);
       if (sr) {
         if (!m.supervisorRun.runId) m.supervisorRun.runId = sr.id;
         if (!m.supervisorRun.issueId && sr.issueId) m.supervisorRun.issueId = sr.issueId;
-        const scost = Number(sr.costUsd ?? (sr.costCents != null ? sr.costCents / 100 : 0) ?? 0);
-        const stok = Number(sr.tokens ?? ((sr.inputTokens || 0) + (sr.outputTokens || 0)) ?? 0);
-        m._supervisorCostUsd = Math.max(m._supervisorCostUsd || 0, scost);
-        m._supervisorTokens = Math.max(m._supervisorTokens || 0, stok);
+        if (!m.supervisorRun.issueId && sr.issueId) m.supervisorIssueIds = pushUnique(m.supervisorIssueIds, sr.issueId);
         if (DONE_WORKER.has(sr.status)) {
           m.supervisorRun.status = "succeeded";
           const out = await readRunOutput(sr, m.supervisorRun);
@@ -1495,10 +1922,16 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       }
     }
 
+    const before = Number(m.tokens || 0);
+    syncUsage(m);
+    recomputeTotals(m);
+    refreshLatestCycleMetric(m);
+    if (Number(m.tokens || 0) !== before) changed = true;
+
     if (checkBudget(m)) return;
 
     // Trigger next supervisor decision if idle and needed
-    const supBusy = m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status);
+    const supBusy = m._supervisorApiInFlight || (m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status));
     const hasActiveWorkers = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
     const watchdogDue = hasActiveWorkers && (Date.now() - (m._lastDecisionAt || 0) >= LIVE_WATCHDOG_MS);
     if (m.status === "running" && !supBusy && (m.cycle === 0 || m._needsDecision || (m.pendingNudges || []).length || watchdogDue)) {
@@ -1643,6 +2076,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       topologyId,
       projectScopeId,
       budgetCapUsd: clamp(payload.budgetCapUsd, 0.1, 10000, 15),
+      maxTokens: payload.maxTokens != null && payload.maxTokens !== "" && Number(payload.maxTokens) > 0 ? Math.round(clamp(payload.maxTokens, 1000, 1e9, 0)) : null,
+      supervisorMode: normalizeSupervisorMode(payload.supervisorMode),
+      supervisorIssueIds: [],
       maxCycles: Math.round(clamp(payload.maxCycles, 1, 30, 8)),
       maxWorkers: Math.round(clamp(payload.maxWorkers, 1, 12, 5)),
       autonomyPolicy: normalizePolicy(payload.autonomyPolicy, payload.autonomyPolicy ? undefined : payload.requireHumanApproval),

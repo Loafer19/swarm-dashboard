@@ -59,13 +59,15 @@ function workerVisualStatus(s) {
   return "pending";
 }
 
-function NewMissionModal({ agents, initialTopologyId = "", onClose, onCreated }) {
+function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigured = false, onClose, onCreated }) {
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
   const [supervisorAgentId, setSupervisorAgentId] = useState(agents[0]?.id || "");
   const [maxWorkers, setMaxWorkers] = useState("5");
   const [maxCycles, setMaxCycles] = useState("8");
   const [budgetCapUsd, setBudgetCapUsd] = useState("15");
+  const [maxTokens, setMaxTokens] = useState("");
+  const [supervisorMode, setSupervisorMode] = useState("auto");
   const [autonomyPolicy, setAutonomyPolicy] = useState("guardrailed");
   const [topologyId, setTopologyId] = useState(initialTopologyId || "");
   const [projectScopeId, setProjectScopeId] = useState("");
@@ -102,6 +104,8 @@ function NewMissionModal({ agents, initialTopologyId = "", onClose, onCreated })
           maxWorkers: Math.max(1, Math.min(8, Number(maxWorkers) || 5)),
           maxCycles: Math.max(1, Math.min(15, Number(maxCycles) || 8)),
           budgetCapUsd: Math.max(0.5, Number(budgetCapUsd) || 15),
+          maxTokens: Number(maxTokens) > 0 ? Math.round(Number(maxTokens)) : undefined,
+          supervisorMode,
           autonomyPolicy,
           topologyId: topologyId || undefined,
           projectScopeId: projectScopeId || undefined,
@@ -146,6 +150,23 @@ function NewMissionModal({ agents, initialTopologyId = "", onClose, onCreated })
           <label className="pb-field">
             <span>Budget Cap ($)</span>
             <Input type="number" min="0.5" step="0.5" value={budgetCapUsd} onChange={(e) => setBudgetCapUsd(e.target.value)} />
+          </label>
+          <label className="pb-field">
+            <span>Token Budget (optional)</span>
+            <Input type="number" min="1000" step="10000" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} placeholder="e.g. 1500000 · empty = no cap" data-field="max-tokens" />
+          </label>
+          <label className="pb-field">
+            <span>Supervisor Mode</span>
+            <Select
+              ariaLabel="Supervisor mode"
+              value={supervisorMode}
+              onValueChange={setSupervisorMode}
+              options={[
+                { value: "auto", label: "Auto · " + (supervisorApiConfigured ? "API (key configured)" : "Agent / CLI") },
+                { value: "agent", label: "Agent · CLI supervisor issue per cycle" },
+                { value: "api", label: supervisorApiConfigured ? "API · one JSON call per cycle" : "API · needs SUPERVISOR_API_KEY (falls back to Agent)" },
+              ]}
+            />
           </label>
           <label className="pb-field">
             <span>Max Parallel Workers (1–8)</span>
@@ -545,8 +566,10 @@ function TelemetryPanel({ mission }) {
     setScrubCycle(maxCycle);
   }, [mission.id, maxCycle]);
 
-  const maxTokens = Math.max(1, ...metrics.map((c) => Number(c.totalTokens || 0)));
-  const maxCost = Math.max(0.01, ...metrics.map((c) => Number(c.totalCostUsd || 0)));
+  const cycleTok = (c) => Number(c.cycleTokens ?? c.deltaTokens ?? c.totalTokens ?? 0);
+  const cycleCost = (c) => Number(c.cycleCostUsd ?? c.totalCostUsd ?? 0);
+  const maxTokens = Math.max(1, ...metrics.map(cycleTok));
+  const maxCost = Math.max(0.01, ...metrics.map(cycleCost));
 
   const scrubMetric = metrics.find((c) => c.cycle === scrubCycle) || metrics.filter((c) => c.cycle <= scrubCycle).slice(-1)[0] || null;
   const scrubDecisions = decisions.filter((d) => (d.cycle || 1) === scrubCycle);
@@ -556,14 +579,14 @@ function TelemetryPanel({ mission }) {
     <div className="msn-telemetry scroll-thin" data-telemetry="1">
       {/* 1. Per-Cycle Cost & Token Bars */}
       <div className="msn-tel-section">
-        <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Per-Cycle Cost &amp; Token Telemetry</div>
+        <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Per-Cycle Token &amp; Cost Spend <span className="normal-case tracking-normal text-white/35">(bars = this cycle · Σ = cumulative)</span></div>
         {metrics.length === 0 ? (
           <div className="mono text-[11px] text-white/40 py-2">No completed cycles recorded yet.</div>
         ) : (
           <div className="msn-cycle-bars">
             {metrics.map((c) => {
-              const tokPct = Math.max(6, Math.round((Number(c.totalTokens || 0) / maxTokens) * 100));
-              const costPct = Math.max(6, Math.round((Number(c.totalCostUsd || 0) / maxCost) * 100));
+              const tokPct = cycleTok(c) > 0 ? Math.max(6, Math.round((cycleTok(c) / maxTokens) * 100)) : 0;
+              const costPct = cycleCost(c) > 0 ? Math.max(6, Math.round((cycleCost(c) / maxCost) * 100)) : 0;
               const isSelected = c.cycle === scrubCycle;
               return (
                 <button
@@ -575,15 +598,15 @@ function TelemetryPanel({ mission }) {
                 >
                   <span className="mono text-[10px] text-white/75 w-8 text-left">C{c.cycle}</span>
                   <div className="msn-cycle-tracks">
-                    <div className="msn-cycle-track" title={"Tokens: " + fmtTokens(c.totalTokens)}>
+                    <div className="msn-cycle-track" title={"This cycle: " + fmtTokens(cycleTok(c)) + " tokens · cumulative: " + fmtTokens(c.totalTokens)}>
                       <div className="msn-cycle-fill-tok" style={{ width: tokPct + "%" }} />
                     </div>
-                    <div className="msn-cycle-track" title={"Cost: " + fmtUsd(c.totalCostUsd)}>
+                    <div className="msn-cycle-track" title={"This cycle: " + fmtUsd(cycleCost(c)) + " · cumulative: " + fmtUsd(c.totalCostUsd)}>
                       <div className="msn-cycle-fill-cost" style={{ width: costPct + "%" }} />
                     </div>
                   </div>
-                  <span className="mono text-[10px] text-white/65 shrink-0 text-right">
-                    {fmtTokens(c.totalTokens)} · {fmtUsd(c.totalCostUsd)} · {Math.round((c.durationMs || 0) / 1000)}s
+                  <span className="mono text-[10px] text-white/65 shrink-0 text-right" title={"Cumulative: " + fmtTokens(c.totalTokens) + " · " + fmtUsd(c.totalCostUsd)}>
+                    +{fmtTokens(cycleTok(c))} · Σ {fmtTokens(c.totalTokens)} · {Math.round((c.durationMs || 0) / 1000)}s
                   </span>
                 </button>
               );
@@ -648,7 +671,9 @@ function TelemetryPanel({ mission }) {
         <div className="msn-scrub-summary mono text-[10.5px]">
           <span>Workers ≤ C{scrubCycle}: <strong>{scrubWorkers.length}</strong></span>
           <span>Cost: <strong>{fmtUsd(scrubMetric?.totalCostUsd ?? mission.costUsd)}</strong></span>
-          <span>Tokens: <strong>{fmtTokens(scrubMetric?.totalTokens ?? mission.tokens)}</strong></span>
+          <span>Tokens: <strong>{fmtTokens(scrubMetric?.totalTokens ?? mission.tokens)}</strong>{scrubMetric?.cycleTokens != null ? " (+" + fmtTokens(scrubMetric.cycleTokens) + " this cycle)" : ""}</span>
+          <span data-supervisor-mode={mission.supervisorModeActive || "agent"}>Supervisor: <strong>{(mission.supervisorModeActive || "agent") === "api" ? "API" : "Agent"}</strong></span>
+          {mission.maxTokens ? <span data-token-budget="1">Token budget: <strong>{fmtTokens(mission.tokens)} / {fmtTokens(mission.maxTokens)}</strong></span> : null}
         </div>
         {scrubDecisions.length === 0 ? (
           <div className="mono text-[11px] text-white/40 py-1.5">No decisions logged in Cycle {scrubCycle}.</div>
@@ -695,12 +720,14 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   const [feedTab, setFeedTab] = useState("feed");
   const loaded = useRef(false);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [supervisorApiConfigured, setSupervisorApiConfigured] = useState(false);
 
   const reload = useCallback(async () => {
     try {
       const res = await api("/api/missions");
       const list = Array.isArray(res.missions) ? res.missions : [];
       setMissions(list);
+      setSupervisorApiConfigured(Boolean(res.supervisorApiConfigured));
       loaded.current = true;
       setInitialLoading(false);
     } catch {
@@ -1025,6 +1052,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         <NewMissionModal
           agents={agents}
           initialTopologyId={presetTopologyId}
+          supervisorApiConfigured={supervisorApiConfigured}
           onClose={() => setNewOpen(false)}
           onCreated={(m) => {
             setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);

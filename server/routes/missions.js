@@ -1,5 +1,6 @@
 // Supervisor Missions REST endpoints.
 import { getActiveAdapter } from "../adapters/registry.js";
+import { supervisorApiConfigured } from "../config.js";
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -13,7 +14,7 @@ export function mountMissions(app, engine) {
   app.get("/api/missions", wrap(() => {
     const missions = engine.list();
     const activeCount = missions.filter((m) => m.status === "running" || m.status === "waiting_human").length;
-    return { missions, activeCount, adapterMode: getActiveAdapter().id };
+    return { missions, activeCount, adapterMode: getActiveAdapter().id, supervisorApiConfigured: supervisorApiConfigured() };
   }));
   app.post("/api/missions", wrap((req) => ({ ok: true, mission: engine.create(req.body || {}) })));
   app.get("/api/missions/:id", wrap((req) => ({ mission: engine.get(req.params.id) })));

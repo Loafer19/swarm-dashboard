@@ -739,6 +739,12 @@ export function createLocalCliAdapter({ memory } = {}) {
     try {
       if (reuse?.worktreePath && fs.existsSync(reuse.worktreePath)) {
         workspace = { cwd: reuse.worktreePath, worktreePath: reuse.worktreePath, branch: reuse.branch || null, note: reuse.note || null };
+      } else if (source === "mission_supervisor") {
+        // Supervisor turns only read the prompt and answer with JSON: run in an empty
+        // scratch dir instead of a repo worktree so there is nothing to explore or branch.
+        const scratch = path.join(dataDir(), "supervisor-scratch", String(run.id).replace(/[^a-z0-9_-]/gi, ""));
+        fs.mkdirSync(scratch, { recursive: true });
+        workspace = { cwd: scratch, worktreePath: null, branch: null, note: "supervisor turn (scratch dir, no repo worktree)" };
       } else workspace = await prepareWorkspace(agent, run.id);
     } catch (e) {
       settle(run, "failed", e.message || "workspace failed", null);
@@ -1014,6 +1020,18 @@ export function createLocalCliAdapter({ memory } = {}) {
     pushActivity({ action: "approval.rejected", entityType: "approval", entityId: id, agentId: approval.agentId });
     flush();
     return { id, status: "rejected", decisionNote: approval.decisionNote };
+  }
+
+  async function closeIssue(id, status = "cancelled") {
+    const issue = mustIssue(id);
+    if (!["done", "cancelled"].includes(issue.status)) {
+      issue.status = status === "done" ? "done" : "cancelled";
+      issue.completedAt = nowIso();
+      issue.updatedAt = issue.completedAt;
+      pushActivity({ action: "issue." + issue.status, entityType: "issue", entityId: id, agentId: issue.assigneeAgentId });
+      flush();
+    }
+    return publicIssue(issue);
   }
 
   async function approveIssue(id, body = {}) {
@@ -1318,6 +1336,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     getRunDiff,
     getComments,
     approveIssue,
+    closeIssue,
     peekRuns,
     history,
   });

@@ -103,11 +103,9 @@ function createPaperclipAdapter(memory) {
       const text = String(message || "").trim();
       if (!text) fail(400, "Empty steer message");
       if (!opts.issueId || !uuid(opts.issueId)) fail(400, "bad issue id");
-      const out = await pc("POST", "/issues/" + opts.issueId + "/comments", { body: text });
-      if (agentId && uuid(agentId)) {
-        try { await pc("POST", "/agents/" + agentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: steer" }); } catch { /* comment still stands */ }
-      }
-      return out;
+      // A board comment on an assigned issue already wakes its agent in Paperclip;
+      // the extra wakeup created a duplicate run without an issue.
+      return pc("POST", "/issues/" + opts.issueId + "/comments", { body: text });
     },
     async createTask(payload = {}) {
       const title = String(payload.title || "").trim();
@@ -125,10 +123,16 @@ function createPaperclipAdapter(memory) {
       if (projectId) body.projectId = projectId;
       if (assigneeAgentId) body.assigneeAgentId = assigneeAgentId;
       const created = await pc("POST", "/companies/" + companyId + "/issues", body);
-      if (payload.wake && assigneeAgentId) {
-        try { await pc("POST", "/agents/" + assigneeAgentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: new task" }); } catch { /* issue was created */ }
+      // Paperclip starts an assigned issue on its own (assignment automation). An extra
+      // wakeup here spawned a second, unattached run per task. Only wake when unassigned.
+      if (payload.wake && !assigneeAgentId && payload.agentId && uuid(payload.agentId)) {
+        try { await pc("POST", "/agents/" + payload.agentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: new task" }); } catch { /* issue was created */ }
       }
       return created;
+    },
+    async closeIssue(issueId, status = "cancelled") {
+      if (!uuid(issueId)) fail(400, "bad id");
+      return pc("PATCH", "/issues/" + issueId, { status: status === "done" ? "done" : "cancelled" });
     },
     async approve(id, opts = {}) {
       if (!uuid(id)) fail(400, "bad id");
