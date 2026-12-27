@@ -8,6 +8,14 @@ const FILE = "topologies.json";
 const SEED_AT = "2026-12-27T00:00:00.000Z";
 const SCOPE_TYPES = new Set(["global", "project", "mission", "domain", "private"]);
 const EDGE_KINDS = new Set(["control", "peer", "memory"]);
+export const MODEL_TIERS = new Set(["fast", "balanced", "reasoning"]);
+
+export function defaultTierForRole(role) {
+  const r = norm(role);
+  if (/supervisor|architect|lead|planner|watchdog/.test(r)) return "reasoning";
+  if (/qa|verifier|test/.test(r)) return "fast";
+  return "balanced";
+}
 
 export const TOPO_VIEW = { width: 900, height: 460 };
 export const NODE_BOX = { agent: { w: 168, h: 64 }, memory: { w: 160, h: 72 } };
@@ -33,8 +41,18 @@ function norm(value) {
   return String(value || "").trim().toLowerCase();
 }
 
-function agent(id, label, role, x, y) {
-  return { id, kind: "agent", label, role, x, y };
+function agent(id, label, role, x, y, modelTier, model) {
+  const node = {
+    id,
+    kind: "agent",
+    label,
+    role,
+    x,
+    y,
+    modelTier: MODEL_TIERS.has(modelTier) ? modelTier : defaultTierForRole(role),
+  };
+  if (model) node.model = String(model).trim().slice(0, 80);
+  return node;
 }
 
 function memory(id, label, scopeType, x, y, scopeId) {
@@ -189,6 +207,10 @@ function cleanNode(raw, index) {
   };
   if (kind === "agent") {
     node.role = String(raw.role || "worker").trim().slice(0, 40) || "worker";
+    const tier = norm(raw.modelTier);
+    node.modelTier = MODEL_TIERS.has(tier) ? tier : defaultTierForRole(node.role);
+    const model = String(raw.model || "").trim().slice(0, 80);
+    if (model) node.model = model;
     if (raw.agentId) node.agentId = String(raw.agentId).slice(0, 80);
   } else {
     node.scopeType = SCOPE_TYPES.has(raw.scopeType) ? raw.scopeType : "project";
@@ -317,6 +339,28 @@ export function describeNodeLinks(topology, node, missionCtx = {}) {
     }
   }
   return { node, controls, peers, memories };
+}
+
+export function hasPeerEdge(topology, fromActor, toActor) {
+  if (!topology) return true;
+  const a = resolveAgentNode(topology, fromActor || {});
+  const b = resolveAgentNode(topology, toActor || {});
+  if (!a || !b || a.id === b.id) return false;
+  return (topology.edges || []).some(
+    (e) => e.kind === "peer" && ((e.from === a.id && e.to === b.id) || (e.from === b.id && e.to === a.id)),
+  );
+}
+
+export function resolveModelConfig(topology, actor = {}) {
+  const node = topology ? resolveAgentNode(topology, actor) : null;
+  const tier = node?.modelTier && MODEL_TIERS.has(node.modelTier)
+    ? node.modelTier
+    : defaultTierForRole(actor.role || node?.role || "worker");
+  return {
+    modelTier: tier,
+    model: node?.model || null,
+    nodeId: node?.id || null,
+  };
 }
 
 export function createTopologies() {

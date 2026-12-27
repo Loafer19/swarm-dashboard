@@ -687,7 +687,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     flush();
   }
 
-  async function startRun(agent, { issue = null, issueId = null, prompt = null, source = "on_demand", reuse = null } = {}) {
+  async function startRun(agent, { issue = null, issueId = null, prompt = null, source = "on_demand", reuse = null, model = null, modelTier = null } = {}) {
     if (!agent.enabled) fail(409, "agent is disabled");
     if (agent.paused) fail(409, "agent is paused");
     const linked = issue || (issueId ? state.issues.find((i) => i.id === issueId) || null : null);
@@ -710,7 +710,8 @@ export function createLocalCliAdapter({ memory } = {}) {
       inputTokens: 0,
       outputTokens: 0,
       costCents: 0,
-      model: agent.model || null,
+      model: model || agent.model || null,
+      modelTier: modelTier || null,
       cli: agent.cli,
       branch: null,
       worktreePath: null,
@@ -975,11 +976,22 @@ export function createLocalCliAdapter({ memory } = {}) {
     });
     flush();
     let runId = null;
+    let branch = null;
+    let worktreePath = null;
     if (wake && assignee) {
-      const woke = await startRun(assignee, { issue, prompt: payload.prompt || null, source: payload.source || "on_demand" });
+      const woke = await startRun(assignee, {
+        issue,
+        prompt: payload.prompt || null,
+        source: payload.source || "on_demand",
+        model: payload.model || null,
+        modelTier: payload.modelTier || null,
+      });
       runId = woke.runId;
+      const r = state.runs.find((x) => x.id === runId);
+      branch = r?.branch || null;
+      worktreePath = r?.worktreePath || null;
     }
-    return { ...publicIssue(issue), runId };
+    return { ...publicIssue(issue), runId, branch, worktreePath };
   }
 
   async function approve(id, opts = {}) {
