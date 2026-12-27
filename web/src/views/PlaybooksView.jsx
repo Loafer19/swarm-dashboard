@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, RefreshCw, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
 } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
@@ -785,6 +785,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const [pinned, setPinned] = useState(null); // { runId, nodeId } when the user clicked a node other than the active one
   const [nowTick, setNowTick] = useState(0);
   const loaded = useRef(false);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const reload = useCallback(async () => {
     try {
@@ -793,7 +794,12 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
       setRuns(r.runs || []);
       setMode(p.mode || null);
       loaded.current = true;
-    } catch (e) { pushToast({ ok: false, text: e.message }); }
+      setInitialLoading(false);
+    } catch (e) {
+      pushToast({ ok: false, text: e.message });
+      // Don't spin forever if the first fetch fails; the fallback poll keeps retrying.
+      if (!loaded.current) setInitialLoading(false);
+    }
   }, []);
 
   useEffect(() => { reload(); }, [reload]);
@@ -813,6 +819,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
       });
     } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
       setPlaybooks(m.playbooks);
+      setInitialLoading(false);
     }
   }), []);
   useEffect(() => {
@@ -927,6 +934,11 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
         ) : (<>
 
         <div className="pb-grid">
+          {initialLoading && !playbooks.length && (
+            <div className="pb-loading mono text-[11px] text-white/50" data-playbooks-loading="1" role="status" aria-live="polite">
+              <RefreshCw size={14} strokeWidth={1.75} className="msn-loading-spin" /> Loading playbooks…
+            </div>
+          )}
           {playbooks.map((pb) => (
             <RecipeCard key={pb.id} pb={pb} onRun={setLaunch} onEdit={(p) => setEditor({ initial: p })} onDuplicate={duplicate} onDelete={remove} />
           ))}
@@ -934,7 +946,12 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
         </div>
 
         <div className="pb-bottom">
-          {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} agents={agents} runs={state?.runs || []} pinned={pinned} setPinned={setPinned} /> : (
+          {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} agents={agents} runs={state?.runs || []} pinned={pinned} setPinned={setPinned} /> : initialLoading ? (
+            <Panel className="pb-empty pb-loading" data-runs-loading="1" role="status" aria-live="polite">
+              <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin" />
+              <div className="mono text-[11px] text-white/50">Loading runs…</div>
+            </Panel>
+          ) : (
             <Panel className="pb-empty">
               <Play size={18} strokeWidth={1.75} />
               <div>
@@ -964,7 +981,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
                   <span className="mono pb-history-stat text-white/50">{new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })}</span>
                 </button>
               ))}
-              {!runs.length && <div className="mono text-[11px] text-white/50 px-1 py-2">No runs yet.</div>}
+              {!runs.length && !initialLoading && <div className="mono text-[11px] text-white/50 px-1 py-2">No runs yet.</div>}
             </div>
           </Panel>
         </div>

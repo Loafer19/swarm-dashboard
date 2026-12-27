@@ -46,6 +46,69 @@ function edgeGeometry(edge, nodes) {
   return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 };
 }
 
+// Memory access pills are 32x18, centred on the point they are placed at.
+const PILL = { w: 32, h: 18 };
+const PILL_GAP = 4;
+// Candidate positions along an edge, as a fraction of its length. Midpoint first, then staggered.
+const PILL_STOPS = [0.5, 0.38, 0.62, 0.3, 0.7, 0.22, 0.78];
+
+function pointAlong(geo, t) {
+  return { x: geo.x1 + (geo.x2 - geo.x1) * t, y: geo.y1 + (geo.y2 - geo.y1) * t };
+}
+
+function pillsOverlap(a, b) {
+  return Math.abs(a.x - b.x) < PILL.w + PILL_GAP && Math.abs(a.y - b.y) < PILL.h + PILL_GAP;
+}
+
+function pillHitsNode(p, rects) {
+  return rects.some((r) =>
+    p.x + PILL.w / 2 + 2 > r.x && p.x - PILL.w / 2 - 2 < r.x + r.w &&
+    p.y + PILL.h / 2 + 2 > r.y && p.y - PILL.h / 2 - 2 < r.y + r.h);
+}
+
+// Place each memory pill on its own edge so that no two pills overlap (e.g. the two R pills
+// that cross near the centre of Mesh / Pair). Deterministic: edges are processed in order and
+// each takes the first candidate slot that is free; if every slot collides, the pill is nudged
+// perpendicular to its edge until it clears the others.
+function placeMemoryPills(edges, nodes) {
+  const rects = nodes.map(rectOf);
+  const placed = [];
+  const out = new Map();
+  for (const edge of edges) {
+    if (edge.kind !== "memory") continue;
+    const geo = edgeGeometry(edge, nodes);
+    if (!geo) continue;
+    const free = (p) => !placed.some((q) => pillsOverlap(p, q));
+    let chosen = null;
+    let fallback = null;
+    for (const t of PILL_STOPS) {
+      const p = pointAlong(geo, t);
+      if (!free(p)) continue;
+      if (!pillHitsNode(p, rects)) { chosen = p; break; }
+      if (!fallback) fallback = p;
+    }
+    if (!chosen) chosen = fallback;
+    if (!chosen) {
+      const dx = geo.x2 - geo.x1;
+      const dy = geo.y2 - geo.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const mid = pointAlong(geo, 0.5);
+      chosen = mid;
+      for (let step = 1; step <= 8 && !free(chosen); step++) {
+        const dist = step * (PILL.h + PILL_GAP);
+        const a = { x: mid.x + nx * dist, y: mid.y + ny * dist };
+        const b = { x: mid.x - nx * dist, y: mid.y - ny * dist };
+        chosen = free(a) ? a : free(b) ? b : a;
+      }
+    }
+    placed.push(chosen);
+    out.set(edge.id, chosen);
+  }
+  return out;
+}
+
 function memoryLink(edges, agentId, memoryId) {
   return edges.find((e) => e.kind === "memory" && ((e.from === agentId && e.to === memoryId) || (e.to === agentId && e.from === memoryId))) || null;
 }
@@ -207,6 +270,8 @@ export default function TopologyStudio({ onLaunchMission }) {
   const dragRef = useRef(null);
   const draftRef = useRef(null);
   draftRef.current = draft;
+
+  const pillPositions = useMemo(() => placeMemoryPills(draft?.edges || [], draft?.nodes || []), [draft]);
 
   const dirty = Boolean(draft) && snapOf(draft) !== savedSnap;
 
@@ -522,7 +587,7 @@ export default function TopologyStudio({ onLaunchMission }) {
                   {edge.kind === "memory" && (
                     <g
                       className={"topo-pill topo-pill-" + (edge.access === "RW" ? "rw" : "r")}
-                      transform={"translate(" + (geo.mx - 16) + " " + (geo.my - 9) + ")"}
+                      transform={(() => { const at = pillPositions.get(edge.id) || { x: geo.mx, y: geo.my }; return "translate(" + (at.x - 16) + " " + (at.y - 9) + ")"; })()}
                       onPointerDown={(event) => event.stopPropagation()}
                       onClick={(event) => cyclePill(edge, event)}
                       data-access-pill={edge.id}

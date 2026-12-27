@@ -30,18 +30,24 @@ Swarm Dashboard sits next to a Paperclip company (read-only Postgres + HTTP cont
 ### Orchestration & Swarm Runtime
 - **Local CLI Adapter** — run local coding agents (`grok`, `claude`, `codex`) in isolated `git worktree` branches per run, with live console streaming, pause/steer/retry, and an inline Worktree diff viewer (`/api/local/runs/:id/diff`).
 - **Swarm DAG & Dynamic Fan-Out Playbooks** — multi-step DAG pipelines with dynamic worker fan-out: recipe cards show compact pipeline chips (`1. Planner → up to ×6 → 2. Reviewer & QA`), while the run/builder view renders a clean stacked-deck pool node showing `up to ×N` before launch and live `×N` worker counts once running.
+![DAG Playbooks with recipe cards and run breakdown](docs/screenshots/playbooks.png)
+
 - **Supervisor Missions & Watchdog** — active `observe → decide → act` orchestrator loop across Paperclip, Local CLI, and Demo adapters:
   - Dynamic worker spawning, Coder ↔ Reviewer loops, human nudges, and **Autonomy Policies** (`Co-pilot`, `Guardrailed`, `Full Auto`).
   - **Stuck-Worker Heartbeat Watchdog** — flags silent workers as `Stuck`, displays heartbeat age, and wakes the Supervisor to steer or retry.
   - **Shared Blackboard** — mission-scoped `decisions`, `contracts`, `lockedFiles`, and `findings` injected into prompts and editable live, with one-click **Promote → Project**.
   - **Integration & Merge-Conflict Gate** — non-destructive dry-run merge check (`git merge-tree --write-tree` / temp detached worktree) across worker branches before completion; blocks `complete` on conflicts and surfaces exact conflicting file paths.
   - **Cost & Cycle Telemetry + Timeline Scrubber** — per-cycle token/cost/duration bars, per-worker breakdown table, and an interactive `Cycle 1 .. N` slider to inspect decisions and cumulative spend at any point in a mission.
+![Supervisor Mission with Integration Gate and Telemetry tab](docs/screenshots/missions-telemetry.png)
+
 - **Topology & Memory Studio** — visual SVG graph builder where agents and memory layers are first-class nodes:
   - **4 built-in presets**: *Hub & Spoke*, *Hierarchy (Tree)*, *Mesh / Pair*, and *Pipeline + Memory Bus* (clone & customize).
   - **Scoped Memory Layers**: `Global`, `Project`, `Domain`, and `Mission` blackboard nodes connected via clickable `R / RW / Off` edges; prompts only inject connected scopes and `write_memory` enforces `RW` vs `R`-only access.
   - **Peer Mailbox**: direct peer-to-peer messages (`send_peer_message`) validated against topology `peer` edges and delivered into target worker prompts.
   - **Hierarchy Sub-Missions**: delegate domain branches via `spawn_sub_mission` with automatic rollup of summaries and Blackboard decisions back to the parent mission.
   - **Model-Tier Routing**: assign `reasoning` / `balanced` / `fast` tiers (plus optional model overrides) per agent node and propagate them to spawned workers.
+
+![Topology Studio, Mesh / Pair preset with memory R / RW edges](docs/screenshots/topology-studio.png)
 
 ### Control Room & Observability
 - **Cards** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.

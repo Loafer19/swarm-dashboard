@@ -26,6 +26,11 @@ const AUTONOMY_OPTIONS = [
   { id: "full_auto", label: "Full Auto", hint: "Completes on its own; stops only at the budget cap or max cycles." },
 ];
 
+// Persisted observe events may start with a stray ". " left over from joining an empty leading part.
+function cleanFeedText(text) {
+  return String(text ?? "").replace(/^(?:\s*\.\s+)+/, "").trim();
+}
+
 const POLICY_LABEL = { co_pilot: "Co-pilot", guardrailed: "Guardrailed", full_auto: "Full Auto" };
 
 function PolicyPill({ policy }) {
@@ -317,7 +322,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
         {lastDecision && (
           <div className="msn-hub-last mono">
             <Sparkles size={11} strokeWidth={1.75} className="shrink-0 text-accent" />
-            <span className="truncate" title={lastDecision.summary}>C{lastDecision.cycle} · {lastDecision.summary}</span>
+            <span className="truncate" title={cleanFeedText(lastDecision.summary)}>C{lastDecision.cycle} · {cleanFeedText(lastDecision.summary)}</span>
           </div>
         )}
 
@@ -652,7 +657,7 @@ function TelemetryPanel({ mission }) {
             {scrubDecisions.map((d, idx) => (
               <div key={idx} className="msn-scrub-item">
                 <span className="mono text-[10px] text-accent uppercase">{d.action}</span>
-                <span className="text-[11.5px] text-white/85">{d.summary}</span>
+                <span className="text-[11.5px] text-white/85">{cleanFeedText(d.summary)}</span>
               </div>
             ))}
           </div>
@@ -689,6 +694,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   const [busy, setBusy] = useState(false);
   const [feedTab, setFeedTab] = useState("feed");
   const loaded = useRef(false);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const reload = useCallback(async () => {
     try {
@@ -696,7 +702,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       const list = Array.isArray(res.missions) ? res.missions : [];
       setMissions(list);
       loaded.current = true;
-    } catch { /* ignore transient poll errors */ }
+      setInitialLoading(false);
+    } catch {
+      // Don't spin forever if the first fetch fails; the 8s poll keeps retrying.
+      if (!loaded.current) setInitialLoading(false);
+    }
   }, []);
 
   useEffect(() => { reload(); }, [reload]);
@@ -722,6 +732,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         }
         return [m.mission, ...prev];
       });
+      setInitialLoading(false);
     }
   }), []);
 
@@ -830,7 +841,12 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </div>
       )}
 
-      {!shown ? (
+      {!shown && initialLoading ? (
+        <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">
+          <RefreshCw size={18} strokeWidth={1.75} className="msn-loading-spin text-white/45" />
+          <div className="mono text-[11px] text-white/50">Loading Supervisor Missions…</div>
+        </Panel>
+      ) : !shown ? (
         <Panel className="msn-empty">
           <Cpu size={24} strokeWidth={1.5} className="text-accent" />
           <div className="text-[14px] font-semibold">No Supervisor Missions yet</div>
@@ -863,7 +879,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
               </div>
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                 <IntegrationGatePill gate={shown.integrationGate} />
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate" title="Run dry-run Integration & Merge-Conflict Gate">
+                <Button variant="ghost" size="sm" className="msn-gate-run" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate" title="Run dry-run Integration & Merge-Conflict Gate">
                   <GitMerge size={12} strokeWidth={1.75} /> Run Gate
                 </Button>
                 <PolicyPill policy={shown.autonomyPolicy} />
@@ -930,7 +946,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
 
           {/* Decision Feed / Blackboard */}
           <Panel className="msn-feed-card">
-            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10">
+            <div className="msn-feed-head pb-2 mb-2 border-b border-white/10">
               <div className="msn-feed-tabs" role="tablist" aria-label="Mission feed">
                 <button type="button" role="tab" aria-selected={feedTab === "feed"} className={"msn-feed-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
                   <Activity size={13} strokeWidth={1.75} className="text-accent" /> Feed
@@ -942,7 +958,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                   <BarChart3 size={12} strokeWidth={1.75} /> Telemetry
                 </button>
               </div>
-              {feedTab === "feed" && <span className="mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>}
+              {feedTab === "feed" && <span className="msn-feed-count mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>}
             </div>
             {feedTab === "blackboard" ? (
               <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
@@ -958,7 +974,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                     <span className="text-accent font-semibold">Cycle {d.cycle} · {d.action}</span>
                     <span>{d.at ? new Date(d.at).toLocaleTimeString("en-GB", { hour12: false }) : ""}</span>
                   </div>
-                  <div className="text-[12px] text-white/85 mt-0.5">{d.summary}</div>
+                  <div className="text-[12px] text-white/85 mt-0.5">{cleanFeedText(d.summary)}</div>
                   {d.reason && <div className="mono text-[10px] text-white/45 mt-0.5">{d.reason}</div>}
                 </div>
               ))}
