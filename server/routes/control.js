@@ -68,18 +68,20 @@ export function createControl({ memory, demoStore, refresh }) {
   async function executeExternal(action, arg) {
     if (!memory.state) await refresh(false);
     if (action === "new") {
-      const title = String(arg || "").trim();
+      const title = String((arg && typeof arg === "object" ? arg.title : arg) || "").trim();
       if (!title) { const e = new Error("title required"); e.status = 400; throw e; }
       if (!pool) {
-        const issue = createDemoIssue(demoStore, { title, description: "", priority: "medium", status: "todo" });
+        const description = arg && typeof arg === "object" ? String(arg.description || "") : "";
+        const issue = createDemoIssue(demoStore, { title, description, priority: "medium", status: "todo" });
         setTimeout(() => refresh(true), 40);
-        return { summary: (issue.identifier || issue.id) + " " + title };
+        return { summary: (issue.identifier || issue.id) + " " + title, issue };
       }
       const companyId = memory.state?.company?.id;
       if (!companyId || !uuid(companyId)) { const e = new Error("company unknown"); e.status = 503; throw e; }
-      const created = await pc("POST", "/companies/" + companyId + "/issues", { title, description: "", priority: "medium", status: "todo" });
+      const description = arg && typeof arg === "object" ? String(arg.description || "").slice(0, 8000) : "";
+      const created = await pc("POST", "/companies/" + companyId + "/issues", { title, description, priority: "medium", status: "todo" });
       setTimeout(() => refresh(true), 400);
-      return { summary: (created.identifier || created.id || "issue") + " " + title };
+      return { summary: (created.identifier || created.id || "issue") + " " + title, issue: created };
     }
     if (action === "approve") {
       if (!pool) {
@@ -91,6 +93,37 @@ export function createControl({ memory, demoStore, refresh }) {
       await pc("POST", "/approvals/" + arg + "/approve", { decisionNote: "Approved from Telegram" });
       setTimeout(() => refresh(true), 400);
       return { summary: "approved " + arg };
+    }
+    if (action === "reject") {
+      if (!pool) {
+        applyDemoControl(demoStore, { route: "/api/control/approvals/" + arg + "/reject", id: String(arg), body: {} });
+        setTimeout(() => refresh(true), 40);
+        return { summary: "rejected " + arg };
+      }
+      if (!uuid(arg)) { const e = new Error("bad id"); e.status = 400; throw e; }
+      await pc("POST", "/approvals/" + arg + "/reject", { decisionNote: "Rejected from Telegram" });
+      setTimeout(() => refresh(true), 400);
+      return { summary: "rejected " + arg };
+    }
+    if (action === "wake" || action === "agent-stop" || action === "agent-retry") {
+      if (!memory.state) await refresh(false);
+      const live = pool ? memory.state : materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD });
+      const agent = (live?.agents || []).find((a) => a.id === arg);
+      if (!agent) { const e = new Error("agent not found"); e.status = 404; throw e; }
+      if (action === "agent-stop") {
+        if (!agent.activeRunId) { const e = new Error(agent.name + " has no active run"); e.status = 409; throw e; }
+        if (!pool) applyDemoControl(demoStore, { route: "/api/control/runs/" + agent.activeRunId + "/stop", id: agent.activeRunId, body: {} });
+        else await pc("POST", "/heartbeat-runs/" + agent.activeRunId + "/cancel", {});
+        setTimeout(() => refresh(true), pool ? 400 : 40);
+        return { summary: "stopped " + agent.name, agentId: agent.id };
+      }
+      if (!pool) applyDemoControl(demoStore, { route: "/api/control/agents/" + agent.id + "/wake", id: agent.id, body: {} });
+      else {
+        if (!uuid(agent.id)) { const e = new Error("bad agent id"); e.status = 400; throw e; }
+        await pc("POST", "/agents/" + agent.id + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: Telegram " + action });
+      }
+      setTimeout(() => refresh(true), pool ? 400 : 40);
+      return { summary: (action === "wake" ? "woke " : "retried ") + agent.name, agentId: agent.id };
     }
     const out = await executeTask(action, arg);
     setTimeout(() => refresh(true), pool ? 400 : 40);

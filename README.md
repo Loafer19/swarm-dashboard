@@ -31,7 +31,7 @@ Swarm Dashboard sits next to a Paperclip company, reads its Postgres database (r
 - **Live console** — open an agent and stream that run: tool calls, step markers, warnings. Pause, follow, filter, and copy.
 - **Stop / Retry** — `POST /api/tasks/:id/stop` and `/retry` accept a run id, an issue id, or an identifier such as `ATL-12`. Stop cancels the heartbeat run. Retry wakes the agent. The same actions work from the inbox, the matrix, and Telegram.
 - **Budgets** — daily and monthly caps per agent, stored on the server. Bars warn at 80% and turn hot at 100%. Warnings land in the Attention inbox.
-- **Telegram bridge** — optional. Alerts for stuck tasks, failed runs, budget hits, and new inbox items, with inline Stop / Retry / Approve buttons. Commands: `/status`, `/agents`, `/tasks`, `/retry`, `/stop`, `/new`, `/help`.
+- **Telegram bridge** — optional. Alerts for stuck tasks, failed runs, budget hits, and new inbox items, with inline Wake / Stop / Retry / Approve / Reject buttons. Commands: `/status`, `/agents`, `/approvals`, `/tasks`, `/task`, `/retry`, `/stop`, `/new`, `/help`.
 - **Swarm graph** — 3D (Three.js) and 2D (SVG). Curved handoff arcs pulse from one agent to another. A heatmap paints load from active runs, queue depth, and recent burn. A 24-hour scrubber replays status and handoffs; LIVE jumps back to now.
 - **Live Matrix** — pipeline by status, run list, multiplexed log, steer / approve / stop.
 - **Timeline** — swimlanes over 1h / 6h / 24h. Stuck bars are striped.
@@ -110,18 +110,20 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 3. **Webhook** (a host Telegram can reach): set the webhook to `https://<SWARM_PUBLIC_URL>/api/telegram/webhook` and the same secret you put in `TELEGRAM_WEBHOOK_SECRET`. The dashboard checks `X-Telegram-Bot-Api-Secret-Token` and ignores every other chat.
 4. **Polling** (a laptop): `TELEGRAM_POLLING=1`. No public URL required. Do not run polling and a webhook against the same bot.
 
-Alerts are deduped in `SWARM_DATA_DIR` so a stuck task is announced once, not on every poll. Buttons on those messages call the same Stop / Retry / Approve paths as the dashboard.
+Alerts are deduped in `SWARM_DATA_DIR` so a stuck task is announced once, not on every poll. Buttons on those messages call the same Wake / Stop / Retry / Approve / Reject paths as the dashboard. Pressing one answers with a toast and edits the message, replacing the action buttons with navigation so it cannot be tapped twice. Button presses from any other chat are ignored.
 
 Commands, in the configured chat only:
 
 | Command | Effect |
 | --- | --- |
-| `/status` | Company mode, stuck count, spend |
-| `/agents` | Roster and status |
+| `/status`, `/start` | Control panel: company mode, stuck count, spend, with Agents / Approvals / Refresh buttons |
+| `/agents` | Roster and status, with Wake / Stop / Retry buttons per agent |
+| `/approvals` | Pending approvals, with Approve / Reject buttons |
 | `/tasks` | Runs that need a look |
+| `/task <title>` | Create an issue (description after a new line or ` / `); replies with the identifier, a Wake button, and a dashboard link |
 | `/stop <id>` | Cancel the active run |
 | `/retry <id>` | Wake the agent |
-| `/new <title>` | Create an issue |
+| `/new <title>` | Same as `/task` |
 | `/help` | Command list |
 
 `<id>` is a run id, an issue id, an identifier (`ATL-12`), or a unique prefix.
