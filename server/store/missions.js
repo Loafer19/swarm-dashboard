@@ -2,6 +2,7 @@
 // across Paperclip, Local CLI, and Demo adapters.
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
+import { describeNodeLinks, resolveAgentNode } from "./topologies.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import {
   pc, fetchLogs, PAPERCLIP_API_KEY,
@@ -193,7 +194,7 @@ function workerElapsedSec(w) {
   return Math.max(0, Math.round((end - new Date(w.startedAt).getTime()) / 1000));
 }
 
-function decorate(m) {
+function decorateMission(m) {
   const elapsedSec = m.startedAt
     ? Math.max(0, Math.round(((m.finishedAt ? new Date(m.finishedAt).getTime() : Date.now()) - new Date(m.startedAt).getTime()) / 1000))
     : 0;
@@ -238,6 +239,10 @@ function decorate(m) {
     autonomyPolicy: policyOf(m),
     stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
     lastSupervisorOutput: m.lastSupervisorOutput || "",
+    topologyId: m.topologyId || null,
+    projectScopeId: m.projectScopeId || null,
+    topologyName: null,
+    memoryBadges: [],
     blackboard: (() => { const bb = m.blackboard || emptyBlackboard(); return { ...emptyBlackboard(), ...bb, count: blackboardCount(bb) }; })(),
     cycle: m.cycle || 0,
     costUsd: Math.round(Number(m.costUsd || 0) * 10000) / 10000,
@@ -255,7 +260,7 @@ function decorate(m) {
   };
 }
 
-export function createMissions({ memory, refresh }) {
+export function createMissions({ memory, refresh, topologies = null, memoryScopes = null }) {
   let missions = null;
   let timer = null;
 
@@ -272,8 +277,194 @@ export function createMissions({ memory, refresh }) {
     writeJson(FILE, missions);
   }
 
+  function lookupTopology(id) {
+    if (!id || !topologies) return null;
+    try { return topologies.get(id); } catch { return null; }
+  }
+
+  function lookupScope(id) {
+    if (!id || !memoryScopes) return null;
+    try { return memoryScopes.get(id); } catch { return null; }
+  }
+
+  function present(m) {
+    const view = decorateMission(m);
+    const topo = lookupTopology(m.topologyId);
+    view.topologyName = topo?.name || null;
+    if (!topo) {
+      view.memoryBadges = [];
+      return view;
+    }
+    const badges = new Map();
+    for (const node of topo.nodes || []) {
+      if (node.kind !== "agent") continue;
+      const described = describeNodeLinks(topo, node, { projectScopeId: m.projectScopeId, missionId: m.id });
+      for (const mem of described.memories) {
+        const prev = badges.get(mem.scopeId);
+        badges.set(mem.scopeId, {
+          scopeId: mem.scopeId,
+          scopeType: mem.scopeType,
+          label: mem.label,
+          access: prev?.access === "RW" || mem.access === "RW" ? "RW" : "R",
+        });
+      }
+    }
+    view.memoryBadges = [...badges.values()];
+    return view;
+  }
+
+  function supervisorActor(m) {
+    return { kind: "supervisor", role: "supervisor", label: m.supervisorAgentName || "Supervisor", nodeId: m.supervisorNodeId || null };
+  }
+
+  function formatMemoryBlock(m, mem) {
+    const tag = (mem.access === "RW" ? "[READ/WRITE]" : "[READ-ONLY]") + " scopeId=" + mem.scopeId;
+    if (mem.scopeType === "mission") return tag + "\n" + blackboardText(m);
+    const scope = lookupScope(mem.scopeId);
+    const title = (scope?.name || mem.label || mem.scopeId) + (scope?.description ? " — " + scope.description : "");
+    const items = Array.isArray(scope?.items) ? scope.items.slice(-12) : [];
+    const body = items.length
+      ? items.map((entry) => "- " + (entry.key ? entry.key + ": " : "") + entry.text).join("\n")
+      : "(empty)";
+    return tag + "\n" + title + "\n" + body;
+  }
+
+  // Null when no topology is bound, so legacy prompts keep the full blackboard.
+  function renderMemoryInjection(m, actor) {
+    const topo = lookupTopology(m.topologyId);
+    if (!topo) return null;
+    const node = resolveAgentNode(topo, actor);
+    const described = describeNodeLinks(topo, node, { projectScopeId: m.projectScopeId, missionId: m.id });
+    const lines = ["TOPOLOGY SUMMARY: " + (topo.name || topo.id)];
+    const agents = (topo.nodes || []).filter((n) => n.kind === "agent").map((n) => n.label).join(", ");
+    lines.push("Agents: " + (agents || "none"));
+    if (!described.node) {
+      lines.push("No topology node matched this role. No memory scopes are connected.");
+      lines.push("Control links: none");
+      lines.push("Peer channels: none");
+      lines.push("Allowed memory: none");
+      return lines.join("\n");
+    }
+    lines.push("You are: " + described.node.label + " (" + (described.node.role || "agent") + ")");
+    lines.push("Control links: " + (described.controls.length ? described.controls.map((c) => c.fromLabel + " → " + c.toLabel).join("; ") : "none"));
+    lines.push("Peer channels: " + (described.peers.length ? described.peers.map((p) => p.aLabel + " ↔ " + p.bLabel).join("; ") : "none"));
+    lines.push("Allowed memory: " + (described.memories.length
+      ? described.memories.map((mem) => mem.scopeId + " [" + (mem.access === "RW" ? "READ/WRITE" : "READ-ONLY") + "]").join(", ")
+      : "none"));
+    if (described.memories.length) lines.push("");
+    for (const mem of described.memories) {
+      lines.push(formatMemoryBlock(m, mem));
+      lines.push("");
+    }
+    return lines.join("\n").trim();
+  }
+
+  function isMissionScopeId(scopeId, m) {
+    const id = String(scopeId || "");
+    return id === "mission" || id === "blackboard" || id === m.id;
+  }
+
+  function accessOn(m, actor, scopeId) {
+    const topo = lookupTopology(m.topologyId);
+    if (!topo) return isMissionScopeId(scopeId, m) ? "RW" : null;
+    const described = describeNodeLinks(topo, resolveAgentNode(topo, actor), { projectScopeId: m.projectScopeId, missionId: m.id });
+    let found = null;
+    for (const mem of described.memories) {
+      const match = mem.scopeId === scopeId || (mem.scopeType === "mission" && isMissionScopeId(scopeId, m));
+      if (!match) continue;
+      if (mem.access === "RW") return "RW";
+      found = "R";
+    }
+    return found;
+  }
+
+  function actorFromAction(m, act) {
+    if (act?.nodeId || act?.role || act?.label) {
+      return {
+        kind: act.kind || (String(act.role || "") === "supervisor" ? "supervisor" : "worker"),
+        role: act.role || null,
+        label: act.label || act.role || null,
+        nodeId: act.nodeId || null,
+      };
+    }
+    return supervisorActor(m);
+  }
+
+  function writeMemory(m, act, actor) {
+    const text = String(act?.text || act?.note || "").trim().slice(0, 2000);
+    const scopeId = String(act?.scopeId || "").trim();
+    const who = actor?.label || actor?.role || "agent";
+    if (!scopeId || !text) {
+      recordDecision(m, {
+        action: "write_memory_denied",
+        summary: "Denied write_memory from " + who + " — missing " + (!scopeId ? "scopeId" : "text"),
+        reason: "Blocked: write_memory requires scopeId and text",
+      });
+      return { denied: true };
+    }
+    const access = accessOn(m, actor, scopeId);
+    if (access !== "RW") {
+      const why = access === "R" ? "READ-ONLY" : "not connected";
+      recordDecision(m, {
+        action: "write_memory_denied",
+        summary: "Denied write_memory to " + scopeId + " (" + why + ")",
+        reason: "Blocked: " + who + " has " + (access === "R" ? "R-only" : "no") + " access on " + scopeId,
+      });
+      return { denied: true };
+    }
+    if (isMissionScopeId(scopeId, m)) {
+      const section = BLACKBOARD_KEYS.includes(act.key) ? act.key : BLACKBOARD_KEYS.includes(act.category) ? act.category : "findings";
+      mergeBlackboard(m, { [section]: [text] }, "write_memory");
+    } else if (!memoryScopes) {
+      recordDecision(m, {
+        action: "write_memory_denied",
+        summary: "Denied write_memory to " + scopeId + " — memory store unavailable",
+        reason: "Blocked: scope was not modified",
+      });
+      return { denied: true };
+    } else {
+      try {
+        memoryScopes.appendItem(scopeId, { key: act.key || "note", text });
+      } catch (e) {
+        recordDecision(m, {
+          action: "write_memory_denied",
+          summary: "Denied write_memory to " + scopeId + " — " + String(e.message || e).slice(0, 140),
+          reason: "Blocked: scope was not modified",
+        });
+        return { denied: true };
+      }
+    }
+    recordDecision(m, {
+      action: "write_memory",
+      summary: "Wrote memory to " + scopeId + (act.key ? " (" + String(act.key).slice(0, 40) + ")" : ""),
+      reason: text.slice(0, 180),
+    });
+    return { denied: false };
+  }
+
+  function buildWorkerPrompt(m, w) {
+    const injected = renderMemoryInjection(m, {
+      kind: "worker",
+      role: w.role,
+      label: w.title,
+      nodeId: w.topologyNodeId || null,
+    });
+    return [
+      "Mission: " + m.title,
+      "Goal: " + m.goal,
+      "Worker role: " + w.role + " (iteration #" + w.iteration + ")",
+      "",
+      w.prompt,
+      "",
+      injected || blackboardText(m),
+      "",
+      "---",
+      "Mission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.",
+    ].join("\n").slice(0, 8000);
+  }
+
   function broadcast(m) {
-    try { memory.sendAll?.({ type: "mission", mission: decorate(m) }); } catch {}
+    try { memory.sendAll?.({ type: "mission", mission: present(m) }); } catch {}
   }
 
   function ensureTimer() {
@@ -355,7 +546,7 @@ export function createMissions({ memory, refresh }) {
     save();
     broadcast(m);
     if (memory.telegram && typeof memory.telegram.onMissionFinish === "function") {
-      Promise.resolve(memory.telegram.onMissionFinish(decorate(m))).catch(() => {});
+      Promise.resolve(memory.telegram.onMissionFinish(present(m))).catch(() => {});
     }
     setTimeout(() => refresh?.(true), 60);
     stopTimerIfIdle();
@@ -407,6 +598,7 @@ export function createMissions({ memory, refresh }) {
       iteration: Math.max(1, Math.round(Number(spec.iteration) || 1)),
       parentWorkerId: spec.parentWorkerId || null,
       prompt: String(spec.prompt || m.goal).slice(0, 4000),
+      topologyNodeId: spec.nodeId || spec.topologyNodeId || null,
       costUsd: 0,
       tokens: 0,
       output: "",
@@ -453,18 +645,7 @@ export function createMissions({ memory, refresh }) {
     const adapter = getActiveAdapter();
     if (!w.agentId) throw new Error("no agent available for worker " + w.title);
     const title = ("[Mission · " + w.role.toUpperCase() + "] " + w.title).slice(0, 180);
-    const description = [
-      "Mission: " + m.title,
-      "Goal: " + m.goal,
-      "Worker role: " + w.role + " (iteration #" + w.iteration + ")",
-      "",
-      w.prompt,
-      "",
-      blackboardText(m),
-      "",
-      "---",
-      "Mission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.",
-    ].join("\n").slice(0, 8000);
+    const description = buildWorkerPrompt(m, w);
 
     const created = await adapter.createTask({
       title,
@@ -577,7 +758,7 @@ export function createMissions({ memory, refresh }) {
     save();
     broadcast(m);
     if (memory.telegram && typeof memory.telegram.onMissionEscalation === "function") {
-      Promise.resolve(memory.telegram.onMissionEscalation(decorate(m))).catch(() => {});
+      Promise.resolve(memory.telegram.onMissionEscalation(present(m))).catch(() => {});
     }
     setTimeout(() => refresh?.(true), 60);
     stopTimerIfIdle();
@@ -608,6 +789,8 @@ export function createMissions({ memory, refresh }) {
           prompt: (act.prompt || "Review the work and verify tests/edge cases.") + (target?.output ? "\n\nWorker output:\n" + target.output.slice(-1500) : ""),
           reason: act.reason || "Quality review gate",
         });
+      } else if (type === "write_memory") {
+        writeMemory(m, act, actorFromAction(m, act));
       } else if (type === "update_blackboard") {
         const added = mergeBlackboard(m, act, "supervisor");
         recordDecision(m, {
@@ -651,7 +834,6 @@ export function createMissions({ memory, refresh }) {
       requireHumanApproval: m.requireHumanApproval,
       autonomyPolicy: policyOf(m),
       stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
-      blackboard: ensureBlackboard(m),
       humanNudges: (m.pendingNudges || []).slice(-5),
       availableAgents: agents.slice(0, 12),
       workers: (m.workers || []).map((w) => ({
@@ -669,15 +851,21 @@ export function createMissions({ memory, refresh }) {
         outputTail: String(w.output || "").slice(-400),
       })),
     };
+    const injected = renderMemoryInjection(m, supervisorActor(m));
+    if (!injected) snapshot.blackboard = ensureBlackboard(m);
+    const actionEnum = injected
+      ? '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"update_blackboard"|"write_memory"|"escalate_to_human"|"complete"'
+      : '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"update_blackboard"|"escalate_to_human"|"complete"';
     return [
       "You are the Supervisor Orchestrator for a Swarm Mission. Observe the current state and decide the next concrete actions.",
       "Respond ONLY with a JSON object matching:",
-      '{ "summary": "short status", "actions": [ { "type": "spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"update_blackboard"|"escalate_to_human"|"complete", ... } ] }',
+      '{ "summary": "short status", "actions": [ { "type": ' + actionEnum + ', ... } ] }',
       "Rules:",
       "- Spawn parallel workers for independent subtasks (up to maxWorkers).",
       "- Steer stuck workers or retry failed/rejected workers. Workers marked stuck had no heartbeat for stuckTimeoutSec.",
       "- Request a reviewer worker before completing important code changes.",
       '- Record agreed decisions, contracts, locked files and findings via { "type": "update_blackboard", "decisions": [], "contracts": [], "lockedFiles": [], "findings": [] }.',
+      ...(injected ? ['- Write scoped memory with { "type": "write_memory", "scopeId": "<scopeId>", "key": "optional", "text": "..." }. Only scopes marked [READ/WRITE] accept writes. [READ-ONLY] or unconnected writes are rejected.'] : []),
       policyOf(m) === "co_pilot"
         ? "- Autonomy: co_pilot. Propose completion with complete; the owner approves before finalizing. Escalate when unsure."
         : policyOf(m) === "full_auto"
@@ -685,7 +873,7 @@ export function createMissions({ memory, refresh }) {
           : "- Autonomy: guardrailed. Work autonomously within budget and worker limits; emit escalate_to_human on blockers or errors, and complete once verified.",
       m._jsonReminder ? "- IMPORTANT: your previous reply was not valid JSON. Reply with ONLY the JSON object, no prose." : "",
       "",
-      blackboardText(m),
+      injected || blackboardText(m),
       "",
       "STATE JSON:",
       JSON.stringify(snapshot, null, 2),
@@ -1098,23 +1286,38 @@ export function createMissions({ memory, refresh }) {
 
   // ---------- Public API ----------
   function list() {
-    return load().map(decorate);
+    return load().map(present);
   }
 
   function get(id) {
     const m = load().find((x) => x.id === id);
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
-    return decorate(m);
+    return present(m);
   }
 
   function create(payload = {}) {
     const goal = String(payload.goal || "").trim();
     if (!goal) { const e = new Error("goal is required"); e.status = 400; throw e; }
     const title = String(payload.title || goal.split(/\r?\n/)[0] || "Supervisor Mission").trim().slice(0, 100);
-    const adapter = getActiveAdapter();
-    const adapterMode = payload.adapterMode || adapter?.id || "demo";
+    let adapterMode = payload.adapterMode || null;
+    if (!adapterMode) {
+      try { adapterMode = getActiveAdapter()?.id; } catch { adapterMode = "demo"; }
+    }
+    adapterMode = adapterMode || "demo";
     const agents = memory.state?.agents || [];
     const supAgent = matchAgent(agents, payload.supervisorAgentId, "architect|lead|supervisor|planner");
+    const topologyId = payload.topologyId ? String(payload.topologyId).slice(0, 80) : null;
+    const projectScopeId = payload.projectScopeId ? String(payload.projectScopeId).slice(0, 80) : null;
+    if (topologyId && topologies) {
+      try { topologies.get(topologyId); }
+      catch { const e = new Error("unknown topology"); e.status = 400; throw e; }
+    }
+    if (projectScopeId && memoryScopes) {
+      let scope;
+      try { scope = memoryScopes.get(projectScopeId); }
+      catch { const e = new Error("unknown project scope"); e.status = 400; throw e; }
+      if (scope.scopeType !== "project") { const e = new Error("projectScopeId must be a project scope"); e.status = 400; throw e; }
+    }
 
     const m = {
       id: uid("msn"),
@@ -1125,6 +1328,8 @@ export function createMissions({ memory, refresh }) {
       supervisorAgentId: supAgent?.id || payload.supervisorAgentId || null,
       supervisorAgentName: supAgent?.name || "Supervisor",
       workerAgentIds: Array.isArray(payload.workerAgentIds) ? payload.workerAgentIds.filter(Boolean).map(String) : [],
+      topologyId,
+      projectScopeId,
       budgetCapUsd: clamp(payload.budgetCapUsd, 0.1, 10000, 15),
       maxCycles: Math.round(clamp(payload.maxCycles, 1, 30, 8)),
       maxWorkers: Math.round(clamp(payload.maxWorkers, 1, 12, 5)),
@@ -1166,7 +1371,7 @@ export function createMissions({ memory, refresh }) {
     ensureTimer();
     // Kick off first cycle immediately on next tick
     setTimeout(() => { tick().catch(() => {}); }, 25);
-    return decorate(m);
+    return present(m);
   }
 
   function approve(id, note = "", via = "ui") {
@@ -1187,17 +1392,17 @@ export function createMissions({ memory, refresh }) {
     const hasPendingWork = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
     if (m.escalation?.kind === "supervisor_output" && !hasPendingWork) {
       finishMission(m, "done", { summary: m.lastSupervisorOutput || m.summary || "Human approved supervisor output." });
-      return decorate(m);
+      return present(m);
     }
     if (m._pendingCompleteSummary && !hasPendingWork) {
       const summary = m._pendingCompleteSummary;
       m._pendingCompleteSummary = null;
       finishMission(m, "done", { summary });
-      return decorate(m);
+      return present(m);
     }
     if (m.adapterMode === "demo" && !hasPendingWork) {
       finishMission(m, "done", { summary: "Human approved. Completed across " + (m.workers || []).length + " workers in " + m.cycle + " cycles." });
-      return decorate(m);
+      return present(m);
     }
     m.status = "running";
     m._needsDecision = true;
@@ -1206,7 +1411,7 @@ export function createMissions({ memory, refresh }) {
     broadcast(m);
     ensureTimer();
     setTimeout(() => refresh?.(true), 60);
-    return decorate(m);
+    return present(m);
   }
 
   function reject(id, reason = "", via = "ui") {
@@ -1224,7 +1429,7 @@ export function createMissions({ memory, refresh }) {
       reason: reason || "Rejected via " + via,
     });
     finishMission(m, "stopped", { error: reason || "Rejected by human (" + via + ")" });
-    return decorate(m);
+    return present(m);
   }
 
   function nudge(id, message, via = "ui") {
@@ -1252,7 +1457,7 @@ export function createMissions({ memory, refresh }) {
     broadcast(m);
     if (m.status === "running") ensureTimer();
     setTimeout(() => { tick().catch(() => {}); }, 25);
-    return decorate(m);
+    return present(m);
   }
 
   function updateBlackboard(id, patch = {}, via = "ui") {
@@ -1273,20 +1478,100 @@ export function createMissions({ memory, refresh }) {
     }
     save();
     broadcast(m);
-    return decorate(m);
+    return present(m);
+  }
+
+  function findBlackboardEntry({ missionId, category, entryId, text } = {}) {
+    const m = load().find((x) => x.id === missionId);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const bb = ensureBlackboard(m);
+    const cats = category && BLACKBOARD_KEYS.includes(category) ? [category] : [...BLACKBOARD_KEYS];
+    const explicit = String(text || "").trim();
+    if (explicit) {
+      const needle = explicit.toLowerCase();
+      for (const k of cats) {
+        const hit = bb[k].find((item) => bbItemText(item).toLowerCase() === needle);
+        if (hit) return { category: k, text: bbItemText(hit) };
+      }
+      return { category: cats[0] || "findings", text: explicit.slice(0, 400) };
+    }
+    const id = entryId == null ? "" : String(entryId);
+    const indexed = id.match(/^(decisions|contracts|lockedFiles|findings):(\d+)$/);
+    if (indexed) {
+      const item = bb[indexed[1]][Number(indexed[2])];
+      if (!item) { const e = new Error("blackboard entry not found"); e.status = 404; throw e; }
+      return { category: indexed[1], text: bbItemText(item) };
+    }
+    if (id !== "" && category && BLACKBOARD_KEYS.includes(category) && Number.isInteger(Number(id)) && bb[category][Number(id)]) {
+      return { category, text: bbItemText(bb[category][Number(id)]) };
+    }
+    const e = new Error("blackboard entry not found");
+    e.status = 404;
+    throw e;
+  }
+
+  function notePromotion(missionId, { category, text, targetScopeId } = {}) {
+    const m = load().find((x) => x.id === missionId);
+    if (!m) return null;
+    recordDecision(m, {
+      action: "promote_memory",
+      summary: "Promoted blackboard " + (category || "note") + " → " + (targetScopeId || "scope"),
+      reason: String(text || "").slice(0, 180),
+    });
+    save();
+    broadcast(m);
+    return present(m);
+  }
+
+  function promoteBlackboardItem(opts = {}) {
+    const found = findBlackboardEntry(opts);
+    notePromotion(opts.missionId, { category: found.category, text: found.text, targetScopeId: opts.targetScopeId });
+    return found;
+  }
+
+  function promptFor(id, actor = {}) {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const blob = String(actor.role || "") + " " + String(actor.label || "");
+    const kind = actor.kind || (/supervisor|architect|planner/.test(blob) ? "supervisor" : "worker");
+    if (kind === "supervisor") return buildSupervisorPrompt(m);
+    return buildWorkerPrompt(m, {
+      id: actor.workerId || "preview",
+      role: actor.role || "worker",
+      title: actor.label || actor.title || actor.role || "Worker",
+      iteration: actor.iteration || 1,
+      prompt: actor.prompt || m.goal,
+      topologyNodeId: actor.nodeId || null,
+    });
+  }
+
+  function applyAction(id, action, actor) {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const act = action || {};
+    const type = String(act.type || "").toLowerCase();
+    let denied = false;
+    if (type === "write_memory") {
+      denied = Boolean(writeMemory(m, act, actor || actorFromAction(m, act)).denied);
+    } else {
+      executeActions(m, { summary: act.summary || "", actions: [act] });
+    }
+    save();
+    broadcast(m);
+    return { ok: !denied, denied, mission: present(m) };
   }
 
   function stop(id, via = "ui") {
     const m = load().find((x) => x.id === id);
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
-    if (!ACTIVE_MISSION.has(m.status)) return decorate(m);
+    if (!ACTIVE_MISSION.has(m.status)) return present(m);
     recordDecision(m, {
       action: "stop",
       summary: "Mission stopped (" + via + ")",
       reason: "Manual stop requested",
     });
     finishMission(m, "stopped", { error: "Stopped by user (" + via + ")" });
-    return decorate(m);
+    return present(m);
   }
 
   function pendingEscalations() {
@@ -1321,6 +1606,11 @@ export function createMissions({ memory, refresh }) {
     nudge,
     stop,
     updateBlackboard,
+    findBlackboardEntry,
+    notePromotion,
+    promoteBlackboardItem,
+    promptFor,
+    applyAction,
     pendingEscalations,
     tick,
   };
