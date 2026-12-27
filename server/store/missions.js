@@ -3,7 +3,10 @@
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { getActiveAdapter } from "../adapters/registry.js";
-import { pc, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/paperclip.js";
+import {
+  pc, fetchLogs, PAPERCLIP_API_KEY,
+  meaningfulLogText, runResultText, fetchPaperclipRunResult, fetchPaperclipIssueComments, agentCommentText,
+} from "../adapters/paperclip.js";
 
 const FILE = "missions.json";
 const MAX_MISSIONS = 60;
@@ -14,6 +17,106 @@ const ACTIVE_WORKER = new Set(["pending", "running", "starting", "queued", "in_p
 const DONE_WORKER = new Set(["succeeded", "completed", "done"]);
 const FAIL_WORKER = new Set(["failed", "error", "timed_out", "cancelled"]);
 const ROLES = new Set(["coder", "reviewer", "researcher", "qa"]);
+const AUTONOMY_POLICIES = new Set(["co_pilot", "guardrailed", "full_auto"]);
+const DEFAULT_STUCK_TIMEOUT_SEC = 300;
+const BLACKBOARD_KEYS = ["decisions", "contracts", "lockedFiles", "findings"];
+const BLACKBOARD_MAX_ITEMS = 40;
+
+function normalizePolicy(value, requireHumanApproval) {
+  const raw = String(value || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (AUTONOMY_POLICIES.has(raw)) return raw;
+  if (raw === "copilot") return "co_pilot";
+  if (raw === "fullauto" || raw === "auto") return "full_auto";
+  // Legacy missions / clients: an explicit human gate maps to co-pilot.
+  if (requireHumanApproval === true) return "co_pilot";
+  return "guardrailed";
+}
+
+function policyOf(m) {
+  if (AUTONOMY_POLICIES.has(m.autonomyPolicy)) return m.autonomyPolicy;
+  return m.requireHumanApproval ? "co_pilot" : "guardrailed";
+}
+
+function emptyBlackboard() {
+  return { decisions: [], contracts: [], lockedFiles: [], findings: [], updatedAt: null };
+}
+
+function bbItemText(item) {
+  if (item == null) return "";
+  if (typeof item === "string") return item.trim().slice(0, 400);
+  if (typeof item === "object") {
+    const t = item.text ?? item.title ?? item.decision ?? item.contract ?? item.file ?? item.path ?? item.finding ?? item.note;
+    if (typeof t === "string" && t.trim()) return t.trim().slice(0, 400);
+    try { return JSON.stringify(item).slice(0, 400); } catch { return ""; }
+  }
+  return String(item).trim().slice(0, 400);
+}
+
+function bbList(value) {
+  if (value == null) return [];
+  const arr = Array.isArray(value) ? value : [value];
+  return arr.map(bbItemText).filter(Boolean);
+}
+
+function ensureBlackboard(m) {
+  const bb = m.blackboard && typeof m.blackboard === "object" ? m.blackboard : emptyBlackboard();
+  for (const k of BLACKBOARD_KEYS) if (!Array.isArray(bb[k])) bb[k] = [];
+  if (bb.updatedAt === undefined) bb.updatedAt = null;
+  m.blackboard = bb;
+  return bb;
+}
+
+// Merge + dedupe (case-insensitive) the provided blackboard sections. Returns number of new items.
+function mergeBlackboard(m, patch = {}, via = "supervisor") {
+  const bb = ensureBlackboard(m);
+  let added = 0;
+  const src = { ...patch };
+  if (src.locked_files && !src.lockedFiles) src.lockedFiles = src.locked_files;
+  if (src.note) src.findings = [...bbList(src.findings), ...bbList(src.note)];
+  if (src.notes) src.findings = [...bbList(src.findings), ...bbList(src.notes)];
+  for (const k of BLACKBOARD_KEYS) {
+    const items = bbList(src[k]);
+    if (!items.length) continue;
+    const seen = new Set(bb[k].map((x) => String(x).toLowerCase()));
+    for (const item of items) {
+      const key = item.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      bb[k].push(item);
+      added += 1;
+    }
+    if (bb[k].length > BLACKBOARD_MAX_ITEMS) bb[k] = bb[k].slice(-BLACKBOARD_MAX_ITEMS);
+  }
+  if (added) {
+    bb.updatedAt = nowIso();
+    bb.updatedBy = via;
+  }
+  return added;
+}
+
+function blackboardCount(bb) {
+  if (!bb) return 0;
+  return BLACKBOARD_KEYS.reduce((n, k) => n + (Array.isArray(bb[k]) ? bb[k].length : 0), 0);
+}
+
+function blackboardText(m) {
+  const bb = ensureBlackboard(m);
+  if (!blackboardCount(bb)) return "BLACKBOARD: (empty — record agreed decisions, contracts, locked files and findings with update_blackboard)";
+  const lines = ["BLACKBOARD (shared mission memory — respect locked files and agreed contracts):"];
+  for (const k of BLACKBOARD_KEYS) {
+    if (!bb[k].length) continue;
+    lines.push(k + ":");
+    for (const item of bb[k]) lines.push("  - " + item);
+  }
+  return lines.join("\n");
+}
+
+function heartbeatAgeSec(w) {
+  const at = w.lastActivityAt || w.startedAt;
+  if (!at) return 0;
+  const end = w.finishedAt ? new Date(w.finishedAt).getTime() : Date.now();
+  return Math.max(0, Math.round((end - new Date(at).getTime()) / 1000));
+}
 
 const nowIso = () => new Date().toISOString();
 const uid = (prefix) => prefix + "_" + Date.now().toString(36) + "_" + crypto.randomBytes(3).toString("hex");
@@ -49,6 +152,23 @@ function parseJsonDecision(text) {
     } catch { /* try next candidate */ }
   }
   return null;
+}
+
+// Prefer sources that contain a parseable JSON decision; otherwise the richest real text.
+function pickOutput(...sources) {
+  const texts = sources.map((t) => String(t || "").trim()).filter(Boolean);
+  if (!texts.length) return "";
+  const withJson = texts.find((t) => {
+    const d = parseJsonDecision(t);
+    return d && Array.isArray(d.actions) && d.actions.length > 0;
+  });
+  if (withJson) return withJson;
+  const withAnyJson = texts.find((t) => parseJsonDecision(t));
+  if (withAnyJson) return withAnyJson;
+  // Combine distinct sources so prose answers are not lost.
+  const uniq = [];
+  for (const t of texts) if (!uniq.some((u) => u.includes(t))) uniq.push(t);
+  return uniq.join("\n\n").slice(-12000);
 }
 
 function matchAgent(agents, preferredId, roleHint) {
@@ -98,6 +218,9 @@ function decorate(m) {
     finishedAt: w.finishedAt || null,
     elapsedSec: workerElapsedSec(w),
     steeredCount: w.steeredCount || 0,
+    lastActivityAt: w.lastActivityAt || w.startedAt || null,
+    heartbeatAgeSec: heartbeatAgeSec(w),
+    stuckCount: w.stuckCount || 0,
   }));
   return {
     id: m.id,
@@ -112,6 +235,10 @@ function decorate(m) {
     maxCycles: m.maxCycles,
     maxWorkers: m.maxWorkers,
     requireHumanApproval: Boolean(m.requireHumanApproval),
+    autonomyPolicy: policyOf(m),
+    stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
+    lastSupervisorOutput: m.lastSupervisorOutput || "",
+    blackboard: (() => { const bb = m.blackboard || emptyBlackboard(); return { ...emptyBlackboard(), ...bb, count: blackboardCount(bb) }; })(),
     cycle: m.cycle || 0,
     costUsd: Math.round(Number(m.costUsd || 0) * 10000) / 10000,
     tokens: Math.round(Number(m.tokens || 0)),
@@ -287,6 +414,9 @@ export function createMissions({ memory, refresh }) {
       startedAt: nowIso(),
       finishedAt: null,
       steeredCount: 0,
+      lastActivityAt: nowIso(),
+      lastOutputLen: 0,
+      stuckCount: 0,
     };
 
     if (m.adapterMode === "demo") {
@@ -330,6 +460,8 @@ export function createMissions({ memory, refresh }) {
       "",
       w.prompt,
       "",
+      blackboardText(m),
+      "",
       "---",
       "Mission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.",
     ].join("\n").slice(0, 8000);
@@ -362,6 +494,8 @@ export function createMissions({ memory, refresh }) {
     if (!w) return;
     w.steeredCount = (w.steeredCount || 0) + 1;
     w.lastSteerAt = nowIso();
+    w.lastActivityAt = nowIso();
+    if (w.status === "stuck") w.status = "running";
     if (m.adapterMode === "demo") {
       if (w.status === "stuck") {
         w.status = "running";
@@ -408,6 +542,7 @@ export function createMissions({ memory, refresh }) {
     prev.status = "running";
     prev.error = null;
     prev.finishedAt = null;
+    prev.lastActivityAt = nowIso();
     prev.prompt = String(prompt || prev.prompt).slice(0, 4000);
     dispatchLiveWorker(m, prev).catch((e) => {
       prev.status = "failed";
@@ -473,10 +608,22 @@ export function createMissions({ memory, refresh }) {
           prompt: (act.prompt || "Review the work and verify tests/edge cases.") + (target?.output ? "\n\nWorker output:\n" + target.output.slice(-1500) : ""),
           reason: act.reason || "Quality review gate",
         });
+      } else if (type === "update_blackboard") {
+        const added = mergeBlackboard(m, act, "supervisor");
+        recordDecision(m, {
+          action: "update_blackboard",
+          summary: "Blackboard updated (" + added + " new item" + (added === 1 ? "" : "s") + ")",
+          reason: act.reason || BLACKBOARD_KEYS.filter((k) => bbList(act[k] ?? (k === "lockedFiles" ? act.locked_files : null)).length).join(", ") || "Shared mission memory",
+        });
       } else if (type === "escalate_to_human") {
         escalateToHuman(m, act.question, act.reason);
         return;
       } else if (type === "complete") {
+        if (policyOf(m) === "co_pilot" && !m._humanApproved) {
+          m._pendingCompleteSummary = String(act.summary || decision.summary || "Mission goal achieved").slice(0, 500);
+          escalateToHuman(m, "Supervisor proposes completion: " + m._pendingCompleteSummary.slice(0, 200) + " — approve to finalize?", "Co-pilot policy: human gate before completion");
+          return;
+        }
         recordDecision(m, {
           action: "complete",
           summary: String(act.summary || decision.summary || "Mission goal achieved"),
@@ -502,6 +649,9 @@ export function createMissions({ memory, refresh }) {
       budgetCapUsd: m.budgetCapUsd,
       spentUsd: m.costUsd,
       requireHumanApproval: m.requireHumanApproval,
+      autonomyPolicy: policyOf(m),
+      stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
+      blackboard: ensureBlackboard(m),
       humanNudges: (m.pendingNudges || []).slice(-5),
       availableAgents: agents.slice(0, 12),
       workers: (m.workers || []).map((w) => ({
@@ -512,6 +662,8 @@ export function createMissions({ memory, refresh }) {
         iteration: w.iteration,
         parentWorkerId: w.parentWorkerId,
         elapsedSec: workerElapsedSec(w),
+        heartbeatAgeSec: heartbeatAgeSec(w),
+        stuckCount: w.stuckCount || 0,
         costUsd: w.costUsd,
         error: w.error,
         outputTail: String(w.output || "").slice(-400),
@@ -520,12 +672,20 @@ export function createMissions({ memory, refresh }) {
     return [
       "You are the Supervisor Orchestrator for a Swarm Mission. Observe the current state and decide the next concrete actions.",
       "Respond ONLY with a JSON object matching:",
-      '{ "summary": "short status", "actions": [ { "type": "spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"escalate_to_human"|"complete", ... } ] }',
+      '{ "summary": "short status", "actions": [ { "type": "spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"update_blackboard"|"escalate_to_human"|"complete", ... } ] }',
       "Rules:",
       "- Spawn parallel workers for independent subtasks (up to maxWorkers).",
-      "- Steer stuck workers or retry failed/rejected workers.",
+      "- Steer stuck workers or retry failed/rejected workers. Workers marked stuck had no heartbeat for stuckTimeoutSec.",
       "- Request a reviewer worker before completing important code changes.",
-      m.requireHumanApproval ? "- Before final completion, emit escalate_to_human so the owner can approve." : "- Emit complete once the goal is verified.",
+      '- Record agreed decisions, contracts, locked files and findings via { "type": "update_blackboard", "decisions": [], "contracts": [], "lockedFiles": [], "findings": [] }.',
+      policyOf(m) === "co_pilot"
+        ? "- Autonomy: co_pilot. Propose completion with complete; the owner approves before finalizing. Escalate when unsure."
+        : policyOf(m) === "full_auto"
+          ? "- Autonomy: full_auto. Emit complete once the goal is verified; do not wait for human approval unless budget or cycles run out."
+          : "- Autonomy: guardrailed. Work autonomously within budget and worker limits; emit escalate_to_human on blockers or errors, and complete once verified.",
+      m._jsonReminder ? "- IMPORTANT: your previous reply was not valid JSON. Reply with ONLY the JSON object, no prose." : "",
+      "",
+      blackboardText(m),
       "",
       "STATE JSON:",
       JSON.stringify(snapshot, null, 2),
@@ -586,13 +746,17 @@ export function createMissions({ memory, refresh }) {
     const workers = m.workers || [];
     let changed = false;
 
+    applyStuckWatchdog(m);
+
     // 1. Advance active demo workers
     for (const w of workers) {
       if (w.status !== "running") continue;
       const elapsed = Math.max(0, (Date.now() - (w._simStartedAt || Date.now())) / 1000);
       const dur = Math.max(0.08, w._simDurationSec || 4);
       const pct = Math.min(1, elapsed / dur);
-      w.tokens = Math.round((w._simTargetTokens || 14000) * pct);
+      const nextTokens = Math.round((w._simTargetTokens || 14000) * pct);
+      if (nextTokens !== w.tokens) w.lastActivityAt = nowIso();
+      w.tokens = nextTokens;
       w.costUsd = Math.round((w._simTargetCost || 0.4) * pct * 1000) / 1000;
 
       // Simulate one worker stalling mid-run so Supervisor visibly steers it
@@ -713,15 +877,46 @@ export function createMissions({ memory, refresh }) {
       return null;
     };
 
-    const readRunOutput = async (runId) => {
-      if (!runId) return "";
+    // Resolve the agent's real answer for a run: run result fields, issue comments,
+    // then a wide slice of logs with Paperclip runner lifecycle noise filtered out.
+    const readRunOutput = async (runOrId, item = null) => {
+      const run = runOrId && typeof runOrId === "object" ? runOrId : null;
+      const runId = run ? run.id : runOrId;
+      if (!runId && !item?.issueId) return "";
       try {
         if (m.adapterMode === "local") {
-          const rows = await adapter.getRunLog(runId, { sinceSeq: -1 });
-          return rows.map((r) => r.message).filter(Boolean).slice(-20).join("\n").slice(-3000);
+          const direct = runResultText(run);
+          let comments = "";
+          const issueId = run?.issueId || item?.issueId;
+          if (issueId && typeof adapter.getComments === "function") {
+            try { comments = agentCommentText(adapter.getComments(issueId), { since: run?.startedAt || item?.startedAt }); } catch { comments = ""; }
+          }
+          let logs = "";
+          if (runId) {
+            const rows = await adapter.getRunLog(runId, { sinceSeq: -1 });
+            logs = meaningfulLogText(rows, { dropStderr: false });
+          }
+          return pickOutput(direct, comments, logs);
         }
-        const rows = await fetchLogs([runId]);
-        return rows.filter((r) => r.stream !== "stderr").map((r) => r.message).filter(Boolean).slice(-20).join("\n").slice(-3000);
+        const direct = runResultText(run);
+        let dbText = "";
+        let issueId = run?.issueId || item?.issueId || null;
+        if (runId) {
+          const db = await fetchPaperclipRunResult(runId);
+          dbText = db.text || "";
+          issueId = issueId || db.issueId;
+        }
+        let comments = "";
+        if (issueId) {
+          const list = await fetchPaperclipIssueComments(issueId);
+          comments = agentCommentText(list, { since: run?.startedAt || item?.dispatchedAt || null });
+        }
+        let logs = "";
+        if (runId) {
+          const rows = await fetchLogs([runId]);
+          logs = meaningfulLogText(rows);
+        }
+        return pickOutput(direct, dbText, comments, logs);
       } catch {
         return "";
       }
@@ -735,47 +930,68 @@ export function createMissions({ memory, refresh }) {
       if (!w.runId) w.runId = r.id;
       const cost = Number(r.costUsd ?? (r.costCents != null ? r.costCents / 100 : w.costUsd) ?? 0);
       const tokens = Number(r.tokens ?? ((r.inputTokens || 0) + (r.outputTokens || 0)) ?? w.tokens ?? 0);
+      const outAt = r.lastOutputAt || null;
+      if (!w.lastActivityAt) w.lastActivityAt = w.startedAt || nowIso();
+      const heartbeat = cost !== w.costUsd || tokens !== w.tokens || (outAt && outAt !== w._lastOutputAt);
       if (cost !== w.costUsd || tokens !== w.tokens) { w.costUsd = cost; w.tokens = tokens; changed = true; }
+      if (heartbeat) {
+        w.lastActivityAt = nowIso();
+        if (outAt) w._lastOutputAt = outAt;
+        if (w.status === "stuck" && w._stuckByWatchdog && ACTIVE_WORKER.has(r.status)) {
+          w.status = "running";
+          w._stuckByWatchdog = false;
+        }
+        changed = true;
+      }
 
       if (r.stuck && w.status !== "stuck") {
         w.status = "stuck";
+        w.stuckCount = (w.stuckCount || 0) + 1;
         m._needsDecision = true;
         changed = true;
       } else if (DONE_WORKER.has(r.status)) {
         w.status = "succeeded";
         w.finishedAt = nowIso();
-        w.output = await readRunOutput(r.id);
+        w.output = await readRunOutput(r, w);
+        w.lastOutputLen = String(w.output || "").length;
         m._needsDecision = true;
         changed = true;
       } else if (FAIL_WORKER.has(r.status)) {
         w.status = "failed";
         w.finishedAt = nowIso();
         w.error = String(r.error || r.status || "failed").slice(0, 300);
-        w.output = await readRunOutput(r.id);
+        w.output = await readRunOutput(r, w);
         m._needsDecision = true;
         changed = true;
       }
     }
+
+    if (applyStuckWatchdog(m)) changed = true;
 
     // Check in-flight supervisor turn
     if (m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status)) {
       const sr = findRun(m.supervisorRun);
       if (sr) {
         if (!m.supervisorRun.runId) m.supervisorRun.runId = sr.id;
+        if (!m.supervisorRun.issueId && sr.issueId) m.supervisorRun.issueId = sr.issueId;
         const scost = Number(sr.costUsd ?? (sr.costCents != null ? sr.costCents / 100 : 0) ?? 0);
         const stok = Number(sr.tokens ?? ((sr.inputTokens || 0) + (sr.outputTokens || 0)) ?? 0);
         m._supervisorCostUsd = Math.max(m._supervisorCostUsd || 0, scost);
         m._supervisorTokens = Math.max(m._supervisorTokens || 0, stok);
         if (DONE_WORKER.has(sr.status)) {
           m.supervisorRun.status = "succeeded";
-          const out = await readRunOutput(sr.id);
-          const decision = parseJsonDecision(out);
-          if (decision) executeActions(m, decision);
-          else recordDecision(m, { action: "observe", summary: out.slice(-180) || "Supervisor cycle finished" });
+          const out = await readRunOutput(sr, m.supervisorRun);
+          await handleSupervisorOutput(m, out);
           changed = true;
         } else if (FAIL_WORKER.has(sr.status)) {
           m.supervisorRun.status = "failed";
           recordDecision(m, { action: "error", summary: "Supervisor turn failed: " + String(sr.error || sr.status) });
+          const hasActive = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
+          if (!hasActive && policyOf(m) !== "full_auto") {
+            escalateToHuman(m, "Supervisor turn failed: " + String(sr.error || sr.status).slice(0, 160) + ". Approve to retry, or nudge with guidance.", "Supervisor error");
+          } else {
+            m._needsDecision = true;
+          }
           changed = true;
         }
       }
@@ -796,6 +1012,75 @@ export function createMissions({ memory, refresh }) {
       recomputeTotals(m);
       save();
       broadcast(m);
+    }
+  }
+
+  // Heartbeat stuck-worker watchdog: flag active workers with no activity for stuckTimeoutSec.
+  function applyStuckWatchdog(m) {
+    const timeoutMs = Math.max(5, Number(m.stuckTimeoutSec) || DEFAULT_STUCK_TIMEOUT_SEC) * 1000;
+    let flagged = false;
+    for (const w of m.workers || []) {
+      if (!ACTIVE_WORKER.has(w.status)) continue;
+      if (m.adapterMode === "demo" && w._willStall) continue;
+      const last = new Date(w.lastActivityAt || w.startedAt || Date.now()).getTime();
+      if (Date.now() - last < timeoutMs) continue;
+      w.status = "stuck";
+      w._stuckByWatchdog = true;
+      w.stuckCount = (w.stuckCount || 0) + 1;
+      recordDecision(m, {
+        action: "watchdog",
+        targetWorkerId: w.id,
+        summary: "Watchdog: " + w.title + " has no heartbeat for " + heartbeatAgeSec(w) + "s (limit " + Math.round(timeoutMs / 1000) + "s)",
+        reason: "No change in tokens, cost or output; supervisor should steer or retry",
+      });
+      m._needsDecision = true;
+      flagged = true;
+    }
+    return flagged;
+  }
+
+  async function handleSupervisorOutput(m, out) {
+    const text = String(out || "").trim();
+    if (text) m.lastSupervisorOutput = text.slice(-4000);
+    const decision = parseJsonDecision(text);
+    const actions = Array.isArray(decision?.actions) ? decision.actions : [];
+    if (decision && actions.length) {
+      m._jsonRetries = 0;
+      m._jsonReminder = false;
+      if (decision.summary) m.lastSupervisorOutput = text.slice(-4000);
+      executeActions(m, decision);
+      return;
+    }
+    const hasActiveWorkers = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
+    if (decision && decision.summary) {
+      recordDecision(m, { action: "observe", summary: decision.summary });
+    } else {
+      recordDecision(m, {
+        action: "observe",
+        summary: text ? text.slice(0, 220) : "Supervisor cycle finished without output",
+        reason: text ? "Supervisor replied with prose instead of a JSON decision" : "",
+      });
+    }
+    if (hasActiveWorkers) return; // periodic watchdog keeps the loop going while workers run
+
+    const policy = policyOf(m);
+    if (policy === "full_auto" && (m._jsonRetries || 0) < 1 && m.cycle < m.maxCycles) {
+      m._jsonRetries = (m._jsonRetries || 0) + 1;
+      m._jsonReminder = true;
+      m._needsDecision = true;
+      recordDecision(m, { action: "retry_json", summary: "No JSON decision and no active workers; retrying supervisor once with a strict JSON reminder" });
+      return;
+    }
+    m._jsonReminder = false;
+    const answer = text || decision?.summary || "";
+    if (answer) m.summary = answer.slice(0, 600);
+    const question = answer
+      ? "Supervisor finished without spawning workers and replied:\n" + answer.slice(0, 1200) + "\n\nApprove to complete, or Nudge to continue."
+      : "Supervisor finished without a JSON decision and without output. Approve to complete, or Nudge to continue.";
+    escalateToHuman(m, question, answer ? "Supervisor returned a text answer instead of actions" : "No actionable supervisor decision");
+    if (m.escalation) {
+      m.escalation.kind = "supervisor_output";
+      m.escalation.output = answer.slice(0, 4000) || null;
     }
   }
 
@@ -843,7 +1128,9 @@ export function createMissions({ memory, refresh }) {
       budgetCapUsd: clamp(payload.budgetCapUsd, 0.1, 10000, 15),
       maxCycles: Math.round(clamp(payload.maxCycles, 1, 30, 8)),
       maxWorkers: Math.round(clamp(payload.maxWorkers, 1, 12, 5)),
-      requireHumanApproval: payload.requireHumanApproval !== false,
+      autonomyPolicy: normalizePolicy(payload.autonomyPolicy, payload.autonomyPolicy ? undefined : payload.requireHumanApproval),
+      requireHumanApproval: false,
+      stuckTimeoutSec: Math.round(clamp(payload.stuckTimeoutSec, 5, 86400, DEFAULT_STUCK_TIMEOUT_SEC)),
       cycle: 0,
       costUsd: 0,
       tokens: 0,
@@ -855,6 +1142,8 @@ export function createMissions({ memory, refresh }) {
       workers: [],
       decisions: [],
       escalation: null,
+      blackboard: emptyBlackboard(),
+      lastSupervisorOutput: "",
       pendingNudges: [],
       supervisorRun: null,
       _needsDecision: true,
@@ -862,7 +1151,13 @@ export function createMissions({ memory, refresh }) {
       _supervisorCostUsd: 0,
       _supervisorTokens: 0,
       _humanApproved: false,
+      _jsonRetries: 0,
+      _jsonReminder: false,
     };
+    // co_pilot always gates completion; full_auto never waits for a human gate; guardrailed honors an explicit flag.
+    if (m.autonomyPolicy === "co_pilot") m.requireHumanApproval = true;
+    else if (m.autonomyPolicy === "full_auto") m.requireHumanApproval = false;
+    else m.requireHumanApproval = payload.requireHumanApproval === true;
 
     const all = load();
     all.unshift(m);
@@ -890,6 +1185,16 @@ export function createMissions({ memory, refresh }) {
       reason: "Approved via " + via,
     });
     const hasPendingWork = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
+    if (m.escalation?.kind === "supervisor_output" && !hasPendingWork) {
+      finishMission(m, "done", { summary: m.lastSupervisorOutput || m.summary || "Human approved supervisor output." });
+      return decorate(m);
+    }
+    if (m._pendingCompleteSummary && !hasPendingWork) {
+      const summary = m._pendingCompleteSummary;
+      m._pendingCompleteSummary = null;
+      finishMission(m, "done", { summary });
+      return decorate(m);
+    }
     if (m.adapterMode === "demo" && !hasPendingWork) {
       finishMission(m, "done", { summary: "Human approved. Completed across " + (m.workers || []).length + " workers in " + m.cycle + " cycles." });
       return decorate(m);
@@ -936,9 +1241,38 @@ export function createMissions({ memory, refresh }) {
       reason: "Queued for supervisor next cycle",
     });
     m._needsDecision = true;
+    if (m.status === "waiting_human") {
+      if (m.escalation && !m.escalation.resolvedAt) {
+        m.escalation.resolvedAt = nowIso();
+        m.escalation.decision = "nudged";
+      }
+      m.status = "running";
+    }
     save();
     broadcast(m);
     if (m.status === "running") ensureTimer();
+    setTimeout(() => { tick().catch(() => {}); }, 25);
+    return decorate(m);
+  }
+
+  function updateBlackboard(id, patch = {}, via = "ui") {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const added = mergeBlackboard(m, patch || {}, via);
+    if (!added && !BLACKBOARD_KEYS.some((k) => bbList(patch?.[k]).length) && !bbList(patch?.note).length && !bbList(patch?.notes).length) {
+      const e = new Error("blackboard update requires decisions, contracts, lockedFiles, findings or note");
+      e.status = 400;
+      throw e;
+    }
+    if (added) {
+      recordDecision(m, {
+        action: "update_blackboard",
+        summary: "Blackboard updated by " + via + " (" + added + " new item" + (added === 1 ? "" : "s") + ")",
+        reason: "Manual blackboard note",
+      });
+    }
+    save();
+    broadcast(m);
     return decorate(m);
   }
 
@@ -986,6 +1320,7 @@ export function createMissions({ memory, refresh }) {
     reject,
     nudge,
     stop,
+    updateBlackboard,
     pendingEscalations,
     tick,
   };

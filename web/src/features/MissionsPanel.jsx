@@ -4,11 +4,12 @@ import {
 } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
 const ACTIVE_STATUS = new Set(["running", "waiting_human"]);
+const ACTIVE_WORKER_UI = new Set(["running", "starting", "queued", "pending", "in_progress"]);
 
 const MISSION_STATUS_META = {
   running: { label: "RUNNING", variant: "running" },
@@ -18,6 +19,19 @@ const MISSION_STATUS_META = {
   stopped: { label: "STOPPED", variant: "paused" },
   budget_stopped: { label: "BUDGET STOPPED", variant: "error" },
 };
+
+const AUTONOMY_OPTIONS = [
+  { id: "co_pilot", label: "Co-pilot", hint: "Asks you before completing and on ambiguous or non-JSON supervisor replies." },
+  { id: "guardrailed", label: "Guardrailed", hint: "Autonomous within budget & worker limits; escalates on blockers, errors or non-JSON replies." },
+  { id: "full_auto", label: "Full Auto", hint: "Completes on its own; stops only at the budget cap or max cycles." },
+];
+
+const POLICY_LABEL = { co_pilot: "Co-pilot", guardrailed: "Guardrailed", full_auto: "Full Auto" };
+
+function PolicyPill({ policy }) {
+  const id = POLICY_LABEL[policy] ? policy : "guardrailed";
+  return <span className={"msn-policy-pill mono msn-policy-" + id} data-autonomy={id} title="Autonomy policy">{POLICY_LABEL[id]}</span>;
+}
 
 const ROLE_META = {
   coder: { label: "coder", cls: "msn-role-coder" },
@@ -47,7 +61,7 @@ function NewMissionModal({ agents, onClose, onCreated }) {
   const [maxWorkers, setMaxWorkers] = useState("5");
   const [maxCycles, setMaxCycles] = useState("8");
   const [budgetCapUsd, setBudgetCapUsd] = useState("15");
-  const [requireHumanApproval, setRequireHumanApproval] = useState(true);
+  const [autonomyPolicy, setAutonomyPolicy] = useState("guardrailed");
   const [busy, setBusy] = useState(false);
 
   const agentOptions = useMemo(() => [
@@ -69,7 +83,7 @@ function NewMissionModal({ agents, onClose, onCreated }) {
           maxWorkers: Math.max(1, Math.min(8, Number(maxWorkers) || 5)),
           maxCycles: Math.max(1, Math.min(15, Number(maxCycles) || 8)),
           budgetCapUsd: Math.max(0.5, Number(budgetCapUsd) || 15),
-          requireHumanApproval,
+          autonomyPolicy,
         }),
       });
       onCreated(res.mission);
@@ -122,12 +136,24 @@ function NewMissionModal({ agents, onClose, onCreated }) {
           </label>
         </div>
 
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <div className="min-w-0">
-            <div className="text-[12.5px] font-medium">Human approval gate before completion</div>
-            <div className="mono text-[10px] text-white/45">Supervisor escalates to Inbox &amp; Telegram before finalizing</div>
+        <div className="pb-field pt-1">
+          <span>Autonomy Policy</span>
+          <div className="msn-policy-seg" role="radiogroup" aria-label="Autonomy policy">
+            {AUTONOMY_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={autonomyPolicy === opt.id}
+                className={"msn-policy-btn" + (autonomyPolicy === opt.id ? " on" : "")}
+                data-policy={opt.id}
+                onClick={() => setAutonomyPolicy(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-          <Toggle checked={requireHumanApproval} onCheckedChange={setRequireHumanApproval} ariaLabel="Human approval gate before completion" />
+          <div className="mono text-[10px] text-white/45">{AUTONOMY_OPTIONS.find((o) => o.id === autonomyPolicy)?.hint}</div>
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
@@ -251,7 +277,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
         <div className="msn-hub-stats mono">
           <span><Coins size={11} strokeWidth={1.75} /> {fmtUsd(mission.costUsd)} / {fmtUsd(mission.budgetCapUsd)} ({spendPct}%)</span>
           <span><Clock size={11} strokeWidth={1.75} /> {fmtSecs(mission.elapsedSec)}</span>
-          <span><Bot size={11} strokeWidth={1.75} /> {workers.length}/{mission.maxWorkers} workers</span>
+          <span data-workers-live={workers.length}><Bot size={11} strokeWidth={1.75} /> {workers.length ? "×" + workers.length + " live · " : ""}{workers.length}/{mission.maxWorkers} workers</span>
           <span>{fmtTokens(mission.tokens)} tok</span>
         </div>
 
@@ -260,6 +286,13 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
             <Sparkles size={11} strokeWidth={1.75} className="shrink-0 text-accent" />
             <span className="truncate" title={lastDecision.summary}>C{lastDecision.cycle} · {lastDecision.summary}</span>
           </div>
+        )}
+
+        {mission.lastSupervisorOutput && (mission.status !== "running" || workers.length === 0) && (
+          <details className="msn-sup-output" data-supervisor-output="1" open={mission.status === "waiting_human"}>
+            <summary className="mono text-[10px] uppercase tracking-wider text-white/55">Latest supervisor output</summary>
+            <pre className="msn-worker-log scroll-thin mono text-[11px] whitespace-pre-wrap break-words">{mission.lastSupervisorOutput}</pre>
+          </details>
         )}
 
         {mission.status === "waiting_human" && mission.escalation && (
@@ -306,7 +339,9 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
       <div className="msn-spokes" data-mission-spokes={workers.length}>
         {workers.length === 0 ? (
           <div className="msn-empty-spokes mono text-[11px] text-white/45">
-            Supervisor is planning initial worker branches…
+            {mission.lastSupervisorOutput
+              ? (mission.status === "waiting_human" ? "Supervisor replied without spawning workers — see its output above. Approve to complete or Nudge to continue." : "Supervisor replied without spawning workers — see its output above.")
+              : mission.status === "running" ? "Supervisor is planning initial worker branches…" : "No workers were spawned."}
           </div>
         ) : workers.map((w) => {
           const st = workerVisualStatus(w.status);
@@ -337,7 +372,13 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
               </div>
               <div className="msn-worker-agent mono">{w.agentName || "worker"}</div>
               <div className="msn-worker-meta mono">
-                <span className="pb-node-status">{st}</span>
+                <span className="pb-node-status">{w.status === "stuck" ? "stuck" : st}</span>
+                {(w.status === "stuck" || ACTIVE_WORKER_UI.has(w.status)) && (
+                  <span className={"msn-heartbeat mono" + (w.status === "stuck" ? " msn-heartbeat-stuck" : "")} title={"Last heartbeat " + fmtSecs(w.heartbeatAgeSec || 0) + " ago" + (w.stuckCount ? " · stuck ×" + w.stuckCount : "")}>
+                    {w.status === "stuck" ? "Stuck · " : "♥ "}
+                    {fmtSecs(w.heartbeatAgeSec || 0)}
+                  </span>
+                )}
                 <span>{fmtSecs(w.elapsedSec || 0)}</span>
                 <span>{fmtUsd(w.costUsd || 0)}</span>
               </div>
@@ -350,12 +391,75 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
   );
 }
 
+
+const BLACKBOARD_SECTIONS = [
+  ["decisions", "Decisions"],
+  ["contracts", "Contracts"],
+  ["lockedFiles", "Locked files"],
+  ["findings", "Findings"],
+];
+
+function blackboardCount(bb) {
+  if (!bb) return 0;
+  if (Number.isFinite(bb.count)) return bb.count;
+  return BLACKBOARD_SECTIONS.reduce((n, [k]) => n + (Array.isArray(bb[k]) ? bb[k].length : 0), 0);
+}
+
+function BlackboardPanel({ mission, onUpdated }) {
+  const bb = mission.blackboard || {};
+  const [section, setSection] = useState("findings");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e?.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api("/api/missions/" + encodeURIComponent(mission.id) + "/blackboard", {
+        method: "POST",
+        body: JSON.stringify({ [section]: [text.trim()] }),
+      });
+      if (res.mission) onUpdated?.(res.mission);
+      setText("");
+    } catch (err) {
+      pushToast({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="msn-blackboard scroll-thin" data-blackboard="1">
+      {blackboardCount(bb) === 0 && (
+        <div className="mono text-[11px] text-white/40 py-3 text-center">Blackboard is empty. The Supervisor and workers share decisions, contracts, locked files and findings here.</div>
+      )}
+      {BLACKBOARD_SECTIONS.map(([key, label]) => {
+        const items = Array.isArray(bb[key]) ? bb[key] : [];
+        if (!items.length) return null;
+        return (
+          <div key={key} className="msn-bb-section" data-bb-section={key}>
+            <div className="mono text-[10px] uppercase tracking-wider text-white/50">{label} · {items.length}</div>
+            <ul className="msn-bb-list">
+              {items.map((item, i) => <li key={i} className="mono text-[11.5px]">{typeof item === "string" ? item : JSON.stringify(item)}</li>)}
+            </ul>
+          </div>
+        );
+      })}
+      <form onSubmit={submit} className="msn-bb-form">
+        <Select ariaLabel="Blackboard section" value={section} onValueChange={setSection} options={BLACKBOARD_SECTIONS.map(([k, l]) => ({ value: k, label: l }))} />
+        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add note or lock…" aria-label="Blackboard note" />
+        <Button variant="ghost" type="submit" disabled={busy || !text.trim()} data-action="blackboard-add"><Plus size={13} strokeWidth={1.75} /> Add</Button>
+      </form>
+    </div>
+  );
+}
+
 export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange }) {
   const [missions, setMissions] = useState([]);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [feedTab, setFeedTab] = useState("feed");
   const loaded = useRef(false);
 
   const reload = useCallback(async () => {
@@ -496,6 +600,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                   {shown.id} · mode: {shown.adapterMode} · {shown.requireHumanApproval ? "human gate on" : "auto-complete"}
                 </div>
               </div>
+              <PolicyPill policy={shown.autonomyPolicy} />
               {shown.summary && shown.status === "done" && (
                 <span className="mono text-[11px] text-green-300 hidden sm:inline truncate max-w-[260px]" title={shown.summary}>
                   <ShieldCheck size={12} className="inline mr-1" />{shown.summary}
@@ -518,14 +623,22 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
             />
           </Panel>
 
-          {/* Decision Feed */}
+          {/* Decision Feed / Blackboard */}
           <Panel className="msn-feed-card">
             <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10">
-              <div className="flex items-center gap-1.5 text-[12.5px] font-semibold">
-                <Activity size={13} strokeWidth={1.75} className="text-accent" /> Supervisor Decision Feed
+              <div className="msn-feed-tabs" role="tablist" aria-label="Mission feed">
+                <button type="button" role="tab" aria-selected={feedTab === "feed"} className={"msn-feed-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
+                  <Activity size={13} strokeWidth={1.75} className="text-accent" /> Feed
+                </button>
+                <button type="button" role="tab" aria-selected={feedTab === "blackboard"} className={"msn-feed-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
+                  Blackboard ({blackboardCount(shown.blackboard)})
+                </button>
               </div>
-              <span className="mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>
+              {feedTab === "feed" && <span className="mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>}
             </div>
+            {feedTab === "blackboard" ? (
+              <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
+            ) : (
             <div className="msn-feed scroll-thin">
               {(shown.decisions || []).length === 0 ? (
                 <div className="mono text-[11px] text-white/40 py-4 text-center">Waiting for first supervisor cycle…</div>
@@ -540,6 +653,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 </div>
               ))}
             </div>
+            )}
           </Panel>
         </div>
       )}

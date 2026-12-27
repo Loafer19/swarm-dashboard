@@ -420,3 +420,115 @@ export async function liveHistory(state, hours) {
     costs: costRows.map((c) => ({ agentId: c.agent_id, at: iso(c.occurred_at), costCents: Number(c.cost_cents || 0), tokens: Number(c.tokens || 0) })),
   };
 }
+
+// ---------- Mission output extraction ----------
+// Paperclip's run event tail is dominated by runner lifecycle lines. These helpers
+// recover the agent's real answer from the run result, issue comments, or filtered logs.
+
+const RUNNER_NOISE = [
+  /^task\.run\./i,
+  /\btask\.run\.(measured|started|finished|completed)/i,
+  /\brun succeeded\b/i,
+  /\brun (failed|cancelled|timed out)\b.*\bexit code\b/i,
+  /run scratch cleaned/i,
+  /run presentation resolved/i,
+  /recorded owned local cleanup/i,
+  /instruction working copy is unchanged/i,
+  /^(starting|started) (run|heartbeat|adapter)\b/i,
+  /^(preparing|prepared) (workspace|worktree|working copy)/i,
+  /^\[?(paperclip|runner|heartbeat)\]?[:\s].*(cleanup|scratch|workspace|lifecycle)/i,
+  /^(exit code|process exited)\b/i,
+];
+
+export function isPaperclipRunnerNoise(row) {
+  if (row == null) return true;
+  const stream = typeof row === "object" ? String(row.stream || "").toLowerCase() : "";
+  if (stream === "system") return true;
+  const msg = String(typeof row === "object" ? (row.message ?? "") : row).trim();
+  if (!msg) return true;
+  return RUNNER_NOISE.some((rx) => rx.test(msg));
+}
+
+// Keep the last `maxLines` meaningful (non-runner) log lines, capped at `maxChars`.
+export function meaningfulLogText(rows, { maxLines = 200, maxChars = 12000, dropStderr = true } = {}) {
+  const kept = [];
+  for (const r of rows || []) {
+    if (dropStderr && r && typeof r === "object" && r.stream === "stderr") continue;
+    if (isPaperclipRunnerNoise(r)) continue;
+    const msg = String(typeof r === "object" ? (r.message ?? "") : r).replace(/\s+$/, "");
+    if (msg.trim()) kept.push(msg);
+  }
+  return kept.slice(-maxLines).join("\n").slice(-maxChars);
+}
+
+function stringifyResult(v) {
+  if (v == null) return "";
+  if (typeof v === "string") return v.trim();
+  if (typeof v === "object") {
+    try { return JSON.stringify(v, null, 2); } catch { return ""; }
+  }
+  return String(v);
+}
+
+// Pull agent text from a run object / result_json payload (result, output, summary, resultJson, message).
+export function runResultText(run) {
+  if (!run || typeof run !== "object") return "";
+  const sources = [run, run.resultJson, run.result_json].filter((x) => x && typeof x === "object");
+  const out = [];
+  for (const src of sources) {
+    for (const key of ["result", "output", "summary", "message", "text", "response"]) {
+      if (key === "result" && src === run && src.resultJson) continue;
+      const t = stringifyResult(src[key]);
+      if (t && !out.includes(t)) out.push(t);
+    }
+    if (typeof src.resultJson === "string" && src.resultJson.trim() && !out.includes(src.resultJson.trim())) out.push(src.resultJson.trim());
+  }
+  if (typeof run.resultJson === "string" && run.resultJson.trim()) out.push(run.resultJson.trim());
+  return out.join("\n\n").slice(0, 12000);
+}
+
+export async function fetchPaperclipRunResult(runId) {
+  if (!pool || !uuid(runId)) return { text: "", issueId: null };
+  try {
+    const rows = await q("select issue_id, result_json, stdout_excerpt from heartbeat_runs where id=$1 limit 1", [runId]);
+    const row = rows[0];
+    if (!row) return { text: "", issueId: null };
+    let text = runResultText({ resultJson: row.result_json });
+    if (!text && row.stdout_excerpt) {
+      text = meaningfulLogText(String(row.stdout_excerpt).split(/\r?\n/));
+    }
+    return { text, issueId: row.issue_id || null };
+  } catch {
+    return { text: "", issueId: null };
+  }
+}
+
+export async function fetchPaperclipIssueComments(issueId) {
+  if (!issueId) return [];
+  if (pool && uuid(issueId)) {
+    try {
+      const rows = await q("select c.id, c.body, c.author_type, c.author_agent_id, c.created_at from issue_comments c where c.issue_id=$1 and c.deleted_at is null order by c.created_at asc limit 100", [issueId]);
+      return rows.map((c) => ({ id: c.id, body: c.body, authorType: c.author_type, authorAgentId: c.author_agent_id, createdAt: iso(c.created_at) }));
+    } catch { /* fall through to HTTP */ }
+  }
+  if (!uuid(issueId) || !PAPERCLIP_API_URL || !PAPERCLIP_API_KEY) return [];
+  try {
+    const data = await pc("GET", "/issues/" + issueId + "/comments");
+    const list = Array.isArray(data) ? data : Array.isArray(data?.comments) ? data.comments : [];
+    return list.map((c) => ({ id: c.id, body: c.body, authorType: c.authorType || c.author_type, authorAgentId: c.authorAgentId || c.author_agent_id, createdAt: c.createdAt || c.created_at }));
+  } catch {
+    return [];
+  }
+}
+
+// Agent-authored comments on the run's issue, newest last. Prefer comments written during/after the run.
+export function agentCommentText(comments, { since = null } = {}) {
+  const sinceMs = since ? new Date(since).getTime() - 5000 : null;
+  const agent = (comments || []).filter((c) => {
+    const t = String(c.authorType || "").toLowerCase();
+    if (t && t !== "agent") return false;
+    if (sinceMs && c.createdAt && new Date(c.createdAt).getTime() < sinceMs) return false;
+    return String(c.body || "").trim();
+  });
+  return agent.slice(-3).map((c) => String(c.body).trim()).join("\n\n").slice(-12000);
+}
