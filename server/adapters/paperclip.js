@@ -484,7 +484,7 @@ export function runResultText(run) {
     if (typeof src.resultJson === "string" && src.resultJson.trim() && !out.includes(src.resultJson.trim())) out.push(src.resultJson.trim());
   }
   if (typeof run.resultJson === "string" && run.resultJson.trim()) out.push(run.resultJson.trim());
-  return out.join("\n\n").slice(0, 12000);
+  return out.join("\n\n").slice(0, 64000);
 }
 
 export async function fetchPaperclipRunResult(runId) {
