@@ -2,7 +2,8 @@
 // across Paperclip, Local CLI, and Demo adapters.
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
-import { describeNodeLinks, resolveAgentNode } from "./topologies.js";
+import { describeNodeLinks, resolveAgentNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
+import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import {
   pc, fetchLogs, PAPERCLIP_API_KEY,
@@ -40,6 +41,22 @@ function policyOf(m) {
 
 function emptyBlackboard() {
   return { decisions: [], contracts: [], lockedFiles: [], findings: [], updatedAt: null };
+}
+
+function emptyIntegrationGate(baseRef = "HEAD") {
+  return {
+    status: "idle",
+    checkedAt: null,
+    baseRef,
+    branchesChecked: [],
+    conflicts: [],
+    buildOk: null,
+    summary: "",
+  };
+}
+
+function normStr(v) {
+  return String(v || "").trim().toLowerCase();
 }
 
 function bbItemText(item) {
@@ -222,6 +239,11 @@ function decorateMission(m) {
     lastActivityAt: w.lastActivityAt || w.startedAt || null,
     heartbeatAgeSec: heartbeatAgeSec(w),
     stuckCount: w.stuckCount || 0,
+    durationMs: workerElapsedSec(w) * 1000,
+    modelTier: w.modelTier || "balanced",
+    model: w.model || null,
+    branch: w.branch || null,
+    worktreePath: w.worktreePath || null,
   }));
   return {
     id: m.id,
@@ -257,6 +279,14 @@ function decorateMission(m) {
     decisions: (m.decisions || []).slice(-60),
     escalation: m.escalation || null,
     supervisorBusy: Boolean(m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status)),
+    parentMissionId: m.parentMissionId || null,
+    domain: m.domain || null,
+    childMissionIds: Array.isArray(m.childMissionIds) ? m.childMissionIds : [],
+    requireIntegrationGate: m.requireIntegrationGate !== false,
+    repoPath: m.repoPath || null,
+    integrationGate: m.integrationGate || emptyIntegrationGate(),
+    cycleMetrics: Array.isArray(m.cycleMetrics) ? m.cycleMetrics.slice(-60) : [],
+    mailbox: Array.isArray(m.mailbox) ? m.mailbox.slice(-80) : [],
   };
 }
 
@@ -442,6 +472,28 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return { denied: false };
   }
 
+  function deliverMailboxForWorker(m, w) {
+    const box = Array.isArray(m.mailbox) ? m.mailbox : [];
+    const roleN = normStr(w.role);
+    const titleN = normStr(w.title);
+    const unread = [];
+    for (const msg of box) {
+      if (msg.delivered) continue;
+      const toN = normStr(msg.to);
+      const toRoleN = normStr(msg.toRole);
+      if (msg.to === w.id || (roleN && (toN === roleN || toRoleN === roleN)) || (titleN && toN === titleN)) {
+        msg.delivered = true;
+        msg.deliveredAt = nowIso();
+        unread.push(msg);
+      }
+    }
+    if (!unread.length) return "";
+    return [
+      "PEER MAILBOX (unread messages for you):",
+      ...unread.map((msg) => "- [from " + msg.from + " · C" + (msg.cycle || 1) + "] " + msg.message),
+    ].join("\n");
+  }
+
   function buildWorkerPrompt(m, w) {
     const injected = renderMemoryInjection(m, {
       kind: "worker",
@@ -449,12 +501,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       label: w.title,
       nodeId: w.topologyNodeId || null,
     });
+    const mailBlock = deliverMailboxForWorker(m, w);
+    const tierLine = "Model tier: " + (w.modelTier || "balanced") + (w.model ? " (" + w.model + ")" : "");
     return [
       "Mission: " + m.title,
       "Goal: " + m.goal,
-      "Worker role: " + w.role + " (iteration #" + w.iteration + ")",
+      "Worker role: " + w.role + " (iteration #" + w.iteration + ") · " + tierLine,
       "",
       w.prompt,
+      ...(mailBlock ? ["", mailBlock] : []),
       "",
       injected || blackboardText(m),
       "",
@@ -507,6 +562,194 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     m.tokens = Math.round(tokens);
   }
 
+  function recordCycleMetric(m, { cycle = m.cycle || 1, durationMs = null, actionCount = 0, summary = "" } = {}) {
+    recomputeTotals(m);
+    const workers = m.workers || [];
+    let workersCostUsd = 0;
+    let workersTokens = 0;
+    let activeWorkers = 0;
+    for (const w of workers) {
+      workersCostUsd += Number(w.costUsd || 0);
+      workersTokens += Number(w.tokens || 0);
+      if (ACTIVE_WORKER.has(w.status)) activeWorkers++;
+    }
+    const supervisorCostUsd = Math.round(Number(m._supervisorCostUsd || 0) * 10000) / 10000;
+    const supervisorTokens = Math.round(Number(m._supervisorTokens || 0));
+    workersCostUsd = Math.round(workersCostUsd * 10000) / 10000;
+    workersTokens = Math.round(workersTokens);
+    const now = Date.now();
+    const dur = durationMs != null ? Math.max(0, Math.round(durationMs)) : Math.max(0, now - (m._cycleStartedAt || now));
+    m._cycleStartedAt = now;
+    const entry = {
+      cycle: Number(cycle) || 1,
+      at: nowIso(),
+      durationMs: dur,
+      supervisorCostUsd,
+      supervisorTokens,
+      workersCostUsd,
+      workersTokens,
+      totalCostUsd: m.costUsd,
+      totalTokens: m.tokens,
+      activeWorkers,
+      actionCount: Number(actionCount) || 0,
+      summary: String(summary || "").slice(0, 220),
+    };
+    m.cycleMetrics = Array.isArray(m.cycleMetrics) ? m.cycleMetrics : [];
+    const idx = m.cycleMetrics.findIndex((c) => c.cycle === entry.cycle);
+    if (idx >= 0) m.cycleMetrics[idx] = entry;
+    else m.cycleMetrics.push(entry);
+    if (m.cycleMetrics.length > 60) m.cycleMetrics = m.cycleMetrics.slice(-60);
+    return entry;
+  }
+
+  function collectGateContext(m, opts = {}) {
+    const branches = new Set(Array.isArray(opts.branches) ? opts.branches.filter(Boolean) : []);
+    let repoPath = opts.repoPath || m.repoPath || null;
+    for (const w of m.workers || []) {
+      if (w.branch) branches.add(w.branch);
+      if (!repoPath && w.worktreePath) {
+        const idx = String(w.worktreePath).indexOf("/.swarm-worktrees/");
+        if (idx > 0) repoPath = w.worktreePath.slice(0, idx);
+      }
+    }
+    if (m.adapterMode === "local") {
+      try {
+        const adapter = getActiveAdapter();
+        const runs = typeof adapter?.peekRuns === "function" ? adapter.peekRuns() : [];
+        for (const w of m.workers || []) {
+          if (!w.runId) continue;
+          const r = runs.find((x) => x.id === w.runId);
+          if (r?.branch) { w.branch = r.branch; branches.add(r.branch); }
+          if (r?.worktreePath) {
+            w.worktreePath = r.worktreePath;
+            if (!repoPath) {
+              const idx = String(r.worktreePath).indexOf("/.swarm-worktrees/");
+              if (idx > 0) repoPath = r.worktreePath.slice(0, idx);
+            }
+          }
+        }
+      } catch {}
+    }
+    return { repoPath, branches: [...branches] };
+  }
+
+  async function executeGateCheck(m, opts = {}) {
+    const ctx = collectGateContext(m, opts);
+    const gate = await runIntegrationGate({
+      repoPath: ctx.repoPath,
+      baseRef: opts.baseRef || m.integrationGate?.baseRef || "HEAD",
+      branches: ctx.branches,
+      buildCmd: opts.buildCmd !== undefined ? opts.buildCmd : (m.buildCmd || null),
+      adapterMode: m.adapterMode,
+      simulate: opts.simulate || null,
+    });
+    m.integrationGate = gate;
+    return gate;
+  }
+
+  function resolveMailboxActor(m, ref) {
+    const raw = String(ref || "").trim();
+    if (!raw) return { kind: "worker", role: "", label: "" };
+    const w = (m.workers || []).find((x) => x.id === raw || normStr(x.title) === normStr(raw));
+    if (w) return { kind: "worker", role: w.role, label: w.title, nodeId: w.topologyNodeId || null };
+    return { kind: raw === "supervisor" ? "supervisor" : "worker", role: raw, label: raw };
+  }
+
+  function sendPeerMessage(m, spec = {}, via = "supervisor") {
+    const from = String(spec.from || via || "supervisor").trim().slice(0, 80);
+    const to = String(spec.to || spec.toRole || "").trim().slice(0, 80);
+    const message = String(spec.message || spec.text || "").trim().slice(0, 2000);
+    if (!to || !message) {
+      return { ok: false, denied: true, reason: "to and message are required" };
+    }
+    const topo = lookupTopology(m.topologyId);
+    if (topo) {
+      const fromActor = resolveMailboxActor(m, from);
+      const toActor = resolveMailboxActor(m, to);
+      if (!hasPeerEdge(topo, fromActor, toActor)) {
+        const reason = "No peer edge in topology '" + topo.name + "' between " + from + " and " + to;
+        recordDecision(m, {
+          action: "peer_message_denied",
+          summary: "Denied peer message " + from + " → " + to,
+          reason,
+        });
+        return { ok: false, denied: true, reason };
+      }
+    }
+    const targetWorker = (m.workers || []).find((x) => x.id === to);
+    const entry = {
+      id: uid("msg"),
+      at: nowIso(),
+      cycle: m.cycle || 1,
+      from,
+      to,
+      toRole: spec.toRole ? String(spec.toRole).trim().slice(0, 40) : (targetWorker?.role || to),
+      message,
+      delivered: false,
+    };
+    m.mailbox = Array.isArray(m.mailbox) ? m.mailbox : [];
+    m.mailbox.push(entry);
+    if (m.mailbox.length > 100) m.mailbox = m.mailbox.slice(-100);
+    recordDecision(m, {
+      action: "send_peer_message",
+      targetWorkerId: targetWorker?.id || null,
+      summary: "Peer message: " + from + " → " + to,
+      reason: message.slice(0, 180),
+    });
+    return { ok: true, denied: false, entry };
+  }
+
+  function spawnSubMission(m, act = {}) {
+    const domain = String(act.domain || "sub").trim().slice(0, 60) || "sub";
+    const title = String(act.title || (m.title + " · " + domain)).trim().slice(0, 100);
+    const goal = String(act.goal || ("Complete " + domain + " workstream for: " + m.goal)).trim();
+    const remaining = Math.max(0.5, Math.round((Number(m.budgetCapUsd || 15) - Number(m.costUsd || 0)) * 100) / 100);
+    const child = create({
+      title,
+      goal,
+      parentMissionId: m.id,
+      domain,
+      adapterMode: m.adapterMode,
+      topologyId: act.topologyId || m.topologyId || null,
+      projectScopeId: act.projectScopeId || m.projectScopeId || null,
+      supervisorAgentId: act.supervisorAgentId || m.supervisorAgentId || null,
+      workerAgentIds: Array.isArray(act.workerAgentIds) ? act.workerAgentIds : m.workerAgentIds,
+      maxCycles: act.maxCycles || Math.min(4, m.maxCycles || 8),
+      maxWorkers: act.maxWorkers || Math.min(3, m.maxWorkers || 5),
+      budgetCapUsd: act.budgetCapUsd ? Math.min(remaining, Number(act.budgetCapUsd)) : remaining,
+      autonomyPolicy: act.autonomyPolicy || policyOf(m),
+      repoPath: act.repoPath || m.repoPath || null,
+      requireIntegrationGate: act.requireIntegrationGate !== undefined ? act.requireIntegrationGate : m.requireIntegrationGate,
+    });
+    recordDecision(m, {
+      action: "spawn_sub_mission",
+      summary: "Spawned sub-mission [" + domain + "]: " + title + " (" + child.id + ")",
+      reason: goal.slice(0, 180),
+    });
+    return child;
+  }
+
+  function rollupToParent(child) {
+    if (!child.parentMissionId) return;
+    const parent = load().find((x) => x.id === child.parentMissionId);
+    if (!parent) return;
+    const tag = "[Sub-mission " + (child.domain || child.title) + "] ";
+    const bb = ensureBlackboard(child);
+    const decisions = [];
+    if (child.summary) decisions.push(tag + child.summary);
+    for (const d of (bb.decisions || []).slice(-5)) decisions.push(tag + bbItemText(d));
+    const findings = (bb.findings || []).slice(-5).map((f) => tag + bbItemText(f));
+    mergeBlackboard(parent, { decisions, findings }, "sub_mission");
+    recordDecision(parent, {
+      action: "sub_mission_rollup",
+      summary: "Sub-mission [" + (child.domain || child.title) + "] completed and rolled up into Blackboard",
+      reason: (child.summary || "Completed").slice(0, 200),
+    });
+    if (ACTIVE_MISSION.has(parent.status)) parent._needsDecision = true;
+    save();
+    broadcast(parent);
+  }
+
   async function cancelAdapterRun(mode, runId) {
     if (!runId || mode === "demo") return;
     try {
@@ -545,6 +788,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     recomputeTotals(m);
     save();
     broadcast(m);
+    if (status === "done" && m.parentMissionId) {
+      try { rollupToParent(m); } catch {}
+    }
     if (memory.telegram && typeof memory.telegram.onMissionFinish === "function") {
       Promise.resolve(memory.telegram.onMissionFinish(present(m))).catch(() => {});
     }
@@ -584,6 +830,18 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const poolAgents = poolIds ? agents.filter((a) => poolIds.has(a.id)) : agents;
     const agent = matchAgent(poolAgents.length ? poolAgents : agents, spec.agentId, role);
 
+    const topo = lookupTopology(m.topologyId);
+    const modelCfg = resolveModelConfig(topo, {
+      nodeId: spec.nodeId || spec.topologyNodeId || null,
+      kind: "worker",
+      role,
+      label: spec.title || "",
+    });
+    const modelTier = ["fast", "balanced", "reasoning"].includes(normStr(spec.modelTier))
+      ? normStr(spec.modelTier)
+      : modelCfg.modelTier;
+    const model = spec.model ? String(spec.model).trim().slice(0, 80) : (modelCfg.model || null);
+
     const w = {
       id: uid("wrk"),
       title: String(spec.title || (role + " worker")).slice(0, 80),
@@ -598,7 +856,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       iteration: Math.max(1, Math.round(Number(spec.iteration) || 1)),
       parentWorkerId: spec.parentWorkerId || null,
       prompt: String(spec.prompt || m.goal).slice(0, 4000),
-      topologyNodeId: spec.nodeId || spec.topologyNodeId || null,
+      topologyNodeId: spec.nodeId || spec.topologyNodeId || modelCfg.nodeId || null,
+      modelTier,
+      model,
+      branch: spec.branch ? String(spec.branch).trim() : null,
+      worktreePath: spec.worktreePath ? String(spec.worktreePath).trim() : null,
       costUsd: 0,
       tokens: 0,
       output: "",
@@ -655,10 +917,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       assigneeAgentId: w.agentId,
       wake: true,
       source: "mission",
+      modelTier: w.modelTier || null,
+      model: w.model || null,
     });
     w.issueId = created?.id || null;
     w.issueIdentifier = created?.identifier || null;
     w.runId = created?.runId || null;
+    if (created?.branch) w.branch = created.branch;
+    if (created?.worktreePath) w.worktreePath = created.worktreePath;
     w.dispatchedAt = nowIso();
     if (!ACTIVE_MISSION.has(m.status)) {
       if (w.runId) cancelAdapterRun(m.adapterMode, w.runId);
@@ -764,7 +1030,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     stopTimerIfIdle();
   }
 
-  function executeActions(m, decision) {
+  async function executeActions(m, decision) {
     const actions = Array.isArray(decision?.actions) ? decision.actions : [];
     if (!actions.length && decision?.summary) {
       recordDecision(m, { action: "observe", summary: decision.summary });
@@ -791,6 +1057,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         });
       } else if (type === "write_memory") {
         writeMemory(m, act, actorFromAction(m, act));
+      } else if (type === "send_peer_message") {
+        sendPeerMessage(m, act, "supervisor");
+      } else if (type === "spawn_sub_mission") {
+        spawnSubMission(m, act);
       } else if (type === "update_blackboard") {
         const added = mergeBlackboard(m, act, "supervisor");
         recordDecision(m, {
@@ -802,6 +1072,30 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         escalateToHuman(m, act.question, act.reason);
         return;
       } else if (type === "complete") {
+        if (m.requireIntegrationGate !== false) {
+          const ctx = collectGateContext(m);
+          if (ctx.branches.length > 0) {
+            const gate = await executeGateCheck(m);
+            if ((gate.conflicts && gate.conflicts.length > 0) || gate.status === "failed") {
+              recordDecision(m, {
+                action: "gate_blocked",
+                summary: "Integration Gate blocked completion: " + gate.summary,
+                reason: gate.conflicts.map((c) => c.branch + ": " + (c.files || []).join(", ")).join(" | ") || gate.summary,
+              });
+              if (policyOf(m) === "full_auto" && m.cycle < m.maxCycles) {
+                m._gateFeedback = gate;
+                m._needsDecision = true;
+                return;
+              }
+              escalateToHuman(
+                m,
+                "Integration Gate blocked completion: " + gate.summary + ". Resolve conflicts or approve/stop.",
+                "Merge conflict / build failure in Integration Gate"
+              );
+              return;
+            }
+          }
+        }
         if (policyOf(m) === "co_pilot" && !m._humanApproved) {
           m._pendingCompleteSummary = String(act.summary || decision.summary || "Mission goal achieved").slice(0, 500);
           escalateToHuman(m, "Supervisor proposes completion: " + m._pendingCompleteSummary.slice(0, 200) + " — approve to finalize?", "Co-pilot policy: human gate before completion");
@@ -835,6 +1129,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       autonomyPolicy: policyOf(m),
       stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
       humanNudges: (m.pendingNudges || []).slice(-5),
+      integrationGate: m.integrationGate || null,
+      gateFeedback: m._gateFeedback || null,
+      childMissionIds: m.childMissionIds || [],
+      unreadMailboxCount: (m.mailbox || []).filter((x) => !x.delivered).length,
       availableAgents: agents.slice(0, 12),
       workers: (m.workers || []).map((w) => ({
         id: w.id,
@@ -854,8 +1152,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const injected = renderMemoryInjection(m, supervisorActor(m));
     if (!injected) snapshot.blackboard = ensureBlackboard(m);
     const actionEnum = injected
-      ? '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"update_blackboard"|"write_memory"|"escalate_to_human"|"complete"'
-      : '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"update_blackboard"|"escalate_to_human"|"complete"';
+      ? '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"send_peer_message"|"spawn_sub_mission"|"update_blackboard"|"write_memory"|"escalate_to_human"|"complete"'
+      : '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"send_peer_message"|"spawn_sub_mission"|"update_blackboard"|"escalate_to_human"|"complete"';
     return [
       "You are the Supervisor Orchestrator for a Swarm Mission. Observe the current state and decide the next concrete actions.",
       "Respond ONLY with a JSON object matching:",
@@ -865,6 +1163,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "- Steer stuck workers or retry failed/rejected workers. Workers marked stuck had no heartbeat for stuckTimeoutSec.",
       "- Request a reviewer worker before completing important code changes.",
       '- Record agreed decisions, contracts, locked files and findings via { "type": "update_blackboard", "decisions": [], "contracts": [], "lockedFiles": [], "findings": [] }.',
+      '- Send peer-to-peer messages with { "type": "send_peer_message", "from": "<role|workerId>", "to": "<role|workerId>", "message": "..." } (requires a peer edge in topology).',
+      '- Delegate a domain branch to a sub-supervisor with { "type": "spawn_sub_mission", "domain": "backend|frontend|...", "title": "...", "goal": "..." }.',
+      ...(m._gateFeedback ? ['- INTEGRATION GATE BLOCKED PREVIOUS COMPLETE: resolve these merge conflicts before completing: ' + JSON.stringify(m._gateFeedback.conflicts || [])] : []),
       ...(injected ? ['- Write scoped memory with { "type": "write_memory", "scopeId": "<scopeId>", "key": "optional", "text": "..." }. Only scopes marked [READ/WRITE] accept writes. [READ-ONLY] or unconnected writes are rejected.'] : []),
       policyOf(m) === "co_pilot"
         ? "- Autonomy: co_pilot. Propose completion with complete; the owner approves before finalizing. Escalate when unsure."
@@ -988,6 +1289,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       ];
       const count = Math.min(m.maxWorkers, m.requireHumanApproval && m.maxWorkers >= 4 ? 3 : Math.max(1, Math.min(2, m.maxWorkers)));
       for (const spec of plan.slice(0, count)) spawnWorker(m, spec);
+      recordCycleMetric(m, { cycle: m.cycle, actionCount: count, summary: "Initial fan-out (" + count + " workers)" });
       changed = true;
     } else if (stuckWorkers.length) {
       // Cycle 2: Supervisor catches stuck worker and steers it
@@ -995,6 +1297,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       for (const sw of stuckWorkers) {
         steerWorker(m, sw.id, "Use the existing adapter contract and proceed with default schema.", "Detected stalled worker");
       }
+      recordCycleMetric(m, { cycle: m.cycle, actionCount: stuckWorkers.length, summary: "Steered " + stuckWorkers.length + " stalled worker(s)" });
       changed = true;
     } else if ((m.pendingNudges || []).length) {
       // Process human nudge immediately
@@ -1017,10 +1320,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         prompt: "Review outputs of all completed workers against goal: " + m.goal,
         reason: "All implementation workers finished; running verification review.",
       });
+      recordCycleMetric(m, { cycle: m.cycle, actionCount: 1, summary: "Spawned Reviewer & QA Gate" });
       changed = true;
     } else if (!runningWorkers.length && workers.length > 0 && (reviewers.length > 0 || workers.length >= m.maxWorkers || m.cycle >= m.maxCycles)) {
       // Cycle 4: Escalate to human or complete
       m.cycle = Math.min(m.maxCycles, m.cycle + 1);
+      recordCycleMetric(m, { cycle: m.cycle, actionCount: 1, summary: m.requireHumanApproval && !m._humanApproved ? "Human approval gate" : "Finalized mission" });
       if (m.requireHumanApproval && !m._humanApproved) {
         escalateToHuman(
           m,
@@ -1235,8 +1540,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (decision && actions.length) {
       m._jsonRetries = 0;
       m._jsonReminder = false;
+      m._gateFeedback = null;
       if (decision.summary) m.lastSupervisorOutput = text.slice(-4000);
-      executeActions(m, decision);
+      await executeActions(m, decision);
+      recordCycleMetric(m, { cycle: m.cycle || 1, actionCount: actions.length, summary: decision.summary || (actions.length + " action(s)") });
       return;
     }
     const hasActiveWorkers = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
@@ -1348,9 +1655,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       decisions: [],
       escalation: null,
       blackboard: emptyBlackboard(),
+      parentMissionId: payload.parentMissionId ? String(payload.parentMissionId).slice(0, 80) : null,
+      domain: payload.domain ? String(payload.domain).trim().slice(0, 60) : null,
+      childMissionIds: [],
+      requireIntegrationGate: payload.requireIntegrationGate !== false,
+      repoPath: payload.repoPath ? String(payload.repoPath).trim().slice(0, 500) : null,
+      buildCmd: payload.buildCmd ? String(payload.buildCmd).trim().slice(0, 300) : null,
+      integrationGate: emptyIntegrationGate(payload.baseRef || "HEAD"),
+      cycleMetrics: [],
+      mailbox: [],
       lastSupervisorOutput: "",
       pendingNudges: [],
       supervisorRun: null,
+      _cycleStartedAt: Date.now(),
       _needsDecision: true,
       _lastDecisionAt: 0,
       _supervisorCostUsd: 0,
@@ -1365,6 +1682,13 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     else m.requireHumanApproval = payload.requireHumanApproval === true;
 
     const all = load();
+    if (m.parentMissionId) {
+      const parent = all.find((x) => x.id === m.parentMissionId);
+      if (parent) {
+        parent.childMissionIds = Array.isArray(parent.childMissionIds) ? parent.childMissionIds : [];
+        if (!parent.childMissionIds.includes(m.id)) parent.childMissionIds.push(m.id);
+      }
+    }
     all.unshift(m);
     save();
     broadcast(m);
@@ -1545,7 +1869,30 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     });
   }
 
-  function applyAction(id, action, actor) {
+  async function runGate(id, opts = {}) {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const gate = await executeGateCheck(m, opts);
+    recordDecision(m, {
+      action: "integration_gate",
+      summary: "Integration Gate (" + gate.status + "): " + gate.summary,
+      reason: gate.conflicts.map((c) => c.branch + ": " + (c.files || []).join(", ")).join(" | ") || gate.summary,
+    });
+    save();
+    broadcast(m);
+    return { ok: gate.status === "passed" || gate.status === "skipped", gate, mission: present(m) };
+  }
+
+  function postMailbox(id, payload = {}, via = "ui") {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const res = sendPeerMessage(m, payload, via);
+    save();
+    broadcast(m);
+    return { ...res, mission: present(m) };
+  }
+
+  async function applyAction(id, action, actor) {
     const m = load().find((x) => x.id === id);
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
     const act = action || {};
@@ -1553,8 +1900,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     let denied = false;
     if (type === "write_memory") {
       denied = Boolean(writeMemory(m, act, actor || actorFromAction(m, act)).denied);
+    } else if (type === "send_peer_message") {
+      denied = Boolean(sendPeerMessage(m, act, actor?.role || actor?.label || "supervisor").denied);
     } else {
-      executeActions(m, { summary: act.summary || "", actions: [act] });
+      await executeActions(m, { summary: act.summary || "", actions: [act] });
     }
     save();
     broadcast(m);
@@ -1611,6 +1960,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     promoteBlackboardItem,
     promptFor,
     applyAction,
+    runGate,
+    postMailbox,
     pendingEscalations,
     tick,
   };

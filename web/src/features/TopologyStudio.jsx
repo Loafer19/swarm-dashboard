@@ -549,8 +549,10 @@ export default function TopologyStudio({ onLaunchMission }) {
                     data-kind="agent"
                   >
                     <rect width={box.w} height={box.h} rx="8" />
-                    <text className="topo-kicker" x="12" y="18">{String(node.role || "agent").slice(0, 16).toUpperCase()}</text>
+                    <text className="topo-kicker" x="12" y="18">{String(node.role || "agent").slice(0, 12).toUpperCase()}</text>
+                    <text className={"topo-tier topo-tier-" + (node.modelTier || "balanced")} x={box.w - 10} y="18" textAnchor="end">{String(node.modelTier || "balanced").toUpperCase()}</text>
                     <text className="topo-label" x="12" y="40">{String(node.label || "").slice(0, 18)}</text>
+                    {node.model && <text className="topo-model" x="12" y="55">{String(node.model).slice(0, 22)}</text>}
                   </g>
                 );
               }
@@ -626,6 +628,23 @@ export default function TopologyStudio({ onLaunchMission }) {
                       <label className="pb-field">
                         <span>Agent id (optional)</span>
                         <Input value={selectedNode.agentId || ""} onChange={(e) => patchNode(selectedNode.id, { agentId: e.target.value || undefined })} aria-label="Agent id" />
+                      </label>
+                      <label className="pb-field">
+                        <span>Model tier</span>
+                        <Select
+                          ariaLabel="Model tier"
+                          value={selectedNode.modelTier || "balanced"}
+                          onValueChange={(modelTier) => patchNode(selectedNode.id, { modelTier })}
+                          options={[
+                            { value: "reasoning", label: "Reasoning (Lead / Architect)" },
+                            { value: "balanced", label: "Balanced (Coder / Reviewer)" },
+                            { value: "fast", label: "Fast (QA / Verifier)" },
+                          ]}
+                        />
+                      </label>
+                      <label className="pb-field">
+                        <span>Model override (optional)</span>
+                        <Input value={selectedNode.model || ""} onChange={(e) => patchNode(selectedNode.id, { model: e.target.value || undefined })} placeholder="e.g. grok-4, claude-sonnet-4" aria-label="Model override" />
                       </label>
                       <div className="mono text-[10px] tracking-[0.14em] text-white/45 mt-2">MEMORY ACCESS</div>
                       {(draft.nodes || []).filter((n) => n.kind === "memory").map((mem) => {

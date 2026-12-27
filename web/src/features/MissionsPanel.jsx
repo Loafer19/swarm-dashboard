@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, Bot, Check, Clock, Coins, Cpu, GitPullRequest, Hand, Play, Plus, RefreshCw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, BarChart3, Bot, Check, Clock, Coins, Cpu, GitBranch, GitMerge, GitPullRequest, Hand, Mail, Play, Plus, RefreshCw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, listMemoryScopes, listTopologies, promoteMemory } from "../api.js";
+import { api, listMemoryScopes, listTopologies, promoteMemory, runMissionGate } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
@@ -509,6 +509,177 @@ function BlackboardPanel({ mission, onUpdated }) {
   );
 }
 
+
+const GATE_LABEL = {
+  idle: "Gate: Idle",
+  passed: "Gate: Passed",
+  conflicts: "Gate: Conflicts",
+  failed: "Gate: Failed",
+  skipped: "Gate: Skipped",
+};
+
+function IntegrationGatePill({ gate }) {
+  const status = gate?.status || "idle";
+  return (
+    <span className={"msn-gate-pill mono msn-gate-" + status} data-gate-status={status} title={gate?.summary || "Integration & Merge-Conflict Gate"}>
+      <GitMerge size={11} strokeWidth={1.8} /> {GATE_LABEL[status] || ("Gate: " + status)}
+    </span>
+  );
+}
+
+function TelemetryPanel({ mission }) {
+  const metrics = Array.isArray(mission.cycleMetrics) ? mission.cycleMetrics : [];
+  const workers = Array.isArray(mission.workers) ? mission.workers : [];
+  const decisions = Array.isArray(mission.decisions) ? mission.decisions : [];
+  const mailbox = Array.isArray(mission.mailbox) ? mission.mailbox : [];
+
+  const maxCycle = Math.max(1, mission.cycle || 1, ...metrics.map((c) => c.cycle || 1), ...decisions.map((d) => d.cycle || 1));
+  const [scrubCycle, setScrubCycle] = useState(maxCycle);
+
+  useEffect(() => {
+    setScrubCycle(maxCycle);
+  }, [mission.id, maxCycle]);
+
+  const maxTokens = Math.max(1, ...metrics.map((c) => Number(c.totalTokens || 0)));
+  const maxCost = Math.max(0.01, ...metrics.map((c) => Number(c.totalCostUsd || 0)));
+
+  const scrubMetric = metrics.find((c) => c.cycle === scrubCycle) || metrics.filter((c) => c.cycle <= scrubCycle).slice(-1)[0] || null;
+  const scrubDecisions = decisions.filter((d) => (d.cycle || 1) === scrubCycle);
+  const scrubWorkers = workers.filter((w) => (w.cycleSpawned || 1) <= scrubCycle);
+
+  return (
+    <div className="msn-telemetry scroll-thin" data-telemetry="1">
+      {/* 1. Per-Cycle Cost & Token Bars */}
+      <div className="msn-tel-section">
+        <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Per-Cycle Cost &amp; Token Telemetry</div>
+        {metrics.length === 0 ? (
+          <div className="mono text-[11px] text-white/40 py-2">No completed cycles recorded yet.</div>
+        ) : (
+          <div className="msn-cycle-bars">
+            {metrics.map((c) => {
+              const tokPct = Math.max(6, Math.round((Number(c.totalTokens || 0) / maxTokens) * 100));
+              const costPct = Math.max(6, Math.round((Number(c.totalCostUsd || 0) / maxCost) * 100));
+              const isSelected = c.cycle === scrubCycle;
+              return (
+                <button
+                  key={c.cycle}
+                  type="button"
+                  className={"msn-cycle-row" + (isSelected ? " on" : "")}
+                  onClick={() => setScrubCycle(c.cycle)}
+                  data-cycle-row={c.cycle}
+                >
+                  <span className="mono text-[10px] text-white/75 w-8 text-left">C{c.cycle}</span>
+                  <div className="msn-cycle-tracks">
+                    <div className="msn-cycle-track" title={"Tokens: " + fmtTokens(c.totalTokens)}>
+                      <div className="msn-cycle-fill-tok" style={{ width: tokPct + "%" }} />
+                    </div>
+                    <div className="msn-cycle-track" title={"Cost: " + fmtUsd(c.totalCostUsd)}>
+                      <div className="msn-cycle-fill-cost" style={{ width: costPct + "%" }} />
+                    </div>
+                  </div>
+                  <span className="mono text-[10px] text-white/65 shrink-0 text-right">
+                    {fmtTokens(c.totalTokens)} · {fmtUsd(c.totalCostUsd)} · {Math.round((c.durationMs || 0) / 1000)}s
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 2. Per-Worker Breakdown Table */}
+      <div className="msn-tel-section">
+        <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Per-Worker Breakdown ({workers.length})</div>
+        {workers.length === 0 ? (
+          <div className="mono text-[11px] text-white/40 py-2">No workers spawned yet.</div>
+        ) : (
+          <div className="msn-worker-table-wrap">
+            <table className="msn-worker-table mono">
+              <thead>
+                <tr>
+                  <th>Worker</th>
+                  <th>Role / Tier</th>
+                  <th>Status</th>
+                  <th className="text-right">Tokens</th>
+                  <th className="text-right">Cost</th>
+                  <th className="text-right">Stuck</th>
+                </tr>
+              </thead>
+              <tbody>
+                {workers.map((w) => (
+                  <tr key={w.id}>
+                    <td className="truncate max-w-[110px]" title={w.title}>{w.title}</td>
+                    <td>
+                      <span className="text-white/75">{w.role}</span>
+                      <span className={"msn-tier-chip msn-tier-" + (w.modelTier || "balanced")}>{w.modelTier || "balanced"}</span>
+                    </td>
+                    <td><span className={"msn-wstatus msn-ws-" + workerVisualStatus(w.status)}>{w.status}</span></td>
+                    <td className="text-right">{fmtTokens(w.tokens)}</td>
+                    <td className="text-right">{fmtUsd(w.costUsd)}</td>
+                    <td className="text-right">{w.stuckCount || 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Decision Timeline Scrubber */}
+      <div className="msn-tel-section" data-timeline-scrubber="1">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="mono text-[10px] uppercase tracking-wider text-white/50">Decision Timeline Scrubber</span>
+          <span className="mono text-[11px] text-accent">Cycle {scrubCycle} / {maxCycle}</span>
+        </div>
+        <input
+          type="range"
+          min={1}
+          max={maxCycle}
+          value={scrubCycle}
+          onChange={(e) => setScrubCycle(Number(e.target.value))}
+          className="msn-scrubber"
+          aria-label="Scrub mission cycle"
+        />
+        <div className="msn-scrub-summary mono text-[10.5px]">
+          <span>Workers ≤ C{scrubCycle}: <strong>{scrubWorkers.length}</strong></span>
+          <span>Cost: <strong>{fmtUsd(scrubMetric?.totalCostUsd ?? mission.costUsd)}</strong></span>
+          <span>Tokens: <strong>{fmtTokens(scrubMetric?.totalTokens ?? mission.tokens)}</strong></span>
+        </div>
+        {scrubDecisions.length === 0 ? (
+          <div className="mono text-[11px] text-white/40 py-1.5">No decisions logged in Cycle {scrubCycle}.</div>
+        ) : (
+          <div className="msn-scrub-list">
+            {scrubDecisions.map((d, idx) => (
+              <div key={idx} className="msn-scrub-item">
+                <span className="mono text-[10px] text-accent uppercase">{d.action}</span>
+                <span className="text-[11.5px] text-white/85">{d.summary}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Peer Mailbox Snapshot */}
+      {mailbox.length > 0 && (
+        <div className="msn-tel-section" data-mailbox="1">
+          <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Peer Mailbox ({mailbox.length})</div>
+          <div className="msn-mailbox-list">
+            {mailbox.slice(-8).reverse().map((msg) => (
+              <div key={msg.id} className="msn-mailbox-item">
+                <div className="flex items-center justify-between gap-2 mono text-[10px]">
+                  <span className="text-accent">{msg.from} → {msg.to}</span>
+                  <span className="text-white/45">{msg.delivered ? "delivered" : "unread"} · C{msg.cycle || 1}</span>
+                </div>
+                <div className="text-[11.5px] text-white/80 mt-0.5">{msg.message}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange, launchRequest = null }) {
   const [missions, setMissions] = useState([]);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
@@ -605,6 +776,24 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
     }
   };
 
+  const doRunGate = async (id) => {
+    setBusy(true);
+    try {
+      const res = await runMissionGate(id, {});
+      if (res.mission) {
+        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? res.mission : m)));
+      }
+      pushToast({
+        ok: res.gate?.status === "passed" || res.gate?.status === "skipped",
+        text: "Integration Gate: " + (res.gate?.summary || res.gate?.status || "checked"),
+      });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const agents = state?.agents || [];
 
   return (
@@ -672,7 +861,13 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                   </div>
                 )}
               </div>
-              <PolicyPill policy={shown.autonomyPolicy} />
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <IntegrationGatePill gate={shown.integrationGate} />
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate" title="Run dry-run Integration & Merge-Conflict Gate">
+                  <GitMerge size={12} strokeWidth={1.75} /> Run Gate
+                </Button>
+                <PolicyPill policy={shown.autonomyPolicy} />
+              </div>
               {shown.summary && shown.status === "done" && (
                 <span className="mono text-[11px] text-green-300 hidden sm:inline truncate max-w-[260px]" title={shown.summary}>
                   <ShieldCheck size={12} className="inline mr-1" />{shown.summary}
@@ -684,6 +879,44 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 </span>
               )}
             </div>
+
+            {(shown.parentMissionId || (shown.childMissionIds || []).length > 0 || (shown.mailbox || []).length > 0) && (
+              <div className="msn-hierarchy-links mono text-[10.5px]">
+                {shown.parentMissionId && (
+                  <button type="button" className="msn-link-chip" onClick={() => setSelectedId(shown.parentMissionId)} data-parent-link={shown.parentMissionId}>
+                    <GitBranch size={11} /> Parent: {missions.find((x) => x.id === shown.parentMissionId)?.title || shown.parentMissionId}
+                  </button>
+                )}
+                {shown.domain && <span className="msn-domain-chip">domain: {shown.domain}</span>}
+                {(shown.childMissionIds || []).map((cid) => (
+                  <button key={cid} type="button" className="msn-link-chip" onClick={() => setSelectedId(cid)} data-child-link={cid}>
+                    <GitBranch size={11} /> Sub: {missions.find((x) => x.id === cid)?.title || cid}
+                  </button>
+                ))}
+                {(shown.mailbox || []).length > 0 && (
+                  <button type="button" className="msn-link-chip" onClick={() => setFeedTab("telemetry")} data-mailbox-pill="1">
+                    <Mail size={11} /> Mailbox: {shown.mailbox.length} ({shown.mailbox.filter((x) => !x.delivered).length} unread)
+                  </button>
+                )}
+              </div>
+            )}
+
+            {shown.integrationGate && (shown.integrationGate.status === "conflicts" || shown.integrationGate.status === "failed") && (
+              <div className="msn-gate-alert" data-gate-conflicts="1">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-red-300">
+                  <AlertTriangle size={13} /> Integration Gate: {shown.integrationGate.summary}
+                </div>
+                {(shown.integrationGate.conflicts || []).length > 0 && (
+                  <ul className="msn-gate-conflicts mono text-[10.5px]">
+                    {shown.integrationGate.conflicts.map((c, idx) => (
+                      <li key={idx}>
+                        <strong>{c.branch}</strong>: {(c.files || []).join(", ")}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             <HubSpokeGraph
               mission={shown}
@@ -705,11 +938,16 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 <button type="button" role="tab" aria-selected={feedTab === "blackboard"} className={"msn-feed-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
                   Blackboard ({blackboardCount(shown.blackboard)})
                 </button>
+                <button type="button" role="tab" aria-selected={feedTab === "telemetry"} className={"msn-feed-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => setFeedTab("telemetry")} data-feed-tab="telemetry">
+                  <BarChart3 size={12} strokeWidth={1.75} /> Telemetry
+                </button>
               </div>
               {feedTab === "feed" && <span className="mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>}
             </div>
             {feedTab === "blackboard" ? (
               <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
+            ) : feedTab === "telemetry" ? (
+              <TelemetryPanel mission={shown} />
             ) : (
             <div className="msn-feed scroll-thin">
               {(shown.decisions || []).length === 0 ? (

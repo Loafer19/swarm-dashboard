@@ -1,6 +1,6 @@
 # Swarm Dashboard
 
-**A standalone, real-time control room for [Paperclip](https://github.com/paperclipai/paperclip) agent swarms.**
+**A standalone, real-time control room for [Paperclip](https://github.com/paperclipai/paperclip) and local CLI agent swarms.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-ff5500.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A522-3ddc97.svg)](Dockerfile)
@@ -9,7 +9,7 @@
 
 Live sandbox: **[https://swarm.popelyshyn.art](https://swarm.popelyshyn.art)**
 
-Swarm Dashboard sits next to a Paperclip company, reads its Postgres database (read-only), streams live state over WebSocket, and proxies control actions to Paperclip's HTTP API. With no database it starts as a **sandbox**: a fictional eight-agent swarm you can stop, retry, budget, and watch hand work off in 2D and 3D.
+Swarm Dashboard sits next to a Paperclip company (read-only Postgres + HTTP control API) **or** drives local coding CLIs (`grok`, `claude`, `codex`) directly inside isolated git worktrees. It streams live state over WebSocket, orchestrates DAG playbooks and Supervisor Missions, and bridges control actions to Telegram. With no database or local adapter configured it starts as an interactive **sandbox**.
 
 ## Screenshots
 
@@ -27,18 +27,31 @@ Swarm Dashboard sits next to a Paperclip company, reads its Postgres database (r
 
 ## Features
 
+### Orchestration & Swarm Runtime
+- **Local CLI Adapter** — run local coding agents (`grok`, `claude`, `codex`) in isolated `git worktree` branches per run, with live console streaming, pause/steer/retry, and an inline Worktree diff viewer (`/api/local/runs/:id/diff`).
+- **Swarm DAG & Dynamic Fan-Out Playbooks** — multi-step DAG pipelines with dynamic worker fan-out: recipe cards show compact pipeline chips (`1. Planner → up to ×6 → 2. Reviewer & QA`), while the run/builder view renders a clean stacked-deck pool node showing `up to ×N` before launch and live `×N` worker counts once running.
+- **Supervisor Missions & Watchdog** — active `observe → decide → act` orchestrator loop across Paperclip, Local CLI, and Demo adapters:
+  - Dynamic worker spawning, Coder ↔ Reviewer loops, human nudges, and **Autonomy Policies** (`Co-pilot`, `Guardrailed`, `Full Auto`).
+  - **Stuck-Worker Heartbeat Watchdog** — flags silent workers as `Stuck`, displays heartbeat age, and wakes the Supervisor to steer or retry.
+  - **Shared Blackboard** — mission-scoped `decisions`, `contracts`, `lockedFiles`, and `findings` injected into prompts and editable live, with one-click **Promote → Project**.
+  - **Integration & Merge-Conflict Gate** — non-destructive dry-run merge check (`git merge-tree --write-tree` / temp detached worktree) across worker branches before completion; blocks `complete` on conflicts and surfaces exact conflicting file paths.
+  - **Cost & Cycle Telemetry + Timeline Scrubber** — per-cycle token/cost/duration bars, per-worker breakdown table, and an interactive `Cycle 1 .. N` slider to inspect decisions and cumulative spend at any point in a mission.
+- **Topology & Memory Studio** — visual SVG graph builder where agents and memory layers are first-class nodes:
+  - **4 built-in presets**: *Hub & Spoke*, *Hierarchy (Tree)*, *Mesh / Pair*, and *Pipeline + Memory Bus* (clone & customize).
+  - **Scoped Memory Layers**: `Global`, `Project`, `Domain`, and `Mission` blackboard nodes connected via clickable `R / RW / Off` edges; prompts only inject connected scopes and `write_memory` enforces `RW` vs `R`-only access.
+  - **Peer Mailbox**: direct peer-to-peer messages (`send_peer_message`) validated against topology `peer` edges and delivered into target worker prompts.
+  - **Hierarchy Sub-Missions**: delegate domain branches via `spawn_sub_mission` with automatic rollup of summaries and Blackboard decisions back to the parent mission.
+  - **Model-Tier Routing**: assign `reasoning` / `balanced` / `fast` tiers (plus optional model overrides) per agent node and propagate them to spawned workers.
+
+### Control Room & Observability
 - **Cards** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.
 - **Live console** — open an agent and stream that run: tool calls, step markers, warnings. Pause, follow, filter, and copy.
 - **Stop / Retry** — `POST /api/tasks/:id/stop` and `/retry` accept a run id, an issue id, or an identifier such as `ATL-12`. Stop cancels the heartbeat run. Retry wakes the agent. The same actions work from the inbox, the matrix, and Telegram.
 - **Budgets** — daily and monthly caps per agent, stored on the server. Bars warn at 80% and turn hot at 100%. Warnings land in the Attention inbox.
-- **Telegram bridge** — optional. Alerts for stuck tasks, failed runs, budget hits, and new inbox items, with inline Wake / Stop / Retry / Approve / Reject buttons. Commands: `/status`, `/agents`, `/approvals`, `/tasks`, `/task`, `/retry`, `/stop`, `/new`, `/help`.
 - **Swarm graph** — 3D (Three.js) and 2D (SVG). Curved handoff arcs pulse from one agent to another. A heatmap paints load from active runs, queue depth, and recent burn. A 24-hour scrubber replays status and handoffs; LIVE jumps back to now.
-- **Live Matrix** — pipeline by status, run list, multiplexed log, steer / approve / stop.
-- **Timeline** — swimlanes over 1h / 6h / 24h. Stuck bars are striped.
-- **Analytics** — burn rate, model mix, company daily budget, and the per-agent cap editor.
-- **Sandbox** — demo mode badge with “Trigger live handoff”, “Simulate stuck task”, and a short note on connecting Paperclip.
-- **Command palette** — `⌘K` / `Ctrl+K`.
-- **Attention inbox** — approvals, failed runs, stuck runs, blocked issues, agent errors, budget warnings.
+- **Live Matrix, Timeline & Analytics** — pipeline by status, multiplexed log, 1h / 6h / 24h Gantt swimlanes, burn rate, model mix, and per-agent cap editor.
+- **Telegram Control Panel** — rich HTML cards for status, agents, approvals, live playbook/mission updates, escalations, evening digest, `/run`, `/missions`, `/mute`, and reply-to-steer/nudge directly from Telegram.
+- **Command palette & Attention inbox** — `⌘K` / `Ctrl+K` navigation plus a unified inbox for approvals, failed/stuck runs, mission escalations, and budget warnings.
 - **Optional password** — `DASHBOARD_PASSWORD` locks the UI, API, and WebSocket. The Telegram webhook stays open and checks its own secret header.
 
 ## Quickstart
@@ -51,7 +64,7 @@ cd swarm-dashboard
 docker compose up
 ```
 
-Open http://localhost:3000. With no Paperclip env vars the sandbox starts by itself. Copy `.env.example` to `.env` when you want a live company. Budgets and Telegram settings persist in the `swarm-data` volume.
+Open http://localhost:3000. With no Paperclip env vars the sandbox starts by itself. Copy `.env.example` to `.env` when you want a live company. Budgets, missions, topologies, memory scopes, and Telegram settings persist in the `swarm-data` volume.
 
 ### npx
 
@@ -91,8 +104,8 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 | `DASHBOARD_PASSWORD` | Locks UI, `/api`, and `/ws` | — |
 | `DAILY_BUDGET_USD` | Company daily budget in Analytics | — |
 | `STUCK_AFTER_MIN` | Silence before an active run is stuck | `15` |
-| `SWARM_DATA_DIR` | Budgets, Telegram config, alert dedupe | `./data`, else `/tmp/swarm-dashboard` |
-| `SWARM_PUBLIC_URL` | Public origin used in the webhook hint | — |
+| `SWARM_DATA_DIR` | Persisted budgets, missions, topologies, memory scopes, Telegram config | `./data`, else `/tmp/swarm-dashboard` |
+| `SWARM_PUBLIC_URL` | Public origin used in the webhook hint & deep links | — |
 | `TELEGRAM_BOT_TOKEN` | Bot token from BotFather | — |
 | `TELEGRAM_CHAT_ID` | Chat that may command the bridge | — |
 | `TELEGRAM_WEBHOOK_SECRET` | Expected `X-Telegram-Bot-Api-Secret-Token` | — |
@@ -110,7 +123,7 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 3. **Webhook** (a host Telegram can reach): set the webhook to `https://<SWARM_PUBLIC_URL>/api/telegram/webhook` and the same secret you put in `TELEGRAM_WEBHOOK_SECRET`. The dashboard checks `X-Telegram-Bot-Api-Secret-Token` and ignores every other chat.
 4. **Polling** (a laptop): `TELEGRAM_POLLING=1`. No public URL required. Do not run polling and a webhook against the same bot.
 
-Alerts are deduped in `SWARM_DATA_DIR` so a stuck task is announced once, not on every poll. Buttons on those messages call the same Wake / Stop / Retry / Approve / Reject paths as the dashboard. Pressing one answers with a toast and edits the message, replacing the action buttons with navigation so it cannot be tapped twice. Button presses from any other chat are ignored.
+Alerts are deduped in `SWARM_DATA_DIR` so a stuck task is announced once, not on every poll. Rich HTML cards include inline Wake / Stop / Retry / Approve / Reject / Refresh buttons, live playbook and mission progress updates, and an optional evening digest. Replying directly to a task or mission message steers the worker or nudges the Supervisor.
 
 Commands, in the configured chat only:
 
@@ -121,8 +134,11 @@ Commands, in the configured chat only:
 | `/approvals` | Pending approvals, with Approve / Reject buttons |
 | `/tasks` | Runs that need a look |
 | `/task <title>` | Create an issue (description after a new line or ` / `); replies with the identifier, a Wake button, and a dashboard link |
+| `/run <playbook>` | Launch a DAG playbook directly from Telegram |
+| `/missions` | List active & recent Supervisor Missions with inline Approve / Reject / Stop controls |
 | `/stop <id>` | Cancel the active run |
 | `/retry <id>` | Wake the agent |
+| `/mute [minutes]` | Temporarily silence proactive alerts |
 | `/new <title>` | Same as `/task` |
 | `/help` | Command list |
 
@@ -130,14 +146,14 @@ Commands, in the configured chat only:
 
 ## Data
 
-Per-agent caps and the Telegram config live in `SWARM_DATA_DIR` (`budgets.json`, `telegram.json`). That directory is gitignored. Docker Compose mounts a named volume at `/data`. The image entrypoint creates the directory and starts the server as the unprivileged `node` user. If the configured directory is not writable, the process falls back to `/tmp/swarm-dashboard`.
+Per-agent caps, missions, playbooks, topologies, memory scopes, and Telegram settings live in `SWARM_DATA_DIR` (`budgets.json`, `missions.json`, `topologies.json`, `memory-scopes.json`, `telegram.json`). That directory is gitignored. Docker Compose mounts a named volume at `/data`. The image entrypoint creates the directory and starts the server as the unprivileged `node` user. If the configured directory is not writable, the process falls back to `/tmp/swarm-dashboard`.
 
 Nothing here writes to Paperclip's database. Control actions go through Paperclip's HTTP API.
 
 ## Architecture
 
-- **Backend** (`server/`, Node 22, Express, `ws`, `pg`): `index.js` polls Paperclip inside read-only transactions and broadcasts `{type:"state"}` and `{type:"logs"}` on `/ws`. Clients can send `{type:"subscribe", agentId}` to follow one agent's runs. `analytics.js` rolls up cost and the attention list. `budgets.js`, `stuck.js`, `handoffs.js`, `tasks.js`, and `telegram.js` are the control-room additions. `demo.js` is the in-memory swarm used when no database is configured.
-- **Frontend** (`web/`, React 19, Vite, Tailwind 4, vanilla Three.js): views in `web/src/views`, drawers and the scrubber in `web/src/components`.
+- **Backend** (`server/`, Node 22, Express, `ws`, `pg`): `index.js` polls the active adapter (Paperclip, Local CLI, or Demo) and broadcasts state, logs, playbook, and mission updates on `/ws`. Stores under `server/store/` power `missions.js`, `integration-gate.js`, `topologies.js`, `memory-scopes.js`, `playbooks.js`, `analytics.js`, `budgets.js`, and `stuck.js`.
+- **Frontend** (`web/`, React 19, Vite, Tailwind 4, vanilla Three.js): views in `web/src/views`, feature panels (`MissionsPanel`, `TopologyStudio`, `LiveConsole`, `AttentionInbox`) in `web/src/features`, and UI primitives in `web/src/ui`.
 - **CLI** (`bin/swarm-dashboard.js`): `--port`, `--demo`, `--paperclip-url`, `--database-url`. A `prepare` script builds `web/dist` when it is missing, and skips itself when `SWARM_SKIP_PREPARE=1` or when the web package is not in the tree (the Docker deps stage).
 - The production image builds the frontend and serves it on port `3000`. `GET /healthz` is the healthcheck.
 

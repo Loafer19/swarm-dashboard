@@ -24,3 +24,6 @@ export const createMemoryScope = (body) => api("/api/memory-scopes", { method: "
 export const updateMemoryScope = (id, body) => api("/api/memory-scopes/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(body) });
 export const deleteMemoryScope = (id) => api("/api/memory-scopes/" + encodeURIComponent(id), { method: "DELETE" });
 export const promoteMemory = (body) => api("/api/memory-scopes/promote", { method: "POST", body: JSON.stringify(body) });
+
+export const runMissionGate = (id, body = {}) => api("/api/missions/" + encodeURIComponent(id) + "/integration-gate", { method: "POST", body: JSON.stringify(body) });
+export const postMissionMailbox = (id, body = {}) => api("/api/missions/" + encodeURIComponent(id) + "/mailbox", { method: "POST", body: JSON.stringify(body) });
