@@ -149,7 +149,7 @@ export function createLocalCliAdapter({ memory } = {}) {
       if (!key.startsWith("_")) out[key] = value;
     }
     if (typeof out.result === "string" && out.result.length > 24000) {
-      out.result = out.result.slice(0, 24000);
+      out.result = out.result.slice(0, 64000);
     }
     return out;
   }
