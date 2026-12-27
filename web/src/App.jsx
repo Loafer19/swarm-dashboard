@@ -127,15 +127,33 @@ function initialScene() {
   return "3d";
 }
 
+function readDeepLink() {
+  if (typeof window === "undefined") return { mode: null, runId: null, selected: null };
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    const viewParam = sp.get("view");
+    const runId = sp.get("run");
+    const agentId = sp.get("agent");
+    const issueId = sp.get("issue");
+    const validMode = MODES.some((m) => m.id === viewParam) ? viewParam : null;
+    const mode = runId ? "playbooks" : validMode;
+    const selected = agentId ? { kind: "agent", id: agentId } : issueId ? { kind: "issue", id: issueId } : null;
+    return { mode, runId: runId || null, selected };
+  } catch {
+    return { mode: null, runId: null, selected: null };
+  }
+}
+
 export default function App() {
   useTheme(); // re-render the tree (and inline status colors) when the theme changes
   const [session, setSession] = useState(null);
   const [state, setState] = useState(null);
   const [logs, setLogs] = useState([]);
   const [wsState, setWsState] = useState("connecting");
-  const [mode, setMode] = useState(() => localStorage.getItem("swarm.mode") || "cards");
+  const initialLink = useMemo(() => readDeepLink(), []);
+  const [mode, setMode] = useState(() => initialLink.mode || localStorage.getItem("swarm.mode") || "cards");
   const [project, setProject] = useState(() => localStorage.getItem("swarm.project") || "all");
-  const [selected, setSelected] = useState(null); // { kind: 'agent'|'issue'|'run', id }
+  const [selected, setSelected] = useState(() => initialLink.selected); // { kind: 'agent'|'issue'|'run', id }
   const [palette, setPalette] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
@@ -494,7 +512,7 @@ export default function App() {
           : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "matrix" ? <MatrixView {...props} />
           : mode === "timeline" ? <TimelineView {...props} />
-          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} />
+          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} />
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}

@@ -71,7 +71,13 @@ export function createBudgetEnforcer({ memory, demoStore, refresh }) {
             + "\n" + which + " spend " + usd(spent) + " / $" + Number(cap).toFixed(2)
             + "\nAgent paused" + (activeRuns.length ? ", " + activeRuns.length + " active run" + (activeRuns.length === 1 ? "" : "s") + " cancelled" : "")
             + ". Raise the cap in Analytics → Agent budgets to let it run again.";
-          try { await memory.telegram?.notify?.(text); } catch {}
+          try {
+            if (typeof memory.telegram?.notifyBudgetAutoStop === "function") {
+              await memory.telegram.notifyBudgetAutoStop({ agent, which, spent, cap, activeRuns });
+            } else {
+              await memory.telegram?.notify?.(text, null, { category: "budget", critical: true });
+            }
+          } catch {}
           console.log("budget enforce: paused " + agent.name + " (" + which + ")");
         } catch (e) {
           console.warn("budget enforce: " + agent.name + ": " + (e.message || e));

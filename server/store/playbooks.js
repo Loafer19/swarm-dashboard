@@ -380,8 +380,13 @@ export function createPlaybooks({ memory, refresh }) {
     };
   }
 
-  function broadcast(run) {
-    try { memory.sendAll({ type: "playbook_run", run: decorate(run) }); } catch {}
+  // ---------- notifications ----------
+  function broadcast(run, force = false) {
+    const decorated = decorate(run);
+    try { memory.sendAll({ type: "playbook_run", run: decorated }); } catch {}
+    if (memory.telegram && typeof memory.telegram.onPlaybookUpdate === "function") {
+      Promise.resolve(memory.telegram.onPlaybookUpdate(decorated, { force })).catch(() => {});
+    }
   }
 
   function broadcastList() {
@@ -494,7 +499,11 @@ export function createPlaybooks({ memory, refresh }) {
     }
     for (const s of actives) cancelStepRuns(run, s);
     saveRuns();
-    broadcast(run);
+    const decorated = decorate(run);
+    try { memory.sendAll({ type: "playbook_run", run: decorated }); } catch {}
+    if (memory.telegram && typeof memory.telegram.onPlaybookFinish === "function") {
+      Promise.resolve(memory.telegram.onPlaybookFinish(decorated)).catch(() => {});
+    }
     stopTimerIfIdle();
   }
 
@@ -588,8 +597,10 @@ export function createPlaybooks({ memory, refresh }) {
     const active = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
     finishRun(run, "budget_stopped", "Budget cap " + usd(run.budgetCapUsd) + " exceeded (" + usd(cost) + ")");
     const where = active[0] || run.steps.find((s) => SUCCESS.has(s.status));
-    telegram("<b>PLAYBOOK BUDGET STOP</b> · " + esc(run.playbookName) + "\n" + esc(run.task).slice(0, 300)
-      + "\nSpent " + usd(cost) + " > cap $" + Number(run.budgetCapUsd).toFixed(2) + (where ? "\nStopped at step " + esc(where.label) : ""));
+    if (!memory.telegram || typeof memory.telegram.onPlaybookFinish !== "function") {
+      telegram("<b>PLAYBOOK BUDGET STOP</b> · " + esc(run.playbookName) + "\n" + esc(run.task).slice(0, 300)
+        + "\nSpent " + usd(cost) + " > cap $" + Number(run.budgetCapUsd).toFixed(2) + (where ? "\nStopped at step " + esc(where.label) : ""));
+    }
     return true;
   }
 
@@ -645,11 +656,14 @@ export function createPlaybooks({ memory, refresh }) {
     s.gateSince = s.gateSince || nowIso();
     const idx = Math.max(0, run.steps.indexOf(s));
     const key = run.id + ":" + s.id;
-    telegram(gateMessage(run, s), [[
-      { text: "Approve", callback_data: "pb:approve:" + key },
-      { text: "Reject", callback_data: "pb:reject:" + key },
-    ]]);
-    void idx;
+    if (memory.telegram && typeof memory.telegram.onPlaybookGate === "function") {
+      Promise.resolve(memory.telegram.onPlaybookGate(decorate(run), s, idx)).catch(() => {});
+    } else {
+      telegram(gateMessage(run, s), [[
+        { text: "Approve", callback_data: "pb:approve:" + key },
+        { text: "Reject", callback_data: "pb:reject:" + key },
+      ]]);
+    }
   }
 
   function launchReady(run) {
@@ -803,7 +817,7 @@ export function createPlaybooks({ memory, refresh }) {
     }
     syncCursor(run);
     saveRuns();
-    broadcast(run);
+    broadcast(run, true);
     ensureTimer();
   }
 
@@ -1218,13 +1232,18 @@ export function createPlaybooks({ memory, refresh }) {
       gate: null,
       gates: [],
       error: null,
+      tgMessageId: null,
       startedAt: nowIso(),
       finishedAt: null,
     };
     loadRuns().unshift(run);
     saveRuns();
     pump(run);
-    return decorate(run);
+    const decorated = decorate(run);
+    if (!body.skipTelegramStartCard && memory.telegram && typeof memory.telegram.onPlaybookStart === "function") {
+      Promise.resolve(memory.telegram.onPlaybookStart(decorated)).catch(() => {});
+    }
+    return decorated;
   }
 
   function findRun(runId) {
@@ -1415,5 +1434,17 @@ export function createPlaybooks({ memory, refresh }) {
     if (runs.some((r) => r.status === "running" || (r.cancelWatchUntil && Date.now() <= r.cancelWatchUntil))) ensureTimer();
   }
 
-  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, stepLogs, boot, mode, pendingGates };
+  function getRun(runId) {
+    return decorate(findRun(runId));
+  }
+
+  function setTelegramMessage(runId, messageId) {
+    const run = loadRuns().find((x) => x.id === runId);
+    if (!run) return null;
+    run.tgMessageId = messageId || null;
+    saveRuns();
+    return run.tgMessageId;
+  }
+
+  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, getRun, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }

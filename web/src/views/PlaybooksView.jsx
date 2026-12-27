@@ -658,11 +658,12 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 }
 
 // ---------------- View ----------------
-export default function PlaybooksView({ state, container }) {
+export default function PlaybooksView({ state, container, initialRunId = null }) {
   const [playbooks, setPlaybooks] = useState([]);
   const [runs, setRuns] = useState([]);
   const [mode, setMode] = useState(null);
-  const [selectedRunId, setSelectedRunId] = useState(null);
+  const [selectedRunId, setSelectedRunId] = useState(() => initialRunId || null);
+  useEffect(() => { if (initialRunId) setSelectedRunId(initialRunId); }, [initialRunId]);
   const [metric, setMetric] = useState(() => localStorage.getItem("swarm.pbMetric") || "time");
   const [launch, setLaunch] = useState(null);
   const [editor, setEditor] = useState(null); // { initial } | { initial: null }
