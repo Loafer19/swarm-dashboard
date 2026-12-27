@@ -58,14 +58,14 @@ export function BudgetEditor({ agent }) {
   return (
     <div className="space-y-2">
       <BudgetBars budget={budget} />
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="budget-caps">
         <label className="mono text-[10px] text-white/45">Daily USD
-          <Input type="number" min="0" step="0.5" value={daily} onChange={(e) => setDaily(e.target.value)} placeholder="none" className="mt-1 w-24" />
+          <Input type="number" min="0" step="0.5" value={daily} onChange={(e) => setDaily(e.target.value)} placeholder="none" className="mt-1" />
         </label>
         <label className="mono text-[10px] text-white/45">Monthly USD
-          <Input type="number" min="0" step="1" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="none" className="mt-1 w-24" />
+          <Input type="number" min="0" step="1" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="none" className="mt-1" />
         </label>
-        <Button variant="primary" size="sm" disabled={busy} onClick={save}>{busy ? "…" : "Save"}</Button>
+        <Button variant="primary" size="sm" className="budget-caps-save" disabled={busy} onClick={save}>{busy ? "…" : "Save"}</Button>
       </div>
       <div className="mono text-[10px] text-white/30">Empty clears a cap. Warns at 80% and 100%.</div>
     </div>

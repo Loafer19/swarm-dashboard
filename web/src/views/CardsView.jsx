@@ -72,7 +72,7 @@ function AgentCard({ a, state, setSelected }) {
   const paused = a.rawStatus === "paused";
   const projNames = state.projects.filter((p) => a.projectIds.includes(p.id)).map((p) => p.name);
   return (
-    <div className={"glass glass-hover p-4 flex flex-col gap-3 " + (a.status === "running" ? "glow-running" : "")}>
+    <div className={"glass glass-hover agent-card p-4 flex flex-col gap-3 " + (a.status === "running" ? "glow-running" : "")}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-md flex items-center justify-center mono font-bold text-sm border" style={{ borderColor: c + "66", background: c + "18", color: c }}>
@@ -117,7 +117,7 @@ function AgentCard({ a, state, setSelected }) {
         </div>
       )}
 
-      <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
+      <div className="agent-card-actions mt-auto flex flex-wrap items-center gap-1.5 pt-1">
         <Btn tone="accent" disabled={busy || a.status === "running"} onClick={() => run("wake", "/api/control/agents/" + a.id + "/wake")}>{busy === "wake" ? "…" : "Wake"}</Btn>
         {paused
           ? <Btn disabled={busy} onClick={() => run("resume", "/api/control/agents/" + a.id + "/resume")}>Resume</Btn>
@@ -128,7 +128,7 @@ function AgentCard({ a, state, setSelected }) {
         <Btn onClick={() => setSelected({ kind: "agent", id: a.id })}>Inspect</Btn>
         {msg && <span className={"mono text-[10px] ml-auto truncate inline-flex items-center gap-1 " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.ok && <Check size={14} strokeWidth={1.75} />}{msg.text}</span>}
       </div>
-      {runs.length > 0 && <div className="flex gap-1">{runs.slice(0, 12).map((r) => <span key={r.id} title={r.status} className="h-1 flex-1 rounded-md" style={{ background: statusColor(r.status), opacity: 0.8 }} />)}</div>}
+      <div className="agent-card-runs" aria-hidden={runs.length === 0}>{runs.slice(0, 12).map((r) => <span key={r.id} title={r.status} className="rounded-md" style={{ background: statusColor(r.status), opacity: 0.8 }} />)}</div>
     </div>
   );
 }

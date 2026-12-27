@@ -12,39 +12,69 @@ function initialBudget(server) {
   return server != null ? String(server) : "";
 }
 
-function BurnChart({ series, mode }) {
+function niceTop(max, metric) {
+  if (metric === "tokens") {
+    if (max <= 2) return 2;
+    const mag = 10 ** Math.floor(Math.log10(max));
+    const steps = [1, 2, 4, 5, 10];
+    for (const st of steps) if (st * mag >= max) return st * mag;
+    return 10 * mag;
+  }
+  // cost axis is in cents
+  if (max <= 0) return 100; // $0 · $0.50 · $1.00 when nothing was spent
+  if (max <= 2) return 2; // $0 · $0.01 · $0.02
+  const dollars = max / 100;
+  const mag = 10 ** Math.floor(Math.log10(dollars));
+  for (const st of [1, 2, 4, 5, 10]) if (st * mag >= dollars) return st * mag * 100;
+  return 10 * mag * 100;
+}
+
+function tickLabel(value, metric) {
+  if (metric === "tokens") return fmtNum(value);
+  const d = value / 100;
+  if (d === 0) return "$0";
+  return "$" + (d >= 100 ? Math.round(d).toString() : d.toFixed(2));
+}
+
+function BurnChart({ series, mode, metric }) {
   const w = 640;
   const h = 188;
-  const padL = 44;
+  const padL = 48;
   const padR = 12;
   const padT = 12;
   const padB = 28;
-  const max = Math.max(1, ...series.map((d) => Number(d.costCents) || 0));
+  const valueOf = (d) => Number(metric === "tokens" ? d.tokens : d.costCents) || 0;
+  const max = niceTop(Math.max(0, ...series.map(valueOf)), metric);
   const pts = series.map((d, i) => {
     const x = padL + (series.length <= 1 ? 0 : i / (series.length - 1)) * (w - padL - padR);
-    const y = padT + (1 - (Number(d.costCents) || 0) / max) * (h - padT - padB);
+    const y = padT + (1 - valueOf(d) / max) * (h - padT - padB);
     return { x, y, d };
   });
   const line = pts.map((p) => p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ");
   const area = pts.length ? `${pts[0].x.toFixed(1)},${h - padB} ${line} ${pts[pts.length - 1].x.toFixed(1)},${h - padB}` : "";
-  const yTicks = [0, 0.5, 1].map((f) => ({ y: padT + (1 - f) * (h - padT - padB), label: "$" + ((max * f) / 100).toFixed(f === 0 ? 0 : 2) }));
+  const seen = new Set();
+  const yTicks = [0, 0.5, 1].map((f) => ({ f, y: padT + (1 - f) * (h - padT - padB), label: tickLabel(max * f, metric) })).filter((t) => {
+    if (seen.has(t.label)) return false;
+    seen.add(t.label);
+    return true;
+  });
   const labelEvery = mode === "hourly" ? 3 : 5;
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="block w-full h-48">
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="burn-chart block w-full h-48">
       {yTicks.map((t) => (
-        <g key={t.label + t.y}>
-          <line x1={padL} x2={w - padR} y1={t.y} y2={t.y} stroke="rgba(255,255,255,0.06)" />
-          <text x={padL - 6} y={t.y + 3} textAnchor="end" fill="rgba(255,255,255,0.35)" fontSize="10" fontFamily="JetBrains Mono, monospace">{t.label}</text>
+        <g key={t.f}>
+          <line x1={padL} x2={w - padR} y1={t.y} y2={t.y} style={{ stroke: "var(--chart-grid)" }} />
+          <text x={padL - 6} y={t.y + 3} textAnchor="end" fontSize="10" fontFamily="JetBrains Mono, monospace" style={{ fill: "var(--chart-text)" }}>{t.label}</text>
         </g>
       ))}
-      {area && <polygon points={area} fill="rgba(255,85,0,0.16)" />}
-      {line && <polyline points={line} fill="none" stroke="#ff5500" strokeWidth="2" />}
+      {area && <polygon points={area} style={{ fill: "var(--accent)", fillOpacity: 0.16 }} />}
+      {line && <polyline points={line} fill="none" strokeWidth="2" style={{ stroke: "var(--accent)" }} />}
       {pts.filter((_, i) => i % labelEvery === 0).map((p) => (
-        <text key={p.d.t} x={p.x} y={h - 8} textAnchor="middle" fill="rgba(255,255,255,0.35)" fontSize="9" fontFamily="JetBrains Mono, monospace">
+        <text key={p.d.t} x={p.x} y={h - 8} textAnchor="middle" fontSize="9" fontFamily="JetBrains Mono, monospace" style={{ fill: "var(--chart-text)" }}>
           {mode === "hourly" ? timeKyiv(p.d.t).slice(0, 5) : String(p.d.t).slice(5)}
         </text>
       ))}
-      {pts.map((p) => <circle key={p.d.t + "c"} cx={p.x} cy={p.y} r="2.5" fill="#ff7a33"><title>{p.d.t}: {fmtCost(p.d.costCents)} · {fmtNum(p.d.tokens)} tok</title></circle>)}
+      {pts.map((p) => <circle key={p.d.t + "c"} cx={p.x} cy={p.y} r="2.5" style={{ fill: "var(--accent)" }}><title>{p.d.t}: {fmtCost(p.d.costCents)} · {fmtNum(p.d.tokens)} tok</title></circle>)}
     </svg>
   );
 }
@@ -88,6 +118,7 @@ function ShareTable({ rows, nameOf, total }) {
 export default function AnalyticsView({ state }) {
   const analytics = state.analytics || { hourly: [], daily: [], byAgent: [], byModel: [], avgCostCents: 0, todayCostCents: 0, spend24hCents: 0, tokens24h: 0, dailyBudgetUsd: state.dailyBudgetUsd };
   const [mode, setMode] = useState("hourly");
+  const [metricChoice, setMetricChoice] = useState(null);
   const [budgetText, setBudgetText] = useState(() => initialBudget(analytics.dailyBudgetUsd ?? state.dailyBudgetUsd));
 
   useEffect(() => {
@@ -114,6 +145,9 @@ export default function AnalyticsView({ state }) {
   const agentTotal = useMemo(() => (analytics.byAgent || []).reduce((s, r) => s + Number(r.costCents || 0), 0), [analytics]);
   const modelTotal = useMemo(() => (analytics.byModel || []).reduce((s, r) => s + Number(r.costCents || 0), 0), [analytics]);
   const series = mode === "hourly" ? analytics.hourly || [] : analytics.daily || [];
+  // Until the user picks, plot tokens when there is token volume but no recorded cost.
+  const autoMetric = Number(analytics.spend24hCents || 0) === 0 && Number(analytics.tokens24h || 0) > 0 ? "tokens" : "cost";
+  const metric = metricChoice || autoMetric;
   const kpis = [
     ["Spend today", fmtCost(analytics.todayCostCents)],
     ["Spend 24h", fmtCost(analytics.spend24hCents)],
@@ -139,9 +173,13 @@ export default function AnalyticsView({ state }) {
             <button type="button" onClick={() => setMode("hourly")} className={"h-7 px-2.5 rounded mono text-[11px] " + (mode === "hourly" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Hourly</button>
             <button type="button" onClick={() => setMode("daily")} className={"h-7 px-2.5 rounded mono text-[11px] " + (mode === "daily" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Daily</button>
           </div>
+          <div className="glass p-0.5 flex" role="group" aria-label="Burn metric">
+            <button type="button" onClick={() => setMetricChoice("cost")} aria-pressed={metric === "cost"} className={"h-7 px-2.5 rounded mono text-[11px] " + (metric === "cost" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Cost</button>
+            <button type="button" onClick={() => setMetricChoice("tokens")} aria-pressed={metric === "tokens"} className={"h-7 px-2.5 rounded mono text-[11px] " + (metric === "tokens" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Tokens</button>
+          </div>
           <div className="mono text-[10px] text-white/30 ml-auto">{mode === "hourly" ? "last 24 hours" : "last 30 days"}</div>
         </div>
-        <BurnChart series={series} mode={mode} />
+        <BurnChart series={series} mode={mode} metric={metric} />
       </section>
 
       <section className={"glass p-3 sm:p-4 border " + tone}>

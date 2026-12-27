@@ -3,13 +3,15 @@ import { ArrowRight, RotateCcw } from "lucide-react";
 import { statusColor, timeKyiv } from "../App.jsx";
 import { heatColor, pickHandoffs, HANDOFF_COLORS, scoreAgents } from "../heatmap.js";
 import SceneSwitch from "./SceneSwitch.jsx";
+import { agentSubtitle, getCanvasTheme, useTheme } from "../theme.js";
 
-function layout(state, { heatmap } = {}) {
+function layout(state, { heatmap, theme } = {}) {
+  const ct = getCanvasTheme(theme);
   const W = 960;
   const H = 640;
   const cx = W / 2;
   const cy = H / 2 + 8;
-  const projects = state.projects.length ? state.projects : [{ id: "_company", name: state.company?.name || "Swarm", color: "#ff5500" }];
+  const projects = state.projects.length ? state.projects : [{ id: "_company", name: state.company?.name || "Swarm", color: ct.hub }];
   const hubPos = new Map();
   const hubR = projects.length > 1 ? 120 : 0;
   const nodes = [];
@@ -18,7 +20,7 @@ function layout(state, { heatmap } = {}) {
     const x = cx + Math.cos(ang) * hubR;
     const y = cy + Math.sin(ang) * hubR * 0.86;
     hubPos.set(p.id, { x, y, ang });
-    nodes.push({ kind: "project", id: p.id, x, y, label: p.name, color: p.color || "#ff5500", r: 18 });
+    nodes.push({ kind: "project", id: p.id, x, y, label: p.name, color: p.color || ct.hub, r: 18 });
   });
 
   const agentProject = (a) => {
@@ -50,13 +52,13 @@ function layout(state, { heatmap } = {}) {
       agentPos.set(a.id, { x, y });
       const heatT = heatmap ? (a.heatT ?? scored?.get(a.id)?.heatT ?? 0) : null;
       const color = heatmap ? heatColor(heatT) : statusColor(a.status);
-      nodes.push({ kind: "agent", id: a.id, x, y, label: a.name, sub: a.status + (a.currentIssue ? " · " + a.currentIssue.identifier : ""), color, r: 11, pulse: a.status === "running", heat: heatT });
+      nodes.push({ kind: "agent", id: a.id, x, y, label: a.name, sub: agentSubtitle(a), color, r: 11, pulse: a.status === "running", heat: heatT });
       edges.push({ from: hub, to: { x, y }, color, active: a.status === "running" });
     });
   }
   state.agents.forEach((a) => {
     if (a.reportsTo && agentPos.has(a.reportsTo) && agentPos.has(a.id)) {
-      edges.push({ from: agentPos.get(a.reportsTo), to: agentPos.get(a.id), color: "#ff5500", dash: true });
+      edges.push({ from: agentPos.get(a.reportsTo), to: agentPos.get(a.id), color: ct.report, dash: true });
     }
   });
 
@@ -78,7 +80,7 @@ function layout(state, { heatmap } = {}) {
   });
   state.relations.filter((r) => r.type === "blocks").forEach((r) => {
     if (issuePos.has(r.issueId) && issuePos.has(r.relatedIssueId)) {
-      edges.push({ from: issuePos.get(r.issueId), to: issuePos.get(r.relatedIssueId), color: "#f5c542", dash: true, thin: true });
+      edges.push({ from: issuePos.get(r.issueId), to: issuePos.get(r.relatedIssueId), color: ct.blocks, dash: true, thin: true });
     }
   });
   const names = new Map(state.agents.map((a) => [a.id, a.name]));
@@ -183,7 +185,9 @@ function placeGraphLabels(nodes, cx, cy, W, H) {
 }
 
 export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap }) {
-  const geom = useMemo(() => layout(state, { heatmap }), [state, heatmap]);
+  const theme = useTheme();
+  const ct = getCanvasTheme(theme);
+  const geom = useMemo(() => layout(state, { heatmap, theme }), [state, heatmap, theme]);
   const [cam, setCam] = useState({ x: 0, y: 0, k: 1 });
   const drag = useRef(null);
   const wrap = useRef(null);
@@ -233,34 +237,34 @@ export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, s
             {geom.nodes.map((n) => (
               <g key={n.kind + n.id} data-node="1" className={n.kind === "project" ? "" : "pick-node"} onClick={(ev) => { if (n.kind === "project") return; ev.stopPropagation(); setSelected({ kind: n.kind, id: n.id }); }} onMouseEnter={() => setHover(n)} onMouseLeave={() => setHover(null)}>
                 {n.diamond ? (
-                  <rect x={n.x - n.r} y={n.y - n.r} width={n.r * 2} height={n.r * 2} transform={`rotate(45 ${n.x} ${n.y})`} fill={n.color} fillOpacity="0.9" />
+                  <rect x={n.x - n.r} y={n.y - n.r} width={n.r * 2} height={n.r * 2} transform={`rotate(45 ${n.x} ${n.y})`} fill={n.color} fillOpacity="0.9" stroke={ct.ink ? "#1e1629" : undefined} strokeWidth={ct.ink ? 1.6 : undefined} />
                 ) : n.kind === "project" ? (
                   <>
                     <circle cx={n.x} cy={n.y} r={28} fill={n.color} fillOpacity="0.12" />
-                    <circle cx={n.x} cy={n.y} r={n.r} fill="none" stroke={n.color} strokeWidth="1.5" />
+                    <circle cx={n.x} cy={n.y} r={n.r} fill="none" stroke={ct.ink ? "#1e1629" : n.color} strokeWidth={ct.ink ? 2.2 : 1.5} />
                     <circle cx={n.x} cy={n.y} r="5" fill={n.color} />
                   </>
                 ) : (
                   <>
                     <circle cx={n.x} cy={n.y} r={n.heat != null ? 16 + n.heat * 10 : (n.pulse ? 18 : 15)} fill={n.color} fillOpacity={n.heat != null ? 0.12 + n.heat * 0.28 : (n.pulse ? 0.22 : 0.1)} />
                     {n.heat != null && <circle cx={n.x} cy={n.y} r={n.r + 7 + n.heat * 7} fill="none" stroke={n.color} strokeWidth={1 + n.heat * 2.2} strokeOpacity={0.35 + n.heat * 0.5} />}
-                    <circle cx={n.x} cy={n.y} r={n.r} fill={n.color} />
+                    <circle cx={n.x} cy={n.y} r={n.r} fill={n.color} stroke={ct.ink ? "#1e1629" : undefined} strokeWidth={ct.ink ? 2 : undefined} />
                   </>
                 )}
               </g>
             ))}
             {showLabels && geom.nodes.filter((n) => n.lx != null).map((n) => (
-              <text key={"l" + n.kind + n.id} x={n.lx} y={n.ly} textAnchor={n.anchor || "middle"} fill={n.kind === "project" ? "#ff7a33" : "#e6e8ee"} fontSize={n.kind === "project" ? 11 : n.kind === "issue" ? 9 : 10} fontFamily="JetBrains Mono, monospace" fontWeight={n.kind === "project" ? 700 : 400} stroke="#07080b" strokeWidth="3" paintOrder="stroke" style={{ pointerEvents: "none" }}>
+              <text key={"l" + n.kind + n.id} x={n.lx} y={n.ly} textAnchor={n.anchor || "middle"} fill={n.kind === "project" ? ct.hubLabel : ct.label} fontSize={n.kind === "project" ? 11 : n.kind === "issue" ? 9 : 10} fontFamily="JetBrains Mono, monospace" fontWeight={n.kind === "project" ? 700 : 400} stroke={ct.labelHalo} strokeWidth="3" paintOrder="stroke" style={{ pointerEvents: "none" }}>
                 {n.label}
-                {n.sub && n.kind === "agent" && <tspan x={n.lx} dy="12" fill="#9aa0b0" stroke="#07080b" fontSize="9" fontWeight="400">{n.sub}</tspan>}
+                {n.sub && n.kind === "agent" && <tspan x={n.lx} dy="12" fill={ct.labelSub} stroke={ct.labelHalo} fontSize="9" fontWeight="400">{n.sub}</tspan>}
               </text>
             ))}
           </g>
         </svg>
       </div>
       <div className="graph-hint">
-        {state.mode === "idle" && <div className="glass px-3 py-1.5 mono text-[10px] text-white/70" style={{ background: "rgba(12,14,19,0.94)" }}>swarm idle — live Paperclip topology</div>}
-        <div className="glass px-3 py-2 mono text-[10px] text-white/60" style={{ background: "rgba(12,14,19,0.94)" }} title={"2D · no WebGL · drag to pan · scroll to zoom · click a node" + (heatmap ? " · heatmap on" : "") + (state.projects.length === 1 ? " · " + state.projects[0].name : "")}>
+        {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">swarm idle — live Paperclip topology</div>}
+        <div className="glass graph-chip px-3 py-2 mono text-[10px] text-white/60" title={"2D · no WebGL · drag to pan · scroll to zoom · click a node" + (heatmap ? " · heatmap on" : "") + (state.projects.length === 1 ? " · " + state.projects[0].name : "")}>
           2D · no WebGL · drag to pan · scroll to zoom · click a node
           {heatmap ? " · heatmap on" : ""}
           {state.projects.length === 1 && <span> · {state.projects[0].name}</span>}

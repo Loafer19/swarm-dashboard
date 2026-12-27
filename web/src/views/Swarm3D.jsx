@@ -8,6 +8,7 @@ import { heatColor, pickHandoffs, HANDOFF_COLORS, scoreAgents } from "../heatmap
 import { useGraphReplay } from "../replay.js";
 import Scrubber, { HeatLegend } from "../features/Scrubber.jsx";
 import SceneSwitch from "./SceneSwitch.jsx";
+import { agentSubtitle, getCanvasTheme, useTheme } from "../theme.js";
 import Swarm2D from "./Swarm2D.jsx";
 
 const PRESETS = {
@@ -35,6 +36,35 @@ function beginFly(w, selected, runs) {
   };
 }
 
+function floorTexture(stops) {
+  const c = document.createElement("canvas"); c.width = c.height = 512;
+  const g = c.getContext("2d");
+  const grd = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+  grd.addColorStop(0, stops[0]);
+  grd.addColorStop(0.35, stops[1]);
+  grd.addColorStop(1, stops[2]);
+  g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
+  return new THREE.CanvasTexture(c);
+}
+
+function applySceneTheme(w, themeId) {
+  if (!w) return;
+  const ct = getCanvasTheme(themeId);
+  w.scene.fog = new THREE.FogExp2(new THREE.Color(ct.fog).getHex(), ct.fogDensity);
+  if (w.floor) {
+    w.floor.material.map?.dispose?.();
+    w.floor.material.map = floorTexture(ct.floor);
+    w.floor.material.needsUpdate = true;
+  }
+  if (w.stars) {
+    w.stars.material.color.set(ct.stars);
+    w.stars.material.opacity = ct.starOpacity;
+  }
+  w.keyLight?.color.set(ct.keyLight);
+  w.fillLight?.color.set(ct.fillLight);
+  w.theme = themeId;
+}
+
 function glowTexture() {
   const c = document.createElement("canvas");
   c.width = c.height = 128;
@@ -56,6 +86,17 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
   const [hover, setHover] = useState(null);
   const autoRef = useRef(autoRotate);
   const labelsRef = useRef(showLabels);
+  const theme = useTheme();
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const ct = getCanvasTheme(theme);
+
+  useEffect(() => {
+    const w = world.current;
+    if (!w) return;
+    applySceneTheme(w, theme);
+    w.signature = "";
+  }, [theme]);
   stateRef.current = state;
   autoRef.current = autoRotate;
   labelsRef.current = showLabels;
@@ -64,7 +105,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
   useEffect(() => {
     const mount = mountRef.current;
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x07080b, 0.018);
+    scene.fog = new THREE.FogExp2(0x101319, 0.018);
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
     camera.position.set(...PRESETS.iso.pos);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -95,16 +136,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
     scene.add(fill);
 
     // Subtle faded floor disc instead of a grid: gives depth without busy lines.
-    const floorTex = (() => {
-      const c = document.createElement("canvas"); c.width = c.height = 512;
-      const g = c.getContext("2d");
-      const grd = g.createRadialGradient(256, 256, 0, 256, 256, 256);
-      grd.addColorStop(0, "rgba(255, 120, 60, 0.10)");
-      grd.addColorStop(0.35, "rgba(90, 110, 160, 0.05)");
-      grd.addColorStop(1, "rgba(7, 8, 11, 0)");
-      g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
-      return new THREE.CanvasTexture(c);
-    })();
+    const floorTex = floorTexture(getCanvasTheme().floor);
     const floor = new THREE.Mesh(new THREE.CircleGeometry(34, 96), new THREE.MeshBasicMaterial({ map: floorTex, transparent: true, depthWrite: false }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -6;
@@ -115,7 +147,8 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
     const starPos = new Float32Array(900 * 3);
     for (let i = 0; i < 900; i++) { starPos[i * 3] = (Math.random() - 0.5) * 220; starPos[i * 3 + 1] = (Math.random() - 0.5) * 140; starPos[i * 3 + 2] = (Math.random() - 0.5) * 220; }
     starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
-    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x556, size: 0.35, transparent: true, opacity: 0.7 })));
+    const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x667088, size: 0.35, transparent: true, opacity: 0.7 }));
+    scene.add(stars);
 
     const graph = new THREE.Group();
     scene.add(graph);
@@ -206,7 +239,8 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
     };
     animate();
 
-    world.current = { scene, camera, controls, graph, glow: glowTexture(), particles: [], signature: "", positions: new Map(), fly: null, labelRenderer: labels, onSelect: (p) => setSelected(p) };
+    world.current = { scene, camera, controls, graph, glow: glowTexture(), particles: [], signature: "", positions: new Map(), fly: null, labelRenderer: labels, onSelect: (p) => setSelected(p), floor, stars, keyLight: key, fillLight: fill };
+    applySceneTheme(world.current, themeRef.current);
 
     return () => {
       cancelAnimationFrame(raf);
@@ -236,10 +270,13 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
   useEffect(() => {
     const w = world.current;
     if (!w || !state) return;
-    const scored = heatmap && !state._heatDecorated ? scoreAgents(state) : null;
+    const ct = getCanvasTheme(theme);
+    const glowBlend = ct.glow === "additive" ? THREE.AdditiveBlending : THREE.NormalBlending;
+  const scored = heatmap && !state._heatDecorated ? scoreAgents(state) : null;
     const heatOf = (a) => (heatmap ? (a.heatT ?? scored?.get(a.id)?.heatT ?? 0) : 0);
     const flows = pickHandoffs(state);
     const sig = JSON.stringify({
+      theme,
       heat: !!heatmap,
       p: state.projects.map((p) => [p.id, p.name]),
       a: state.agents.map((a) => [a.id, a.name, a.status, a.reportsTo, a.currentIssue?.id, a.projectIds, Math.round(heatOf(a) * 4)]),
@@ -277,11 +314,11 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       hubPos.set(p.id, pos);
       const hub = new THREE.Group();
       hub.position.copy(pos);
-      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 1), new THREE.MeshStandardMaterial({ color: 0xff5500, emissive: 0xff5500, emissiveIntensity: 0.55, wireframe: true }));
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 1), new THREE.MeshStandardMaterial({ color: new THREE.Color(ct.hub), emissive: new THREE.Color(ct.hub), emissiveIntensity: 0.55, wireframe: true }));
       hub.add(core);
-      const inner = new THREE.Mesh(new THREE.IcosahedronGeometry(0.9, 2), new THREE.MeshStandardMaterial({ color: 0xff7a33, emissive: 0xff5500, emissiveIntensity: 0.9 }));
+      const inner = new THREE.Mesh(new THREE.IcosahedronGeometry(0.9, 2), new THREE.MeshStandardMaterial({ color: new THREE.Color(ct.hub), emissive: new THREE.Color(ct.hub), emissiveIntensity: 0.9 }));
       hub.add(inner);
-      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: 0xff5500, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: new THREE.Color(ct.hub), transparent: true, opacity: 0.55 * ct.glowScale, blending: glowBlend, depthWrite: false }));
       halo.scale.setScalar(7);
       hub.add(halo);
       hub.userData.core = core;
@@ -316,6 +353,10 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         node.userData = { pick: { kind: "agent", id: a.id, name: a.name }, bob: true, baseY: pos.y, phase: idx };
         const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.75, 32, 32), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: heatmap ? 0.35 + heatT * 0.9 : (a.status === "running" ? 1.1 : 0.45), roughness: 0.35 }));
         node.add(sphere);
+      if (ct.ink) {
+        const outline = new THREE.Mesh(new THREE.SphereGeometry(0.84, 32, 32), new THREE.MeshBasicMaterial({ color: 0x1e1629, side: THREE.BackSide }));
+        node.add(outline);
+      }
         const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.045, 12, 64), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.6 }));
         ring.rotation.x = Math.PI / 2.3;
         node.add(ring);
@@ -326,7 +367,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
           heatRing.rotation.x = Math.PI / 2;
           node.add(heatRing);
         }
-        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: col, transparent: true, opacity: heatmap ? 0.28 + heatT * 0.6 : (a.status === "running" ? 0.7 : 0.3), blending: THREE.AdditiveBlending, depthWrite: false }));
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: col, transparent: true, opacity: (heatmap ? 0.28 + heatT * 0.6 : (a.status === "running" ? 0.7 : 0.3)) * ct.glowScale, blending: glowBlend, depthWrite: false }));
         glow.scale.setScalar(heatmap ? 2.4 + heatT * 2.8 : 3.2);
         node.add(glow);
         const ox = Math.cos(ang);
@@ -336,7 +377,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         const ay = above ? 1.7 : -1.55;
         addLabel(
           node,
-          "<span class=\"nm\">" + esc(a.name) + "</span><small>" + esc(a.status) + (a.currentIssue ? " · " + esc(a.currentIssue.identifier) : "") + "</small>",
+          "<span class=\"nm\">" + esc(a.name) + "</span><small>" + esc(agentSubtitle(a)) + "</small>",
           "",
           [ax, ay, 0],
           [centerX, above ? 1 : 0],
@@ -366,17 +407,18 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       const running = state.runs.some((r) => r.issueId === i.id && ["running", "queued"].includes(r.status));
       const box = new THREE.Mesh(new THREE.OctahedronGeometry(running ? 0.42 : 0.32, 0), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: running ? 1 : 0.35 }));
       node.add(box);
+      if (ct.ink) node.add(new THREE.Mesh(new THREE.OctahedronGeometry(running ? 0.5 : 0.4, 0), new THREE.MeshBasicMaterial({ color: 0x1e1629, side: THREE.BackSide })));
       if (running) addLabel(node, "<span class=\"nm\">" + esc(i.identifier) + "</span>", "mini", [0, -1.15, 0], [0.5, 0]);
       g.add(node);
       if (anchorId) edges.push({ from: anchor, to: pos, active: running, color: col, thin: true });
     });
     // parent → child links
-    openIssues.forEach((i) => { if (i.parentId && issuePos.has(i.parentId) && issuePos.has(i.id)) edges.push({ from: issuePos.get(i.parentId), to: issuePos.get(i.id), active: false, color: new THREE.Color(0x666a78), thin: true }); });
+    openIssues.forEach((i) => { if (i.parentId && issuePos.has(i.parentId) && issuePos.has(i.id)) edges.push({ from: issuePos.get(i.parentId), to: issuePos.get(i.id), active: false, color: new THREE.Color(ct.parent), thin: true }); });
     // dependency relations
-    state.relations.filter((r) => r.type === "blocks").forEach((r) => { if (issuePos.has(r.issueId) && issuePos.has(r.relatedIssueId)) edges.push({ from: issuePos.get(r.issueId), to: issuePos.get(r.relatedIssueId), active: true, color: new THREE.Color(0xf5c542), thin: true }); });
+    state.relations.filter((r) => r.type === "blocks").forEach((r) => { if (issuePos.has(r.issueId) && issuePos.has(r.relatedIssueId)) edges.push({ from: issuePos.get(r.issueId), to: issuePos.get(r.relatedIssueId), active: true, color: new THREE.Color(ct.blocks), thin: true }); });
 
     // reporting lines between agents
-    state.agents.forEach((a) => { if (a.reportsTo && agentPos.has(a.reportsTo) && agentPos.has(a.id)) edges.push({ from: agentPos.get(a.reportsTo), to: agentPos.get(a.id), active: a.status === "running", color: new THREE.Color(0xff5500), report: true }); });
+    state.agents.forEach((a) => { if (a.reportsTo && agentPos.has(a.reportsTo) && agentPos.has(a.id)) edges.push({ from: agentPos.get(a.reportsTo), to: agentPos.get(a.id), active: a.status === "running", color: new THREE.Color(ct.report), report: true }); });
 
     w.positions = new Map();
     agentPos.forEach((v, id) => w.positions.set("agent:" + id, v.clone()));
@@ -392,11 +434,11 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: e.color, transparent: true, opacity: e.active ? 0.75 : e.thin ? 0.18 : 0.3 }));
       g.add(line);
       if (e.active) {
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, opacity: ct.glowScale, blending: glowBlend, depthWrite: false }));
         sprite.scale.setScalar(0.9);
         g.add(sprite);
         w.particles.push({ curve, sprite, t: (idx * 0.37) % 1, speed: 0.004 + Math.random() * 0.004 });
-        const sprite2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+        const sprite2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, opacity: ct.glowScale, blending: glowBlend, depthWrite: false }));
         sprite2.scale.setScalar(0.6);
         g.add(sprite2);
         w.particles.push({ curve, sprite: sprite2, t: ((idx * 0.37) + 0.5) % 1, speed: 0.004 + Math.random() * 0.004 });
@@ -429,12 +471,12 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         name: nameOf(h.fromAgentId) + " → " + nameOf(h.toAgentId),
       };
       g.add(tube);
-      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color, transparent: true, opacity: ct.glowScale, blending: glowBlend, depthWrite: false }));
       sprite.scale.setScalar(1.15);
       g.add(sprite);
       w.particles.push({ curve, sprite, t: (idx * 0.23) % 1, speed: 0.007 });
     });
-  }, [state, heatmap]);
+  }, [state, heatmap, theme]);
 
   const preset = (name) => {
     const w = world.current; if (!w) return;
@@ -452,9 +494,9 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         <button type="button" onClick={() => preset("iso")} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">reset</button>
       </div>
       <div className="graph-hint">
-        {state.mode === "idle" && <div className="glass px-3 py-1.5 mono text-[10px] text-white/70" style={{ background: "rgba(12,14,19,0.94)" }}>swarm idle — live Paperclip topology</div>}
-        <div className="glass px-3 py-2 mono text-[10px] text-white/60 space-y-0.5" style={{ background: "rgba(12,14,19,0.94)" }} title="Hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom">
-          {!heatmap && <div><span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: "#ff5500" }} />running · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: "#3ddc97" }} />idle · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: "#f5c542" }} />paused · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: "#ff3b5c" }} />error</div>}
+        {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">swarm idle — live Paperclip topology</div>}
+        <div className="glass graph-chip px-3 py-2 mono text-[10px] text-white/60 space-y-0.5" title="Hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom">
+          {!heatmap && <div><span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("running") }} />running · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("idle") }} />idle · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("paused") }} />paused · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("error") }} />error</div>}
           <div>hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom</div>
         </div>
       </div>

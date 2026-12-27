@@ -99,7 +99,7 @@ export default function Scrubber({ replay }) {
 
 export function HeatLegend() {
   return (
-    <div className="glass px-3 py-2 mono text-[10px] text-white/70" style={{ background: "rgba(12,14,19,0.94)" }}>
+    <div className="glass graph-chip px-3 py-2 mono text-[10px] text-white/70">
       <div className="uppercase tracking-widest text-white/40 mb-1">Load</div>
       <div className="h-1.5 w-32 rounded" style={{ background: "linear-gradient(90deg,#2f6bff,#3ddc97,#f5c542,#ff5500,#ff2d55)" }} />
       <div className="flex justify-between text-white/45 mt-0.5"><span>low</span><span>high</span></div>

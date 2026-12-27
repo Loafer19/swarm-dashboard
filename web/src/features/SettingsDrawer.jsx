@@ -7,7 +7,7 @@ const ALERTS = [
   { id: "stuck", label: "Stuck tasks" },
   { id: "failed", label: "Failed runs" },
   { id: "budget", label: "Budget caps" },
-  { id: "attention", label: "Approvals, blocks, errors" },
+  { id: "attention", label: "Approvals & errors" },
 ];
 
 export default function SettingsDrawer({ onClose, container }) {
@@ -104,7 +104,7 @@ export default function SettingsDrawer({ onClose, container }) {
         <Toggle id="tg-enabled" checked={enabled} onCheckedChange={setEnabled} label="Bridge enabled" />
         <div>
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Alerts</div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="alert-toggles">
             {ALERTS.map((a) => (
               <Toggle key={a.id} id={"tg-alert-" + a.id} checked={Boolean(alerts[a.id])} onCheckedChange={(on) => setAlerts((prev) => ({ ...prev, [a.id]: on }))} label={a.label} />
             ))}

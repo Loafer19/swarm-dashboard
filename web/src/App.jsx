@@ -14,6 +14,8 @@ import SandboxMenu from "./features/SandboxMenu.jsx";
 import { api } from "./api.js";
 import { subscribeToast } from "./toast.js";
 import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
+import { themeStatusColor, useTheme } from "./theme.js";
+import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
 
 export { api };
 
@@ -31,7 +33,7 @@ export const STATUS_COLORS = {
   cancelled: "#8b90a0",
   timed_out: "#f5c542",
 };
-export const statusColor = (s) => STATUS_COLORS[s] || "#8b90a0";
+export const statusColor = (s) => themeStatusColor(s) || STATUS_COLORS[s] || "#8b90a0";
 
 export function fmtNum(n) {
   n = Number(n || 0);
@@ -122,6 +124,7 @@ function initialScene() {
 }
 
 export default function App() {
+  useTheme(); // re-render the tree (and inline status colors) when the theme changes
   const [session, setSession] = useState(null);
   const [state, setState] = useState(null);
   const [logs, setLogs] = useState([]);
@@ -360,6 +363,7 @@ export default function App() {
             <Hint content="Command palette (Ctrl+K or ⌘K)">
               <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control px-2 glass mono text-[11px] text-white/70 hover:text-white" aria-label="Command palette"><Command size={14} strokeWidth={1.75} />K</button>
             </Hint>
+            <ThemeSwitcher />
             <Hint content="Settings">
               <button type="button" onClick={openSettings} className={"inline-flex h-control w-8 px-0 glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
             </Hint>
