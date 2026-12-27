@@ -14,6 +14,7 @@ import { createRuntime } from "./store/runtime.js";
 import { createControl } from "./routes/control.js";
 import { mountRoutes } from "./routes/index.js";
 import { createPlaybooks } from "./store/playbooks.js";
+import { createMissions } from "./store/missions.js";
 import { authed } from "./routes/auth.js";
 import { createBudgetEnforcer } from "./store/budget-enforce.js";
 
@@ -25,6 +26,8 @@ initRegistry({ demoStore, memory });
 const runtime = createRuntime(memory, demoStore);
 const playbooks = createPlaybooks({ memory, refresh: (b) => runtime.refresh(b) });
 runtime.setPlaybooks(playbooks);
+const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b) });
+runtime.setMissions(missions);
 runtime.setEnforcer(createBudgetEnforcer({ memory, demoStore, refresh: (b) => runtime.refresh(b) }));
 const control = createControl({ memory, demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
 
@@ -32,7 +35,7 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "256kb" }));
-mountRoutes(app, { memory, demoStore, runtime, control, playbooks });
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions });
 
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
@@ -81,9 +84,11 @@ memory.telegram = createTelegram({
   getState: () => memory.state,
   exec: (action, arg) => control.executeExternal(action, arg),
   playbooks,
+  missions,
 });
 memory.telegram.start();
 
 server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", adapter=" + getActiveAdapter().id + ")"));
 runtime.refresh(false);
 playbooks.boot();
+missions.boot();

@@ -26,6 +26,7 @@ const DEFAULT_ALERTS = {
 const BOT_COMMANDS = [
   { command: "status", description: "Snapshot & quick actions" },
   { command: "playbooks", description: "Active & recent playbook runs" },
+  { command: "missions", description: "Supervisor missions & escalations" },
   { command: "run", description: "Start a playbook run" },
   { command: "agents", description: "List & control agents" },
   { command: "approvals", description: "Pending approvals & gates" },
@@ -270,7 +271,7 @@ export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, 
   return { html, text: html, rows };
 }
 
-export function createTelegram({ getState, exec, playbooks }) {
+export function createTelegram({ getState, exec, playbooks, missions }) {
   const stats = { lastSentAt: null, lastError: null, polling: process.env.TELEGRAM_POLLING === "1" };
   let primed = false;
   let polling = false;
@@ -935,6 +936,136 @@ export function createTelegram({ getState, exec, playbooks }) {
     }
   }
 
+
+  // ---------- Supervisor Mission Cards & Notifications ----------
+  function missionCtx(m) {
+    return m ? { type: "mission", missionId: m.id, label: m.title || m.id } : null;
+  }
+
+  function buildMissionCard(m, { isEscalation = false, isCompletion = false } = {}) {
+    const workers = Array.isArray(m.workers) ? m.workers : [];
+    const activeW = workers.filter((w) => ["running", "pending", "starting", "stuck"].includes(w.status)).length;
+    const doneW = workers.filter((w) => w.status === "succeeded").length;
+    const workerLines = workers.slice(0, 6).map((w) => {
+      const iter = (w.iteration || 1) > 1 ? " · iter #" + w.iteration : "";
+      return stepIcon(w.status) + " <b>" + esc(short(w.title, 36)) + "</b> <i>(" + esc(w.role || "coder") + iter + ")</i>"
+        + (w.elapsedSec ? " · " + fmtDurSec(w.elapsedSec) : "");
+    });
+    if (workers.length > 6) workerLines.push("… +" + (workers.length - 6) + " more workers");
+    const lastDec = (m.decisions || []).slice(-1)[0];
+    const lines = [
+      "🧠 Supervisor: <b>" + esc(m.supervisorAgentName || "Supervisor") + "</b> · Cycle <b>" + (m.cycle || 0) + "/" + (m.maxCycles || 8) + "</b>",
+      "⚙️ Workers: " + doneW + "/" + workers.length + " done" + (activeW ? " · " + activeW + " active" : ""),
+      ...workerLines,
+      "💰 <b>" + fmtUsd(m.costUsd) + "</b>" + (m.budgetCapUsd ? " / " + fmtUsd(m.budgetCapUsd) : "") + " · " + fmtTokens(m.tokens) + " tok",
+    ];
+    if (lastDec?.summary && !isEscalation) {
+      lines.push("📝 " + esc(short(lastDec.summary, 160)));
+    }
+    const isTerminal = !["running", "waiting_human"].includes(m.status);
+    let icon = "🧠";
+    let title = "MISSION · " + short(m.title || "Mission", 36);
+    let quote = "";
+    if (isEscalation || m.status === "waiting_human") {
+      icon = "🟡";
+      title = "MISSION ESCALATION · " + short(m.title || "Mission", 32);
+      quote = m.escalation?.question || m.escalation?.reason || "Waiting for human approval";
+    } else if (isCompletion || isTerminal) {
+      icon = m.status === "done" ? "✅" : m.status === "budget_stopped" ? "⛔" : m.status === "stopped" ? "⏹" : "🔴";
+      title = "MISSION " + String(m.status || "done").replace(/_/g, " ").toUpperCase() + " · " + short(m.title || "Mission", 28);
+      quote = m.status === "done" ? (m.summary || "") : (m.error || m.summary || "");
+    }
+
+    const btnRows = [];
+    if (m.status === "waiting_human") {
+      btnRows.push([btn("Approve", "ms:approve:" + m.id), btn("Reject", "ms:reject:" + m.id), btn("Stop", "ms:stop:" + m.id)]);
+    } else if (m.status === "running") {
+      btnRows.push([btn("Stop", "ms:stop:" + m.id), btn("Refresh", "ms:refresh:" + m.id)]);
+    }
+    btnRows.push([openBtn({ view: "missions", mission: m.id })]);
+
+    return renderCard({
+      icon,
+      title,
+      id: m.id?.slice(-6),
+      subtitle: short(m.goal, 220),
+      elapsedMs: (m.elapsedSec || 0) * 1000,
+      lines,
+      quote: quote ? short(quote, 300) : undefined,
+      footer: kyivTime() + (m.status === "running" || m.status === "waiting_human" ? " · Reply to nudge Supervisor" : ""),
+      buttons: btnRows,
+    });
+  }
+
+  async function onMissionEscalation(m) {
+    const cfg = effective();
+    if (!cfg.enabled || !cfg.token || !cfg.chatId) return false;
+    if (!cfg.alerts.gates || isMuted(cfg)) return false;
+    const card = buildMissionCard(m, { isEscalation: true });
+    try {
+      await send(cfg.chatId, card.html, buttons(card.rows), missionCtx(m));
+      return true;
+    } catch (e) {
+      stats.lastError = safeTelegramError(e);
+      return false;
+    }
+  }
+
+  async function onMissionFinish(m) {
+    const cfg = effective();
+    if (!cfg.enabled || !cfg.token || !cfg.chatId) return false;
+    const isBudgetStop = m.status === "budget_stopped";
+    const allowed = isBudgetStop
+      ? (cfg.alerts.budget || cfg.alerts.completions)
+      : (cfg.alerts.completions && !isMuted(cfg));
+    if (!allowed) return false;
+    const card = buildMissionCard(m, { isCompletion: true });
+    try {
+      await send(cfg.chatId, card.html, buttons(card.rows), missionCtx(m));
+      return true;
+    } catch (e) {
+      stats.lastError = safeTelegramError(e);
+      return false;
+    }
+  }
+
+  function missionsPanel() {
+    if (!missions) return { text: "<b>Missions</b>\nSupervisor missions are not available.", rows: [navRow()] };
+    const all = missions.list();
+    if (!all.length) {
+      return {
+        text: "<b>Supervisor Missions</b>\nNo missions yet. Start one in the Swarm dashboard under Playbooks → Supervisor Missions.",
+        rows: [[openBtn({ view: "missions" })], navRow()],
+      };
+    }
+    const active = all.filter((m) => m.status === "running" || m.status === "waiting_human");
+    const recent = all.filter((m) => m.status !== "running" && m.status !== "waiting_human").slice(0, 5);
+    const shown = [...active.slice(0, 5), ...recent].slice(0, 6);
+    const lines = ["<b>Supervisor Missions</b> · " + active.length + " active"];
+    const rows = [];
+    for (const m of shown) {
+      const icon = m.status === "waiting_human" ? "🟡" : m.status === "running" ? "🧠" : m.status === "done" ? "✅" : m.status === "budget_stopped" ? "⛔" : "🔴";
+      lines.push(
+        icon + " <b>" + esc(short(m.title, 42)) + "</b> · " + esc(String(m.status).replace(/_/g, " "))
+        + " · C" + (m.cycle || 0) + "/" + (m.maxCycles || 8) + " · " + fmtUsd(m.costUsd)
+      );
+      if (m.status === "waiting_human") {
+        rows.push([
+          btn("Approve " + short(m.title, 12), "ms:approve:" + m.id),
+          btn("Reject", "ms:reject:" + m.id),
+          openBtn({ view: "missions", mission: m.id }),
+        ]);
+      } else if (m.status === "running") {
+        rows.push([
+          btn("Stop " + short(m.title, 14), "ms:stop:" + m.id),
+          openBtn({ view: "missions", mission: m.id }),
+        ]);
+      }
+    }
+    rows.push([openBtn({ view: "missions" })], navRow());
+    return { text: lines.join("\n"), rows };
+  }
+
   // ---------- State Watcher (Alerts + Agent Run Completions) ----------
   async function onState(state) {
     const cfg = effective();
@@ -1484,6 +1615,7 @@ export function createTelegram({ getState, exec, playbooks }) {
     if (cmd === "agents") return agentsPanel(state, arg);
     if (cmd === "approvals") return approvalsPanel(state, arg);
     if (cmd === "playbooks" || cmd === "playbook") return playbooksPanel(state, arg);
+    if (cmd === "missions" || cmd === "mission") return missionsPanel();
     if (cmd === "run") return runPlaybookCommand(chatId, arg);
     if (cmd === "mute") return muteCommand(arg);
     if (cmd === "unmute") return muteCommand("off");
@@ -1564,6 +1696,21 @@ export function createTelegram({ getState, exec, playbooks }) {
     let agentId = ctx.agentId || null;
     let label = ctx.label || "target";
 
+    if (ctx.type === "mission" && ctx.missionId && missions) {
+      try {
+        const m = missions.nudge(ctx.missionId, text, "telegram");
+        await send(
+          message.chat.id,
+          "🧠 <b>Nudged Supervisor</b> · " + esc(m.title) + "\n<blockquote>" + esc(short(text, 240)) + "</blockquote>",
+          { reply_to_message_id: message.message_id },
+          missionCtx(m),
+        );
+      } catch (e) {
+        stats.lastError = safeTelegramError(e);
+        await send(message.chat.id, "🔴 <b>Nudge failed</b> · " + esc(e.message || "error"), { reply_to_message_id: message.message_id });
+      }
+      return true;
+    }
     if (ctx.type === "playbook" && ctx.runId && playbooks) {
       try {
         const run = playbooks.getRun(ctx.runId);
@@ -1617,7 +1764,28 @@ export function createTelegram({ getState, exec, playbooks }) {
     let detail = null;
     let dropButtons = false;
     try {
-      if (op === "pb") {
+      if (op === "ms") {
+        const decision = parts[1];
+        const missionId = parts.slice(2).join(":");
+        if (!missions) throw new Error("missions unavailable");
+        if (decision === "refresh") {
+          const m = missions.get(missionId);
+          const card = buildMissionCard(m, { isEscalation: m.status === "waiting_human", isCompletion: !["running", "waiting_human"].includes(m.status) });
+          panel = { text: card.html, rows: card.rows };
+          note = "Refreshed";
+        } else if (["approve", "reject", "stop"].includes(decision)) {
+          const m = decision === "approve"
+            ? missions.approve(missionId, "Approved via Telegram", "telegram")
+            : decision === "reject"
+              ? missions.reject(missionId, "Rejected via Telegram", "telegram")
+              : missions.stop(missionId, "telegram");
+          note = decision === "approve" ? "Approved" : decision === "reject" ? "Rejected" : "Stopped";
+          const card = buildMissionCard(m, { isCompletion: !["running", "waiting_human"].includes(m.status) });
+          panel = { text: card.html, rows: card.rows };
+        } else {
+          throw new Error("unknown mission action");
+        }
+      } else if (op === "pb") {
         const decision = parts[1];
         const rest = parts.slice(2).join(":");
         if (!playbooks) throw new Error("playbooks unavailable");
@@ -1899,6 +2067,9 @@ export function createTelegram({ getState, exec, playbooks }) {
     onPlaybookUpdate,
     onPlaybookGate,
     onPlaybookFinish,
+    onMissionEscalation,
+    onMissionFinish,
+    buildMissionCard,
     registerCommands,
   };
 }

@@ -1,0 +1,596 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity, AlertTriangle, Bot, Check, Clock, Coins, Cpu, GitPullRequest, Hand, Play, Plus, RefreshCw, Send, ShieldCheck, Sparkles, Square, X,
+} from "lucide-react";
+import { api } from "../api.js";
+import { pushToast } from "../toast.js";
+import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { onWsMessage } from "../wsBus.js";
+import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
+
+const ACTIVE_STATUS = new Set(["running", "waiting_human"]);
+
+const MISSION_STATUS_META = {
+  running: { label: "RUNNING", variant: "running" },
+  waiting_human: { label: "NEEDS APPROVAL", variant: "stuck" },
+  done: { label: "DONE", variant: "idle" },
+  failed: { label: "FAILED", variant: "error" },
+  stopped: { label: "STOPPED", variant: "paused" },
+  budget_stopped: { label: "BUDGET STOPPED", variant: "error" },
+};
+
+const ROLE_META = {
+  coder: { label: "coder", cls: "msn-role-coder" },
+  reviewer: { label: "reviewer", cls: "msn-role-reviewer" },
+  qa: { label: "qa", cls: "msn-role-qa" },
+  researcher: { label: "researcher", cls: "msn-role-researcher" },
+};
+
+function MissionStatusPill({ status }) {
+  const m = MISSION_STATUS_META[status] || { label: String(status || "").toUpperCase(), variant: "paused" };
+  return <Badge variant={m.variant} dot pulse={status === "running"}>{m.label}</Badge>;
+}
+
+function workerVisualStatus(s) {
+  if (s === "succeeded" || s === "completed" || s === "done") return "succeeded";
+  if (s === "running" || s === "starting" || s === "queued") return "running";
+  if (s === "stuck") return "stuck";
+  if (s === "failed" || s === "error") return "failed";
+  if (s === "cancelled") return "cancelled";
+  return "pending";
+}
+
+function NewMissionModal({ agents, onClose, onCreated }) {
+  const [title, setTitle] = useState("");
+  const [goal, setGoal] = useState("");
+  const [supervisorAgentId, setSupervisorAgentId] = useState(agents[0]?.id || "");
+  const [maxWorkers, setMaxWorkers] = useState("5");
+  const [maxCycles, setMaxCycles] = useState("8");
+  const [budgetCapUsd, setBudgetCapUsd] = useState("15");
+  const [requireHumanApproval, setRequireHumanApproval] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  const agentOptions = useMemo(() => [
+    { value: "", label: "Auto-select supervisor" },
+    ...(agents || []).map((a) => ({ value: a.id, label: a.name + (a.role ? " · " + a.role : "") })),
+  ], [agents]);
+
+  const submit = async (e) => {
+    e?.preventDefault();
+    if (!goal.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api("/api/missions", {
+        method: "POST",
+        body: JSON.stringify({
+          title: title.trim() || undefined,
+          goal: goal.trim(),
+          supervisorAgentId: supervisorAgentId || undefined,
+          maxWorkers: Math.max(1, Math.min(8, Number(maxWorkers) || 5)),
+          maxCycles: Math.max(1, Math.min(15, Number(maxCycles) || 8)),
+          budgetCapUsd: Math.max(0.5, Number(budgetCapUsd) || 15),
+          requireHumanApproval,
+        }),
+      });
+      onCreated(res.mission);
+      pushToast({ ok: true, text: "Started mission: " + res.mission.title });
+      onClose();
+    } catch (err) {
+      pushToast({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="New Supervisor Mission" className="pb-launch">
+      <form onSubmit={submit} className="p-4 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="mono text-[10px] tracking-[0.2em] text-accent">NEW SUPERVISOR MISSION</div>
+            <div className="text-[15px] font-semibold">Launch an active orchestrator loop</div>
+          </div>
+          <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
+        </div>
+
+        <label className="pb-field">
+          <span>Title (optional)</span>
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship OAuth2 PKCE login flow" />
+        </label>
+
+        <label className="pb-field">
+          <span>Mission Goal</span>
+          <Textarea rows={4} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the outcome. The Supervisor will split work across parallel workers, steer stuck branches, run Coder↔Reviewer loops, and escalate before completion." required autoFocus />
+        </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label className="pb-field">
+            <span>Supervisor Agent</span>
+            <Select ariaLabel="Supervisor Agent" value={supervisorAgentId} onValueChange={setSupervisorAgentId} options={agentOptions} />
+          </label>
+          <label className="pb-field">
+            <span>Budget Cap ($)</span>
+            <Input type="number" min="0.5" step="0.5" value={budgetCapUsd} onChange={(e) => setBudgetCapUsd(e.target.value)} />
+          </label>
+          <label className="pb-field">
+            <span>Max Parallel Workers (1–8)</span>
+            <Input type="number" min="1" max="8" step="1" value={maxWorkers} onChange={(e) => setMaxWorkers(e.target.value)} />
+          </label>
+          <label className="pb-field">
+            <span>Max Cycles (1–15)</span>
+            <Input type="number" min="1" max="15" step="1" value={maxCycles} onChange={(e) => setMaxCycles(e.target.value)} />
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="min-w-0">
+            <div className="text-[12.5px] font-medium">Human approval gate before completion</div>
+            <div className="mono text-[10px] text-white/45">Supervisor escalates to Inbox &amp; Telegram before finalizing</div>
+          </div>
+          <Toggle checked={requireHumanApproval} onCheckedChange={setRequireHumanApproval} ariaLabel="Human approval gate before completion" />
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={busy || !goal.trim()} data-action="start-mission">
+            <Play size={13} strokeWidth={2} /> {busy ? "Starting…" : "Launch Mission"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onAction, busy }) {
+  const wrapRef = useRef(null);
+  const hubRef = useRef(null);
+  const workerRefs = useRef(new Map());
+  const [edges, setEdges] = useState([]);
+  const [reviewEdges, setReviewEdges] = useState([]);
+  const [svgSize, setSvgSize] = useState({ w: 0, h: 0 });
+  const [nudgeText, setNudgeText] = useState("");
+
+  const workers = mission?.workers || [];
+  const active = ACTIVE_STATUS.has(mission?.status);
+  const lastDecision = (mission?.decisions || []).slice(-1)[0];
+
+  const recomputeEdges = useCallback(() => {
+    const wrap = wrapRef.current;
+    const hub = hubRef.current;
+    if (!wrap || !hub) return;
+    const wr = wrap.getBoundingClientRect();
+    const hr = hub.getBoundingClientRect();
+    const hx = hr.left - wr.left + hr.width / 2;
+    const hy = hr.bottom - wr.top;
+    const nextEdges = [];
+    const nextReview = [];
+    const centers = new Map();
+
+    for (const w of workers) {
+      const el = workerRefs.current.get(w.id);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      const tx = r.left - wr.left + r.width / 2;
+      const ty = r.top - wr.top;
+      centers.set(w.id, { cx: tx, cy: r.top - wr.top + r.height / 2, top: ty, left: r.left - wr.left, right: r.right - wr.left, bottom: r.bottom - wr.top });
+      const midY = hy + Math.max(20, (ty - hy) * 0.5);
+      nextEdges.push({
+        id: "hub>" + w.id,
+        status: workerVisualStatus(w.status),
+        d: "M " + hx + " " + hy + " C " + hx + " " + midY + ", " + tx + " " + midY + ", " + tx + " " + ty,
+      });
+    }
+
+    for (const w of workers) {
+      if (!w.parentWorkerId) continue;
+      const from = centers.get(w.parentWorkerId);
+      const to = centers.get(w.id);
+      if (!from || !to) continue;
+      const x1 = from.cx < to.cx ? from.right : from.left;
+      const y1 = from.cy;
+      const x2 = from.cx < to.cx ? to.left : to.right;
+      const y2 = to.cy;
+      const ctrlY = Math.min(y1, y2) - 22;
+      nextReview.push({
+        id: "rev:" + w.parentWorkerId + ">" + w.id,
+        d: "M " + x1 + " " + y1 + " Q " + ((x1 + x2) / 2) + " " + ctrlY + ", " + x2 + " " + y2,
+      });
+    }
+
+    setSvgSize({ w: wr.width, h: wr.height });
+    setEdges(nextEdges);
+    setReviewEdges(nextReview);
+  }, [workers]);
+
+  useLayoutEffect(() => {
+    recomputeEdges();
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => recomputeEdges());
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [recomputeEdges, mission?.id, mission?.status, workers.length]);
+
+  const submitNudge = async (e) => {
+    e?.preventDefault();
+    if (!nudgeText.trim()) return;
+    const msg = nudgeText.trim();
+    setNudgeText("");
+    await onNudge(mission.id, msg);
+  };
+
+  const spendPct = mission.budgetCapUsd ? Math.min(100, Math.round((Number(mission.costUsd || 0) / Number(mission.budgetCapUsd)) * 100)) : 0;
+
+  return (
+    <div className="msn-graph" ref={wrapRef} data-mission-graph={mission.id}>
+      <svg className="msn-svg" width={svgSize.w} height={svgSize.h} aria-hidden="true">
+        {edges.map((e) => (
+          <path key={e.id} d={e.d} className={"msn-edge msn-edge-" + e.status} />
+        ))}
+        {reviewEdges.map((e) => (
+          <path key={e.id} d={e.d} className="msn-edge-review" />
+        ))}
+      </svg>
+
+      {/* Supervisor Hub Node */}
+      <div className={"msn-hub msn-hub-" + mission.status} ref={hubRef} data-supervisor-hub="1">
+        <div className="msn-hub-head">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="msn-hub-badge mono"><Cpu size={11} strokeWidth={2} /> SUPERVISOR</span>
+            <span className="text-[13.5px] font-semibold truncate">{mission.supervisorAgentName || "Supervisor"}</span>
+            {mission.supervisorBusy && <span className="mono text-[10px] text-accent">thinking…</span>}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="mono text-[11px] text-white/60">Cycle {mission.cycle}/{mission.maxCycles}</span>
+            <MissionStatusPill status={mission.status} />
+          </div>
+        </div>
+
+        <div className="msn-hub-goal">{mission.goal}</div>
+
+        <div className="msn-hub-stats mono">
+          <span><Coins size={11} strokeWidth={1.75} /> {fmtUsd(mission.costUsd)} / {fmtUsd(mission.budgetCapUsd)} ({spendPct}%)</span>
+          <span><Clock size={11} strokeWidth={1.75} /> {fmtSecs(mission.elapsedSec)}</span>
+          <span><Bot size={11} strokeWidth={1.75} /> {workers.length}/{mission.maxWorkers} workers</span>
+          <span>{fmtTokens(mission.tokens)} tok</span>
+        </div>
+
+        {lastDecision && (
+          <div className="msn-hub-last mono">
+            <Sparkles size={11} strokeWidth={1.75} className="shrink-0 text-accent" />
+            <span className="truncate" title={lastDecision.summary}>C{lastDecision.cycle} · {lastDecision.summary}</span>
+          </div>
+        )}
+
+        {mission.status === "waiting_human" && mission.escalation && (
+          <div className="msn-escalation" data-mission-escalation="1">
+            <div className="flex items-start gap-2 min-w-0">
+              <Hand size={14} strokeWidth={2} className="shrink-0 text-amber-300 mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <div className="mono text-[10px] uppercase tracking-wider text-amber-300">Human Approval Requested</div>
+                <div className="text-[12.5px] text-white/90 mt-0.5">{mission.escalation.question}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 mt-2">
+              <Button variant="primary" disabled={busy} data-action="approve-mission" onClick={() => onAction(mission.id, "approve")}>
+                <Check size={13} strokeWidth={2} /> Approve
+              </Button>
+              <Button variant="danger" disabled={busy} data-action="reject-mission" onClick={() => onAction(mission.id, "reject")}>
+                <X size={13} strokeWidth={2} /> Reject
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {active && (
+          <div className="msn-hub-controls">
+            <form onSubmit={submitNudge} className="msn-nudge-form">
+              <Input
+                value={nudgeText}
+                onChange={(e) => setNudgeText(e.target.value)}
+                placeholder="Nudge supervisor (e.g. prioritize tests or add reviewer)…"
+                aria-label="Nudge supervisor"
+              />
+              <Button variant="ghost" type="submit" disabled={busy || !nudgeText.trim()} title="Send guidance to Supervisor">
+                <Send size={13} strokeWidth={1.75} /> Nudge
+              </Button>
+            </form>
+            <Button variant="danger" disabled={busy} onClick={() => onAction(mission.id, "stop")} data-action="stop-mission">
+              <Square size={12} strokeWidth={2} /> Stop
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Worker Spokes */}
+      <div className="msn-spokes" data-mission-spokes={workers.length}>
+        {workers.length === 0 ? (
+          <div className="msn-empty-spokes mono text-[11px] text-white/45">
+            Supervisor is planning initial worker branches…
+          </div>
+        ) : workers.map((w) => {
+          const st = workerVisualStatus(w.status);
+          const roleInfo = ROLE_META[w.role] || { label: w.role || "worker", cls: "msn-role-coder" };
+          const selected = selectedWorkerId === w.id;
+          return (
+            <div
+              key={w.id}
+              ref={(el) => { if (el) workerRefs.current.set(w.id, el); else workerRefs.current.delete(w.id); }}
+              role="button"
+              tabIndex={0}
+              className={"msn-worker msn-worker-" + st + (selected ? " msn-worker-selected" : "")}
+              data-worker={w.id}
+              data-worker-role={w.role}
+              data-worker-status={w.status}
+              onClick={() => onSelectWorker(w)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectWorker(w); } }}
+            >
+              <div className="msn-worker-head">
+                <i className="pb-node-dot" />
+                <span className="msn-worker-title truncate" title={w.title}>{w.title}</span>
+              </div>
+              <div className="msn-worker-badges">
+                <span className={"msn-role mono " + roleInfo.cls}>{roleInfo.label}</span>
+                {(w.iteration || 1) > 1 && <span className="msn-iter mono">iter #{w.iteration}</span>}
+                {w.parentWorkerId && <span className="msn-iter mono" title="Linked review branch"><GitPullRequest size={10} /> review</span>}
+                {w.steeredCount > 0 && <span className="msn-iter mono">steered ×{w.steeredCount}</span>}
+              </div>
+              <div className="msn-worker-agent mono">{w.agentName || "worker"}</div>
+              <div className="msn-worker-meta mono">
+                <span className="pb-node-status">{st}</span>
+                <span>{fmtSecs(w.elapsedSec || 0)}</span>
+                <span>{fmtUsd(w.costUsd || 0)}</span>
+              </div>
+              {w.error && <div className="msn-worker-err mono truncate" title={w.error}>{w.error}</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange }) {
+  const [missions, setMissions] = useState([]);
+  const [selectedId, setSelectedId] = useState(initialMissionId || null);
+  const [selectedWorker, setSelectedWorker] = useState(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const loaded = useRef(false);
+
+  const reload = useCallback(async () => {
+    try {
+      const res = await api("/api/missions");
+      const list = Array.isArray(res.missions) ? res.missions : [];
+      setMissions(list);
+      loaded.current = true;
+    } catch { /* ignore transient poll errors */ }
+  }, []);
+
+  useEffect(() => { reload(); }, [reload]);
+
+  useEffect(() => {
+    const active = missions.filter((m) => ACTIVE_STATUS.has(m.status)).length;
+    onActiveCountChange?.(active);
+  }, [missions, onActiveCountChange]);
+
+  useEffect(() => onWsMessage((m) => {
+    if (m.type === "mission" && m.mission) {
+      setMissions((prev) => {
+        const idx = prev.findIndex((x) => x.id === m.mission.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = m.mission;
+          return next;
+        }
+        return [m.mission, ...prev];
+      });
+    }
+  }), []);
+
+  useEffect(() => {
+    const t = setInterval(reload, 8000);
+    return () => clearInterval(t);
+  }, [reload]);
+
+  const shown = useMemo(() => {
+    if (selectedId) return missions.find((m) => m.id === selectedId) || missions[0] || null;
+    return missions.find((m) => ACTIVE_STATUS.has(m.status)) || missions[0] || null;
+  }, [missions, selectedId]);
+
+  const liveSelectedWorker = useMemo(() => {
+    if (!selectedWorker || !shown) return null;
+    return (shown.workers || []).find((w) => w.id === selectedWorker.id) || null;
+  }, [shown, selectedWorker]);
+
+  const doAction = async (id, action) => {
+    setBusy(true);
+    try {
+      const res = await api("/api/missions/" + encodeURIComponent(id) + "/" + action, { method: "POST", body: "{}" });
+      if (res.mission) {
+        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? res.mission : m)));
+      }
+      pushToast({
+        ok: true,
+        text: action === "approve" ? "Mission approved" : action === "reject" ? "Mission rejected" : "Mission stopped",
+      });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doNudge = async (id, message) => {
+    setBusy(true);
+    try {
+      const res = await api("/api/missions/" + encodeURIComponent(id) + "/nudge", {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      });
+      if (res.mission) {
+        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? res.mission : m)));
+      }
+      pushToast({ ok: true, text: "Nudge queued for Supervisor" });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const agents = state?.agents || [];
+
+  return (
+    <div className="msn-panel" data-missions-panel="1">
+      <div className="msn-toolbar">
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold">Supervisor Orchestrator Missions</div>
+          <div className="mono text-[11px] text-white/50">Active observe → decide → act loop: dynamic worker spawning, stuck steering, Coder↔Reviewer cycles &amp; Telegram escalations</div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={13} strokeWidth={1.75} /></Button>
+          <Button variant="primary" size="md" onClick={() => setNewOpen(true)} data-action="new-mission">
+            <Plus size={14} strokeWidth={2} /> New Mission
+          </Button>
+        </div>
+      </div>
+
+      {missions.length > 0 && (
+        <div className="msn-tabs scroll-thin" role="tablist" aria-label="Missions">
+          {missions.slice(0, 12).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="tab"
+              aria-selected={shown?.id === m.id}
+              className={"msn-tab" + (shown?.id === m.id ? " msn-tab-on" : "")}
+              onClick={() => { setSelectedId(m.id); setSelectedWorker(null); }}
+            >
+              <span className="truncate max-w-[160px]">{m.title}</span>
+              <span className="mono text-[10px] opacity-65">C{m.cycle}/{m.maxCycles}</span>
+              <MissionStatusPill status={m.status} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!shown ? (
+        <Panel className="msn-empty">
+          <Cpu size={24} strokeWidth={1.5} className="text-accent" />
+          <div className="text-[14px] font-semibold">No Supervisor Missions yet</div>
+          <p className="text-[12px] text-white/55 max-w-md text-center">
+            Give a high-level goal and budget cap. The Supervisor spawns parallel workers, steers stuck agents, runs review iterations, and escalates to you in Inbox &amp; Telegram before finishing.
+          </p>
+          <Button variant="primary" size="md" onClick={() => setNewOpen(true)} data-action="new-mission-empty">
+            <Plus size={14} strokeWidth={2} /> Launch First Mission
+          </Button>
+        </Panel>
+      ) : (
+        <div className="msn-workspace">
+          <Panel className="msn-graph-card">
+            <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-white/10">
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold truncate">{shown.title}</div>
+                <div className="mono text-[10px] text-white/45">
+                  {shown.id} · mode: {shown.adapterMode} · {shown.requireHumanApproval ? "human gate on" : "auto-complete"}
+                </div>
+              </div>
+              {shown.summary && shown.status === "done" && (
+                <span className="mono text-[11px] text-green-300 hidden sm:inline truncate max-w-[260px]" title={shown.summary}>
+                  <ShieldCheck size={12} className="inline mr-1" />{shown.summary}
+                </span>
+              )}
+              {shown.error && shown.status !== "done" && (
+                <span className="mono text-[11px] text-red-300 hidden sm:inline truncate max-w-[260px]" title={shown.error}>
+                  <AlertTriangle size={12} className="inline mr-1" />{shown.error}
+                </span>
+              )}
+            </div>
+
+            <HubSpokeGraph
+              mission={shown}
+              selectedWorkerId={liveSelectedWorker?.id || null}
+              onSelectWorker={(w) => setSelectedWorker(w)}
+              onNudge={doNudge}
+              onAction={doAction}
+              busy={busy}
+            />
+          </Panel>
+
+          {/* Decision Feed */}
+          <Panel className="msn-feed-card">
+            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-semibold">
+                <Activity size={13} strokeWidth={1.75} className="text-accent" /> Supervisor Decision Feed
+              </div>
+              <span className="mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>
+            </div>
+            <div className="msn-feed scroll-thin">
+              {(shown.decisions || []).length === 0 ? (
+                <div className="mono text-[11px] text-white/40 py-4 text-center">Waiting for first supervisor cycle…</div>
+              ) : [...(shown.decisions || [])].reverse().map((d, i) => (
+                <div key={i} className="msn-feed-item">
+                  <div className="flex items-center justify-between gap-2 mono text-[10px] text-white/50">
+                    <span className="text-accent font-semibold">Cycle {d.cycle} · {d.action}</span>
+                    <span>{d.at ? new Date(d.at).toLocaleTimeString("en-GB", { hour12: false }) : ""}</span>
+                  </div>
+                  <div className="text-[12px] text-white/85 mt-0.5">{d.summary}</div>
+                  {d.reason && <div className="mono text-[10px] text-white/45 mt-0.5">{d.reason}</div>}
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {liveSelectedWorker && (
+        <Drawer
+          open
+          onOpenChange={(o) => { if (!o) setSelectedWorker(null); }}
+          title={liveSelectedWorker.title}
+          label="Worker details"
+          container={container}
+        >
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant={workerVisualStatus(liveSelectedWorker.status) === "running" ? "running" : workerVisualStatus(liveSelectedWorker.status) === "succeeded" ? "idle" : workerVisualStatus(liveSelectedWorker.status) === "failed" ? "error" : "stuck"} dot>
+                {liveSelectedWorker.status}
+              </Badge>
+              <span className="pb-chip mono">{liveSelectedWorker.role}</span>
+              <span className="pb-chip mono">iter #{liveSelectedWorker.iteration || 1}</span>
+              <span className="pb-chip mono">{fmtSecs(liveSelectedWorker.elapsedSec || 0)}</span>
+              <span className="pb-chip mono">{fmtUsd(liveSelectedWorker.costUsd || 0)}</span>
+            </div>
+            <div className="mono text-[11px] text-white/55">
+              Agent: <span className="text-white/85">{liveSelectedWorker.agentName || "worker"}</span>
+              {liveSelectedWorker.issueIdentifier ? " · " + liveSelectedWorker.issueIdentifier : ""}
+            </div>
+            {liveSelectedWorker.error && (
+              <div className="p-2.5 rounded-md bg-red-500/10 border border-red-500/30 mono text-[11px] text-red-300">
+                {liveSelectedWorker.error}
+              </div>
+            )}
+            <div>
+              <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Worker Output / Logs</div>
+              <pre className="msn-worker-log scroll-thin mono text-[11px] whitespace-pre-wrap break-words">
+                {liveSelectedWorker.output || "(no output yet)"}
+              </pre>
+            </div>
+          </div>
+        </Drawer>
+      )}
+
+      {newOpen && (
+        <NewMissionModal
+          agents={agents}
+          onClose={() => setNewOpen(false)}
+          onCreated={(m) => {
+            setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);
+            setSelectedId(m.id);
+          }}
+        />
+      )}
+    </div>
+  );
+}

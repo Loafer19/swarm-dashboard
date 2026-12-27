@@ -128,19 +128,21 @@ function initialScene() {
 }
 
 function readDeepLink() {
-  if (typeof window === "undefined") return { mode: null, runId: null, selected: null };
+  if (typeof window === "undefined") return { mode: null, runId: null, tab: "dag", missionId: null, selected: null };
   try {
     const sp = new URLSearchParams(window.location.search);
     const viewParam = sp.get("view");
     const runId = sp.get("run");
+    const missionId = sp.get("mission");
     const agentId = sp.get("agent");
     const issueId = sp.get("issue");
+    const isMissions = viewParam === "missions" || Boolean(missionId);
     const validMode = MODES.some((m) => m.id === viewParam) ? viewParam : null;
-    const mode = runId ? "playbooks" : validMode;
+    const mode = (runId || isMissions) ? "playbooks" : validMode;
     const selected = agentId ? { kind: "agent", id: agentId } : issueId ? { kind: "issue", id: issueId } : null;
-    return { mode, runId: runId || null, selected };
+    return { mode, runId: runId || null, tab: isMissions ? "missions" : "dag", missionId: missionId || null, selected };
   } catch {
-    return { mode: null, runId: null, selected: null };
+    return { mode: null, runId: null, tab: "dag", missionId: null, selected: null };
   }
 }
 
@@ -512,7 +514,7 @@ export default function App() {
           : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "matrix" ? <MatrixView {...props} />
           : mode === "timeline" ? <TimelineView {...props} />
-          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} />
+          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} initialMissionId={initialLink.missionId} />
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}

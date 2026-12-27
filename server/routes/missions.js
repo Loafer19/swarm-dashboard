@@ -1,0 +1,24 @@
+// Supervisor Missions REST endpoints.
+import { getActiveAdapter } from "../adapters/registry.js";
+
+const wrap = (fn) => async (req, res) => {
+  try {
+    res.json(await fn(req));
+  } catch (e) {
+    res.status(e.status || 500).json({ error: String(e.message || e) });
+  }
+};
+
+export function mountMissions(app, engine) {
+  app.get("/api/missions", wrap(() => {
+    const missions = engine.list();
+    const activeCount = missions.filter((m) => m.status === "running" || m.status === "waiting_human").length;
+    return { missions, activeCount, adapterMode: getActiveAdapter().id };
+  }));
+  app.post("/api/missions", wrap((req) => ({ ok: true, mission: engine.create(req.body || {}) })));
+  app.get("/api/missions/:id", wrap((req) => ({ mission: engine.get(req.params.id) })));
+  app.post("/api/missions/:id/approve", wrap((req) => ({ ok: true, mission: engine.approve(req.params.id, req.body?.note || "", "ui") })));
+  app.post("/api/missions/:id/reject", wrap((req) => ({ ok: true, mission: engine.reject(req.params.id, req.body?.reason || "", "ui") })));
+  app.post("/api/missions/:id/nudge", wrap((req) => ({ ok: true, mission: engine.nudge(req.params.id, req.body?.message || "", "ui") })));
+  app.post("/api/missions/:id/stop", wrap((req) => ({ ok: true, mission: engine.stop(req.params.id, "ui") })));
+}
