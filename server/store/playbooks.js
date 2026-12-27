@@ -1,10 +1,16 @@
-// Playbooks: preset + custom agent chains, run history, and the sequential execution engine.
+// Playbooks: preset + custom DAG pipelines, run history, and the execution engine.
+// Linear playbooks (steps without dependsOn) stay sequential. Steps with dependsOn run
+// in parallel when their dependencies have all succeeded, and fan-out planners can
+// spawn dynamic workers that a downstream join waits for.
 // Persisted in the data dir (/data on the Dokploy volume) as playbooks.json and playbook-runs.json.
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { pool, pc, uuid, q, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/paperclip.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { syncDemoStepLogs } from "./playbook-activity.js";
+import {
+  MAX_FANOUT, DEFAULT_FANOUT, bad, clampNum, cleanFanout, assertAcyclic, normalizeSteps, parseFanoutSpec, demoFanoutItems,
+} from "./playbook-dag.js";
 
 const PLAYBOOKS_FILE = "playbooks.json";
 const RUNS_FILE = "playbook-runs.json";
@@ -12,20 +18,33 @@ const TICK_MS = 500;
 const MAX_RUNS = 200;
 const LIVE_START_TIMEOUT_MS = Number(process.env.PLAYBOOK_START_TIMEOUT_MS || 10 * 60 * 1000);
 const LIVE_STEP_TIMEOUT_MS = Number(process.env.PLAYBOOK_STEP_TIMEOUT_MS || 3 * 60 * 60 * 1000);
-const ACTIVE_RUN = new Set(["running", "waiting_approval"]);
+const UPSTREAM_CAP = 4000;
+const ACTIVE_RUN = new Set(["running", "waiting_approval", "waiting_gate"]);
+const ACTIVE_NODE = new Set(["running", "starting"]);
+const WAITING = new Set(["waiting_gate", "waiting_approval"]);
+const SUCCESS = new Set(["succeeded", "done"]);
+const DEAD = new Set(["failed", "cancelled", "skipped", "rejected", "stopped"]);
 const PAPERCLIP_ACTIVE = new Set(["running", "queued", "starting", "scheduled"]);
 
 const uid = (p) => p + "_" + crypto.randomBytes(6).toString("hex");
 const nowIso = () => new Date().toISOString();
-const clampNum = (v, min, max, fallback) => {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-};
 
-function step(label, promptTemplate, estimatedSec, extra = {}) {
-  return { id: uid("st"), label, agentId: null, promptTemplate, requireApproval: false, estimatedSec, ...extra };
+function step(id, label, promptTemplate, estimatedSec, extra = {}) {
+  const gate = Boolean(extra.gate || extra.requireApproval);
+  return {
+    id,
+    label,
+    agentId: extra.agentId || null,
+    promptTemplate,
+    requireApproval: gate,
+    gate,
+    estimatedSec,
+    dependsOn: extra.dependsOn || [],
+    fanout: extra.fanout || null,
+  };
 }
+
+const FANOUT_HINT = "\n\nWhen you finish, emit a fenced json block naming the parallel workers (at most 6):\n```json\n{ \"fanout\": [ { \"title\": \"short slice\", \"agent\": \"role or agent name\", \"prompt\": \"what this worker should do\" } ] }\n```";
 
 export function presetPlaybooks() {
   const at = "2026-12-27T00:00:00.000Z";
@@ -38,9 +57,9 @@ export function presetPlaybooks() {
       approveBeforePush: true,
       builtin: true,
       steps: [
-        step("Planner", "You are the planner. Investigate this bug and write a short fix plan with the files to touch and how to verify it.\n\nTask:\n{{task}}", 60),
-        step("Coder", "You are the coder. Implement the fix from the plan below, add or update tests, and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan from the previous step:\n{{prev_output}}", 180),
-        step("Reviewer", "You are the reviewer. Review the fix below against the task, run the checks, and if it is good push the branch and open a pull request.\n\nTask:\n{{task}}\n\nFix summary:\n{{prev_output}}", 90),
+        step("bf-plan", "Planner", "You are the planner. Investigate this bug and write a short fix plan with the files to touch and how to verify it.\n\nTask:\n{{task}}", 60, { dependsOn: [] }),
+        step("bf-code", "Coder", "You are the coder. Implement the fix from the plan below, add or update tests, and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan from the previous step:\n{{prev_output}}", 180, { dependsOn: ["bf-plan"] }),
+        step("bf-review", "Reviewer", "You are the reviewer. Review the fix below against the task, run the checks, and if it is good push the branch and open a pull request.\n\nTask:\n{{task}}\n\nFix summary:\n{{prev_output}}", 90, { dependsOn: ["bf-code"] }),
       ],
       createdAt: at,
       updatedAt: at,
@@ -53,10 +72,10 @@ export function presetPlaybooks() {
       approveBeforePush: true,
       builtin: true,
       steps: [
-        step("Planner", "You are the planner. Break this feature into implementation steps and acceptance criteria.\n\nTask:\n{{task}}", 90),
-        step("Coder", "You are the coder. Implement the feature according to the plan and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan:\n{{prev_output}}", 300),
-        step("UI/UX Auditor", "You are the UI/UX auditor. Open the preview in a browser at desktop and mobile widths, check the feature against the task, fix visual issues, and report findings.\n\nTask:\n{{task}}\n\nImplementation:\n{{prev_output}}", 180),
-        step("Reviewer", "You are the reviewer. Review the code and the UI audit, and if everything is good push the branch and open a pull request.\n\nTask:\n{{task}}\n\nAudit:\n{{prev_output}}", 90),
+        step("fu-plan", "Planner", "You are the planner. Break this feature into implementation steps and acceptance criteria.\n\nTask:\n{{task}}", 90, { dependsOn: [] }),
+        step("fu-code", "Coder", "You are the coder. Implement the feature according to the plan and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan:\n{{prev_output}}", 300, { dependsOn: ["fu-plan"] }),
+        step("fu-ui", "UI/UX Auditor", "You are the UI/UX auditor. Open the preview in a browser at desktop and mobile widths, check the feature against the task, fix visual issues, and report findings.\n\nTask:\n{{task}}\n\nImplementation:\n{{prev_output}}", 180, { dependsOn: ["fu-code"] }),
+        step("fu-review", "Reviewer", "You are the reviewer. Review the code and the UI audit, and if everything is good push the branch and open a pull request.\n\nTask:\n{{task}}\n\nAudit:\n{{prev_output}}", 90, { dependsOn: ["fu-ui"] }),
       ],
       createdAt: at,
       updatedAt: at,
@@ -69,9 +88,46 @@ export function presetPlaybooks() {
       approveBeforePush: false,
       builtin: true,
       steps: [
-        step("Analyzer", "You are the analyzer. Find refactoring candidates for this scope and rank them by risk and value.\n\nTask:\n{{task}}", 60),
-        step("Refactorer", "You are the refactorer. Apply the top refactorings below without changing behavior, and commit them.\n\nTask:\n{{task}}\n\nCandidates:\n{{prev_output}}", 240),
-        step("Verifier", "You are the verifier. Run the tests and linters on the refactor, fix anything broken, and summarize the result.\n\nTask:\n{{task}}\n\nRefactor summary:\n{{prev_output}}", 120),
+        step("nr-analyze", "Analyzer", "You are the analyzer. Find refactoring candidates for this scope and rank them by risk and value.\n\nTask:\n{{task}}", 60, { dependsOn: [] }),
+        step("nr-refactor", "Refactorer", "You are the refactorer. Apply the top refactorings below without changing behavior, and commit them.\n\nTask:\n{{task}}\n\nCandidates:\n{{prev_output}}", 240, { dependsOn: ["nr-analyze"] }),
+        step("nr-verify", "Verifier", "You are the verifier. Run the tests and linters on the refactor, fix anything broken, and summarize the result.\n\nTask:\n{{task}}\n\nRefactor summary:\n{{prev_output}}", 120, { dependsOn: ["nr-refactor"] }),
+      ],
+      createdAt: at,
+      updatedAt: at,
+    },
+    {
+      id: "pb-swarm-parallel",
+      name: "Swarm Parallel Feature",
+      description: "A planner fans out into parallel workers. Reviewer & QA joins them, then a manual gate clears the merge.",
+      budgetCapUsd: 20,
+      approveBeforePush: false,
+      builtin: true,
+      steps: [
+        step("spf-plan", "Planner", "You are the planner. Split this feature into independent slices that can land on separate branches.\n\nTask:\n{{task}}" + FANOUT_HINT, 70, {
+          dependsOn: [],
+          fanout: { enabled: true, maxWorkers: 6, defaultAgentId: null },
+        }),
+        step("spf-review", "Reviewer & QA", "You are the reviewer and QA. Read every upstream worker summary, run the checks, and write one verdict with the branches to merge.\n\nTask:\n{{task}}\n\nUpstream outputs:\n{{upstream_outputs}}", 120, { dependsOn: ["spf-plan"] }),
+        step("spf-gate", "Approve Gate", "You are preparing the merge. Summarize the review for a human approver. Do not merge until this gate is approved.\n\nTask:\n{{task}}\n\nReview:\n{{upstream_outputs}}", 40, { dependsOn: ["spf-review"], gate: true }),
+        step("spf-merge", "Merge & Wrap-up", "You are the merger. Merge the approved branches, resolve conflicts, and wrap up with a short changelog.\n\nTask:\n{{task}}\n\nApproved review:\n{{prev_output}}", 90, { dependsOn: ["spf-gate"] }),
+      ],
+      createdAt: at,
+      updatedAt: at,
+    },
+    {
+      id: "pb-parallel-audit",
+      name: "Parallel Audit & Fix",
+      description: "Scope the change, then audit backend, frontend, and security in parallel. Synthesis writes the PR plan and waits on a manual gate.",
+      budgetCapUsd: 16,
+      approveBeforePush: false,
+      builtin: true,
+      steps: [
+        step("paf-scope", "Scope & Triage", "You are the triage lead. Scope this change, list the risks, and name what backend, frontend, and security should each check.\n\nTask:\n{{task}}", 60, { dependsOn: [] }),
+        step("paf-be", "Backend Audit", "You are the backend auditor. Audit APIs, data, and tests for the scope below. Fix safe issues on your branch and summarize findings.\n\nTask:\n{{task}}\n\nScope:\n{{prev_output}}", 150, { dependsOn: ["paf-scope"] }),
+        step("paf-fe", "Frontend Audit", "You are the frontend auditor. Audit UI, states, and mobile layout for the scope below. Fix safe issues on your branch and summarize findings.\n\nTask:\n{{task}}\n\nScope:\n{{prev_output}}", 150, { dependsOn: ["paf-scope"] }),
+        step("paf-sec", "Security Check", "You are the security reviewer. Check auth, input, and secrets for the scope below. Report concrete findings.\n\nTask:\n{{task}}\n\nScope:\n{{prev_output}}", 120, { dependsOn: ["paf-scope"] }),
+        step("paf-syn", "Synthesis & PR Plan", "You are the synthesizer. Join the backend, frontend, and security audits into one PR plan with owners and a test list.\n\nTask:\n{{task}}\n\nAudits:\n{{upstream_outputs}}", 90, { dependsOn: ["paf-be", "paf-fe", "paf-sec"] }),
+        step("paf-gate", "Manual Gate", "You are holding the PR plan for a human. Restate the plan and wait for approval before anyone merges.\n\nTask:\n{{task}}\n\nPlan:\n{{upstream_outputs}}", 30, { dependsOn: ["paf-syn"], gate: true }),
       ],
       createdAt: at,
       updatedAt: at,
@@ -79,55 +135,61 @@ export function presetPlaybooks() {
   ];
 }
 
-function bad(message, status = 400) {
-  const e = new Error(message);
-  e.status = status;
-  return e;
-}
-
-function cleanSteps(raw, prevSteps = []) {
-  if (!Array.isArray(raw) || !raw.length) throw bad("at least one step is required");
-  if (raw.length > 12) throw bad("at most 12 steps");
-  return raw.map((s, i) => {
-    const label = String(s?.label || "").trim().slice(0, 60);
-    if (!label) throw bad("step " + (i + 1) + " needs a label");
-    const id = s?.id && prevSteps.some((p) => p.id === s.id) ? String(s.id) : uid("st");
-    return {
-      id,
-      label,
-      agentId: s?.agentId ? String(s.agentId).slice(0, 80) : null,
-      promptTemplate: String(s?.promptTemplate ?? "{{task}}").slice(0, 6000),
-      requireApproval: Boolean(s?.requireApproval),
-      estimatedSec: Math.round(clampNum(s?.estimatedSec, 5, 86400, 120)),
-    };
-  });
-}
-
 function cleanPlaybook(body, prev = null) {
   const name = body.name != null ? String(body.name).trim().slice(0, 80) : prev?.name;
   if (!name) throw bad("name is required");
-  const out = {
+  return {
     name,
     description: body.description != null ? String(body.description).trim().slice(0, 400) : (prev?.description || ""),
     budgetCapUsd: Math.round(clampNum(body.budgetCapUsd, 0, 100000, prev?.budgetCapUsd ?? 10) * 100) / 100,
     approveBeforePush: body.approveBeforePush != null ? Boolean(body.approveBeforePush) : Boolean(prev?.approveBeforePush),
-    steps: body.steps != null ? cleanSteps(body.steps, prev?.steps || []) : (prev?.steps || cleanSteps([{ label: "Step 1" }])),
+    steps: body.steps != null ? normalizeSteps(body.steps) : (prev?.steps || normalizeSteps([{ label: "Step 1" }])),
   };
-  return out;
 }
 
-export function renderPrompt(template, task, prevOutput) {
-  return String(template || "{{task}}")
+// Fill ids, gates, and sequential dependsOn on playbooks saved before the DAG scheduler.
+function migratePlaybook(p) {
+  let changed = false;
+  const steps = (p.steps || []).map((s, i) => {
+    const id = s.id || ("step-" + (i + 1));
+    if (!s.id) changed = true;
+    const gate = Boolean(s.gate || s.requireApproval);
+    if (Boolean(s.gate) !== gate || Boolean(s.requireApproval) !== gate) changed = true;
+    const fanout = cleanFanout(s.fanout);
+    const prevFan = s.fanout?.enabled ? { enabled: true, maxWorkers: s.fanout.maxWorkers, defaultAgentId: s.fanout.defaultAgentId || null } : null;
+    if ((prevFan || fanout) && JSON.stringify(prevFan) !== JSON.stringify(fanout)) changed = true;
+    return { ...s, id, gate, requireApproval: gate, fanout };
+  });
+  steps.forEach((s, i) => {
+    if (s.dependsOn == null) {
+      s.dependsOn = i === 0 ? [] : [steps[i - 1].id];
+      changed = true;
+    }
+  });
+  return { playbook: { ...p, steps }, changed };
+}
+
+export function renderPrompt(template, task, prevOutput, upstream) {
+  const prev = prevOutput || "(no previous output)";
+  const up = upstream || prev;
+  let out = String(template || "{{task}}")
     .replaceAll("{{task}}", task || "")
-    .replaceAll("{{prev_output}}", prevOutput || "(no previous output)");
+    .replaceAll("{{prev_output}}", prev)
+    .replaceAll("{{upstream_outputs}}", up);
+  const src = String(template || "");
+  if (upstream && !src.includes("{{upstream_outputs}}") && !src.includes("{{prev_output}}")) {
+    out += "\n\n---\nUpstream outputs:\n" + upstream;
+  }
+  return out.slice(0, 7000);
 }
 
 // Role keywords used to auto-match a step label to an agent when no agent is chosen.
 const ROLE_HINTS = [
-  [/plan|analy|research/i, /pm|planner|research|analyst|ceo|product|manager/i],
-  [/ui|ux|design|audit/i, /design|ui|ux/i],
-  [/review|verif|qa|test/i, /review|qa|test/i],
-  [/code|refactor|implement|engineer|deploy|build/i, /engineer|develop|coder|implement/i],
+  [/plan|analy|research|scope|triage/i, /pm|planner|research|analyst|ceo|product|manager/i],
+  [/ui|ux|design|frontend|front-end/i, /design|ui|ux|front/i],
+  [/secur/i, /secur/i],
+  [/review|verif|qa|test|synth/i, /review|qa|test/i],
+  [/code|refactor|implement|engineer|deploy|build|backend|back-end|merge|worker/i, /engineer|develop|coder|implement|backend/i],
   [/ops|deploy/i, /ops|devops/i],
 ];
 
@@ -149,6 +211,28 @@ export function matchAgent(agents, stepDef) {
   return list.find((a) => a.status === "idle") || list[0];
 }
 
+export function matchFanoutAgent(agents, item, fanout) {
+  const list = (agents || []).filter((a) => a.rawStatus !== "terminated");
+  const hint = String(item?.agent || "").trim();
+  const hintL = hint.toLowerCase();
+  if (hint && list.length) {
+    const exact = list.find((a) => a.id === hint
+      || String(a.name || "").toLowerCase() === hintL
+      || String(a.role || "").toLowerCase() === hintL
+      || String(a.title || "").toLowerCase() === hintL);
+    if (exact) return exact;
+    const fuzzy = list.find((a) => String(a.name || "").toLowerCase().includes(hintL)
+      || String(a.role || "").toLowerCase().includes(hintL)
+      || String(a.title || "").toLowerCase().includes(hintL));
+    if (fuzzy) return fuzzy;
+  }
+  if (fanout?.defaultAgentId) {
+    const chosen = list.find((a) => a.id === fanout.defaultAgentId);
+    if (chosen) return chosen;
+  }
+  return matchAgent(list, { agentId: null, label: item?.title || "Coder" });
+}
+
 export function createPlaybooks({ memory, refresh }) {
   let playbooks = null;
   let runs = null;
@@ -168,9 +252,12 @@ export function createPlaybooks({ memory, refresh }) {
     if (playbooks) return playbooks;
     const raw = readJson(PLAYBOOKS_FILE, null);
     if (raw && Array.isArray(raw.playbooks)) {
-      playbooks = raw.playbooks;
-      // Make sure presets exist (e.g. after an upgrade) without overwriting edits.
       let changed = false;
+      playbooks = raw.playbooks.map((p) => {
+        const migrated = migratePlaybook(p);
+        if (migrated.changed) changed = true;
+        return migrated.playbook;
+      });
       for (const p of presetPlaybooks()) {
         if (!playbooks.some((x) => x.id === p.id) && !(raw.removedBuiltins || []).includes(p.id)) { playbooks.push(p); changed = true; }
       }
@@ -186,19 +273,30 @@ export function createPlaybooks({ memory, refresh }) {
     writeJson(PLAYBOOKS_FILE, { version: 1, playbooks: playbooks || [] });
   }
 
+  function hydrateRun(run) {
+    if (!run || !Array.isArray(run.steps)) return run;
+    run.steps.forEach((s, i) => {
+      if (!s.id) s.id = s.stepId || ("step-" + (i + 1));
+      if (!s.stepId) s.stepId = s.id;
+    });
+    run.steps.forEach((s, i) => {
+      if (s.dependsOn == null) s.dependsOn = i === 0 ? [] : [run.steps[i - 1].id];
+    });
+    if (ACTIVE_RUN.has(run.status)) {
+      for (const s of run.steps) {
+        if (s.status === "done") s.status = "succeeded";
+        else if (s.status === "waiting_approval") s.status = "waiting_gate";
+        else if (s.status === "rejected" || s.status === "stopped") s.status = "cancelled";
+      }
+    }
+    return run;
+  }
+
   function loadRuns() {
     if (runs) return runs;
     const raw = readJson(RUNS_FILE, null);
     runs = raw && Array.isArray(raw.runs) ? raw.runs : [];
-    // Resume: a restart loses in-memory timers, but persisted runs keep their state.
-    for (const r of runs) {
-      if (r.status === "running") {
-        const s = r.steps[r.currentStepIndex];
-        if (s && s.status === "running" && r.mode === "demo" && s.simStartedAt) {
-          // keep going; tick continues from simStartedAt
-        }
-      }
-    }
+    for (const r of runs) hydrateRun(r);
     return runs;
   }
 
@@ -217,13 +315,12 @@ export function createPlaybooks({ memory, refresh }) {
     lastPersist = Date.now();
   }
 
-  // ---------- derived progress ----------
   function historyAvgSec(playbookId, stepId, label) {
     const vals = [];
     for (const r of loadRuns()) {
-      if (r.mode === "demo") continue; // demo durations are compressed; don't skew real estimates
+      if (r.mode === "demo") continue;
       for (const s of r.steps) {
-        if (s.status !== "done" || !s.durationSec) continue;
+        if (!SUCCESS.has(s.status) || !s.durationSec) continue;
         if ((r.playbookId === playbookId && s.stepId === stepId) || s.label === label) vals.push(s.durationSec);
       }
     }
@@ -250,8 +347,8 @@ export function createPlaybooks({ memory, refresh }) {
     let eta = 0;
     run.steps.forEach((s, i) => {
       const w = weights[i];
-      if (s.status === "done") { doneW += w; return; }
-      if (s.status === "running") {
+      if (SUCCESS.has(s.status)) { doneW += w; return; }
+      if (ACTIVE_NODE.has(s.status)) {
         const el = stepElapsedSec(s, now);
         let frac;
         if (run.mode === "demo" && s.simDurationSec) frac = Math.min(0.97, (s.simElapsedSec || 0) / s.simDurationSec);
@@ -260,7 +357,7 @@ export function createPlaybooks({ memory, refresh }) {
         eta += run.mode === "demo" ? Math.max(0, w * (1 - frac)) : Math.max(w * 0.05, w - el);
         return;
       }
-      if (["pending", "waiting_approval", "starting"].includes(s.status)) eta += w;
+      if (s.status === "pending" || WAITING.has(s.status)) eta += w;
     });
     const terminal = !ACTIVE_RUN.has(run.status);
     let progressPct = Math.round((doneW / totalW) * 100);
@@ -283,7 +380,6 @@ export function createPlaybooks({ memory, refresh }) {
     };
   }
 
-  // ---------- notifications ----------
   function broadcast(run) {
     try { memory.sendAll({ type: "playbook_run", run: decorate(run) }); } catch {}
   }
@@ -301,8 +397,9 @@ export function createPlaybooks({ memory, refresh }) {
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const usd = (n) => "$" + Number(n || 0).toFixed(2);
 
-  function gateMessage(run, s, idx) {
+  function gateMessage(run, s) {
     const d = decorate(run);
+    const idx = run.steps.indexOf(s);
     return "<b>PLAYBOOK GATE</b> · " + esc(run.playbookName)
       + "\n" + esc(run.task).slice(0, 300)
       + "\nStep " + (idx + 1) + "/" + run.steps.length + " · <b>" + esc(s.label) + "</b> is waiting for your approval"
@@ -310,7 +407,6 @@ export function createPlaybooks({ memory, refresh }) {
       + "\nSpent " + usd(d.costUsd) + (run.budgetCapUsd ? " / $" + Number(run.budgetCapUsd).toFixed(2) : "") + " · " + Math.round(d.tokens).toLocaleString("en-US") + " tokens";
   }
 
-  // ---------- engine ----------
   function ensureTimer() {
     if (timer) return;
     timer = setInterval(() => { tick().catch((e) => console.warn("playbooks tick: " + (e.message || e))); }, TICK_MS);
@@ -324,27 +420,95 @@ export function createPlaybooks({ memory, refresh }) {
     timer = null;
   }
 
-  function currentStep(run) {
-    return run.steps[run.currentStepIndex] || null;
+  function nodeById(run, id) {
+    return run.steps.find((s) => s.id === id || s.stepId === id) || null;
+  }
+
+  function depsOf(run, s) {
+    return (s.dependsOn || []).map((id) => nodeById(run, id));
+  }
+
+  function depsSucceeded(run, s) {
+    const deps = depsOf(run, s);
+    return deps.every((d) => d && SUCCESS.has(d.status));
+  }
+
+  function isSink(run, s) {
+    return !run.steps.some((other) => other.id !== s.id && (other.dependsOn || []).includes(s.id));
+  }
+
+  function needsGate(run, s) {
+    if (s.approved) return null;
+    if (s.gate || s.requireApproval) return "manual";
+    if (run.approveBeforePush && isSink(run, s)) return "push";
+    return null;
+  }
+
+  function waitingNodes(run) {
+    return run.steps.filter((s) => WAITING.has(s.status));
+  }
+
+  function syncCursor(run) {
+    const order = ["running", "starting", "waiting_gate", "waiting_approval"];
+    for (const st of order) {
+      const i = run.steps.findIndex((s) => s.status === st);
+      if (i >= 0) { run.currentStepIndex = i; return; }
+    }
+    for (let i = run.steps.length - 1; i >= 0; i--) {
+      if (run.steps[i].status !== "pending") { run.currentStepIndex = i; return; }
+    }
+    run.currentStepIndex = 0;
+  }
+
+  function gateSnapshot(run, s) {
+    const idx = run.steps.indexOf(s);
+    return { stepIndex: idx, stepId: s.id, nodeId: s.id, reason: s.gateReason || "manual", since: s.gateSince || nowIso() };
+  }
+
+  function syncRunStatus(run) {
+    syncCursor(run);
+    const running = run.steps.some((s) => ACTIVE_NODE.has(s.status));
+    const waiting = waitingNodes(run);
+    run.gates = waiting.map((s) => gateSnapshot(run, s));
+    run.gate = run.gates[0] || null;
+    if (running) { run.status = "running"; return "running"; }
+    if (waiting.length) { run.status = "waiting_approval"; return "waiting"; }
+    return "idle";
   }
 
   function finishRun(run, status, error) {
+    if (run.finishedAt && !ACTIVE_RUN.has(run.status)) return;
+    const actives = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
     run.status = status;
     run.finishedAt = nowIso();
     if (error) run.error = String(error).slice(0, 500);
     run.gate = null;
+    run.gates = [];
     for (const s of run.steps) {
-      if (["pending", "waiting_approval"].includes(s.status)) s.status = "skipped";
-      if (["running", "starting"].includes(s.status)) {
-        s.status = status === "done" ? "done" : "stopped";
+      if (s.status === "pending" || WAITING.has(s.status)) s.status = "skipped";
+      if (ACTIVE_NODE.has(s.status)) {
+        s.status = status === "done" ? "succeeded" : "cancelled";
         s.finishedAt = s.finishedAt || nowIso();
+        s.cancelRequested = true;
       }
     }
+    for (const s of actives) cancelStepRuns(run, s);
     saveRuns();
     broadcast(run);
+    stopTimerIfIdle();
   }
 
-  // ---------- cancelling Paperclip runs behind a step ----------
+  function outcome(run) {
+    const failed = run.steps.find((s) => s.status === "failed");
+    if (failed) return ["failed", failed.label + ": " + (failed.error || "failed")];
+    const rejected = run.steps.find((s) => s.rejectedVia);
+    if (rejected) return ["rejected", "Rejected at " + rejected.label];
+    const cancelled = run.steps.find((s) => s.status === "cancelled");
+    if (cancelled) return ["failed", cancelled.label + ": " + (cancelled.error || "cancelled")];
+    return ["done", null];
+  }
+
+  // ---------- cancelling adapter runs behind a node ----------
   const CANCEL_WATCH_MS = 15 * 60 * 1000;
   const cancelledPcRuns = new Set();
 
@@ -354,8 +518,6 @@ export function createPlaybooks({ memory, refresh }) {
     pc("POST", "/heartbeat-runs/" + id + "/cancel", {}).catch(() => { cancelledPcRuns.delete(id); });
   }
 
-  // Paperclip runs that belong to this step: the resolved runId, or runs on the step's issue
-  // (or, before the issue id is known, runs of the step's agent started after dispatch).
   function matchingPcRuns(s) {
     const all = memory.state?.runs || [];
     if (memory.state?.source === "demo") return [];
@@ -371,12 +533,14 @@ export function createPlaybooks({ memory, refresh }) {
     });
   }
 
-  // Cancel whatever Paperclip run is behind step s. If the runId is not known yet, look it up,
-  // and keep watching for a late-arriving run so it gets cancelled as soon as it appears.
+  // Cancel whatever adapter run is behind node s, including a runId that arrives late.
   function cancelStepRuns(run, s) {
     if (!s) return;
+    s.cancelRequested = true;
+    if (run.mode === "demo") return;
+    run.cancelWatchUntil = Date.now() + CANCEL_WATCH_MS;
+    ensureTimer();
     if (run.mode === "local") {
-      s.cancelRequested = true;
       const local = getActiveAdapter();
       const ids = new Set();
       if (s.runId) ids.add(s.runId);
@@ -392,9 +556,6 @@ export function createPlaybooks({ memory, refresh }) {
     if (run.mode !== "paperclip") return;
     if (s.runId) cancelPcRun(s.runId);
     for (const r of matchingPcRuns(s)) if (PAPERCLIP_ACTIVE.has(r.status)) cancelPcRun(r.id);
-    s.cancelRequested = true;
-    run.cancelWatchUntil = Date.now() + CANCEL_WATCH_MS;
-    ensureTimer();
   }
 
   function sweepCancelled() {
@@ -405,120 +566,253 @@ export function createPlaybooks({ memory, refresh }) {
         if (now > run.cancelWatchUntil) { run.cancelWatchUntil = null; saveRuns(); }
         continue;
       }
-      if (run.mode !== "paperclip") continue;
       for (const s of run.steps) {
         if (!s.cancelRequested) continue;
-        for (const r of matchingPcRuns(s)) {
-          if (PAPERCLIP_ACTIVE.has(r.status)) {
-            if (!s.runId) s.runId = r.id;
-            cancelPcRun(r.id);
+        if (run.mode === "paperclip") {
+          for (const r of matchingPcRuns(s)) {
+            if (PAPERCLIP_ACTIVE.has(r.status)) {
+              if (!s.runId) s.runId = r.id;
+              cancelPcRun(r.id);
+            }
           }
-        }
+        } else if (run.mode === "local") cancelStepRuns(run, s);
       }
     }
   }
 
   function checkBudget(run) {
+    if (run.finishedAt && !ACTIVE_RUN.has(run.status)) return true;
     if (!run.budgetCapUsd || run.budgetCapUsd <= 0) return false;
     const cost = run.steps.reduce((a, s) => a + (s.costUsd || 0), 0);
     if (cost <= run.budgetCapUsd) return false;
-    const s = currentStep(run);
-    const wasActive = Boolean(s && ["running", "starting"].includes(s.status));
+    const active = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
     finishRun(run, "budget_stopped", "Budget cap " + usd(run.budgetCapUsd) + " exceeded (" + usd(cost) + ")");
-    if (wasActive) cancelStepRuns(run, s);
+    const where = active[0] || run.steps.find((s) => SUCCESS.has(s.status));
     telegram("<b>PLAYBOOK BUDGET STOP</b> · " + esc(run.playbookName) + "\n" + esc(run.task).slice(0, 300)
-      + "\nSpent " + usd(cost) + " > cap $" + Number(run.budgetCapUsd).toFixed(2) + (s ? "\nStopped at step " + esc(s.label) : ""));
+      + "\nSpent " + usd(cost) + " > cap $" + Number(run.budgetCapUsd).toFixed(2) + (where ? "\nStopped at step " + esc(where.label) : ""));
     return true;
   }
 
-  function gateNeeded(run, idx) {
-    const s = run.steps[idx];
-    if (s.requireApproval) return "manual";
-    if (run.approveBeforePush && idx === run.steps.length - 1) return "push";
-    return null;
+  function skipBlocked(run) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const s of run.steps) {
+        if (s.status !== "pending" && !WAITING.has(s.status)) continue;
+        const deps = depsOf(run, s);
+        if (deps.some((d) => !d || DEAD.has(d.status))) {
+          s.status = "skipped";
+          s.finishedAt = s.finishedAt || nowIso();
+          if (!s.error && deps.some((d) => !d)) s.error = "missing dependency";
+          changed = true;
+        }
+      }
+    }
   }
 
-  // Enter step idx: either pause on a gate or start it.
-  function enterStep(run, idx) {
-    run.currentStepIndex = idx;
-    const s = run.steps[idx];
-    const gate = s.approved ? null : gateNeeded(run, idx);
-    if (gate) {
-      s.status = "waiting_approval";
-      s.gateReason = gate;
-      run.status = "waiting_approval";
-      run.gate = { stepIndex: idx, reason: gate, since: nowIso() };
+  function upstreamText(run, node) {
+    const deps = depsOf(run, node).filter(Boolean);
+    if (!deps.length) return "";
+    const body = deps.map((d) => {
+      const bits = ["### " + (d.label || d.id)];
+      if (d.agentName) bits.push("Agent: " + d.agentName);
+      if (d.branch) bits.push("Branch: " + d.branch);
+      if (d.worktreePath) bits.push("Worktree: " + d.worktreePath);
+      bits.push(d.output || "(no output)");
+      return bits.join("\n");
+    }).join("\n\n");
+    return body.length > UPSTREAM_CAP ? body.slice(0, UPSTREAM_CAP) + "\n…" : body;
+  }
+
+  function prevOutput(run, node) {
+    const deps = depsOf(run, node).filter(Boolean);
+    if (!deps.length) return "";
+    if (deps.length > 1) return upstreamText(run, node);
+    let cur = deps[0];
+    const seen = new Set();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.output) return cur.output;
+      const parent = depsOf(run, cur).filter(Boolean);
+      cur = parent.length === 1 ? parent[0] : null;
+    }
+    return deps[0].output || "";
+  }
+
+  function armGate(run, s, reason) {
+    s.status = "waiting_gate";
+    s.gateReason = reason;
+    s.gateSince = s.gateSince || nowIso();
+    const idx = Math.max(0, run.steps.indexOf(s));
+    const key = run.id + ":" + s.id;
+    telegram(gateMessage(run, s), [[
+      { text: "Approve", callback_data: "pb:approve:" + key },
+      { text: "Reject", callback_data: "pb:reject:" + key },
+    ]]);
+    void idx;
+  }
+
+  function launchReady(run) {
+    const ready = run.steps.filter((s) => s.status === "pending" && depsSucceeded(run, s));
+    for (const s of ready) {
+      if (run.finishedAt) return;
+      const gate = needsGate(run, s);
+      if (gate) armGate(run, s, gate);
+      else startNode(run, s);
+    }
+  }
+
+  function pump(run) {
+    if (run._pumping || (run.finishedAt && !ACTIVE_RUN.has(run.status))) return;
+    run._pumping = true;
+    try {
+      if (run.finishedAt) return;
+      skipBlocked(run);
+      if (checkBudget(run)) return;
+      launchReady(run);
+      const phase = syncRunStatus(run);
+      if (phase === "idle") {
+        const [st, err] = outcome(run);
+        finishRun(run, st, err);
+        return;
+      }
       saveRuns();
       broadcast(run);
-      telegram(gateMessage(run, s, idx), [[
-        { text: "Approve", callback_data: "pb:approve:" + run.id },
-        { text: "Reject", callback_data: "pb:reject:" + run.id },
-      ]]);
-      return;
+      ensureTimer();
+    } finally {
+      run._pumping = false;
     }
-    startStep(run, idx);
   }
 
-  function prevOutput(run, idx) {
-    for (let i = idx - 1; i >= 0; i--) if (run.steps[i].output) return run.steps[i].output;
-    return "";
+  function failNode(run, s, error) {
+    if (run.finishedAt && !ACTIVE_RUN.has(run.status)) return;
+    s.status = "failed";
+    s.error = String(error || "failed").slice(0, 300);
+    s.finishedAt = nowIso();
+    pump(run);
   }
 
-  function startStep(run, idx) {
-    const s = run.steps[idx];
+  function fanoutItemsFor(run, planner) {
+    const cap = Math.min(MAX_FANOUT, Math.max(1, Math.round(Number(planner.fanout?.maxWorkers) || DEFAULT_FANOUT)));
+    let items = parseFanoutSpec(planner.output);
+    if ((!items || !items.length) && run.mode === "demo") items = demoFanoutItems(run.task, cap);
+    if (!items || !items.length) return [];
+    return items.slice(0, cap);
+  }
+
+  function makeChild(run, planner, item, n) {
+    const agents = memory.state?.agents || [];
+    const agent = matchFanoutAgent(agents, item, planner.fanout);
+    const id = planner.id + "__w" + n;
+    return {
+      id,
+      stepId: id,
+      parentStepId: planner.id,
+      isDynamic: true,
+      label: String(item.title || ("Worker " + n)).slice(0, 60),
+      agentId: agent?.id || null,
+      agentName: agent?.name || null,
+      promptTemplate: item.prompt || item.title || "{{task}}",
+      requireApproval: false,
+      gate: false,
+      dependsOn: [planner.id],
+      fanout: null,
+      estimatedSec: planner.estimatedSec || 120,
+      expectedSec: planner.estimatedSec || 120,
+      status: "pending",
+      tokens: 0,
+      costUsd: 0,
+      output: "",
+      branch: null,
+      worktreePath: null,
+    };
+  }
+
+  function rewireJoins(run, plannerId, childIds) {
+    if (!childIds.length) return;
+    for (const s of run.steps) {
+      if (s.id === plannerId || childIds.includes(s.id)) continue;
+      if (!(s.dependsOn || []).includes(plannerId)) continue;
+      const next = [];
+      for (const d of s.dependsOn) {
+        if (d === plannerId) next.push(...childIds);
+        else next.push(d);
+      }
+      s.dependsOn = [...new Set(next)];
+    }
+  }
+
+  function materializeFanout(run, planner) {
+    if (!planner?.fanout?.enabled || planner.fanoutSpawned) return [];
+    planner.fanoutSpawned = true;
+    const items = fanoutItemsFor(run, planner);
+    if (!items.length) {
+      planner.note = "Fan-out produced no child tasks";
+      return [];
+    }
+    const children = items.map((item, i) => makeChild(run, planner, item, i + 1));
+    const at = Math.max(0, run.steps.findIndex((s) => s.id === planner.id));
+    run.steps.splice(at + 1, 0, ...children);
+    rewireJoins(run, planner.id, children.map((c) => c.id));
+    return children;
+  }
+
+  function demoDuration(estimatedSec) {
+    const base = 6 + Math.min(8, (estimatedSec || 60) / 40) + Math.random() * 2;
+    const scale = Number(process.env.PLAYBOOK_DEMO_SCALE || 1);
+    const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    return Math.max(0.05, Math.round(base * s * 100) / 100);
+  }
+
+  function startNode(run, s) {
     run.status = "running";
-    run.gate = null;
-    s.prompt = renderPrompt(s.promptTemplate, run.task, prevOutput(run, idx));
+    const upstream = upstreamText(run, s);
+    const prev = prevOutput(run, s);
+    s.prompt = renderPrompt(s.promptTemplate, run.task, prev, upstream);
     s.startedAt = nowIso();
     const agents = memory.state?.agents || [];
     const agent = matchAgent(agents, s);
-    s.agentId = agent?.id || s.agentId || null;
-    s.agentName = agent?.name || null;
+    if (!s.isDynamic || !s.agentId) {
+      s.agentId = agent?.id || s.agentId || null;
+      s.agentName = agent?.name || s.agentName || null;
+    } else if (!s.agentName && agent?.id === s.agentId) s.agentName = agent.name;
     s.expectedSec = Math.round(historyAvgSec(run.playbookId, s.stepId, s.label) || s.estimatedSec || 60);
     if (run.mode === "local") {
       s.status = "starting";
       s.tokens = 0;
       s.costUsd = 0;
-      dispatchLocal(run, idx).catch((e) => {
-        s.status = "failed";
-        s.error = String(e.message || e).slice(0, 300);
-        s.finishedAt = nowIso();
-        finishRun(run, "failed", s.label + ": " + s.error);
-      });
+      dispatchLocal(run, s).catch((e) => failNode(run, s, e.message || e));
     } else if (run.mode === "demo") {
       s.status = "running";
-      // Compressed, realistic-looking simulation: a few seconds per step.
-      s.simDurationSec = Math.round((6 + Math.min(8, (s.estimatedSec || 60) / 40) + Math.random() * 2) * 10) / 10;
+      s.simDurationSec = demoDuration(s.estimatedSec);
       s.simStartedAt = Date.now();
       s.simElapsedSec = 0;
-      const base = { Planner: 9000, Analyzer: 11000, Coder: 42000, Refactorer: 38000, "UI/UX Auditor": 24000, Reviewer: 14000, Verifier: 12000 }[s.label] || 18000;
+      const base = { Planner: 9000, Analyzer: 11000, Coder: 42000, Refactorer: 38000, "UI/UX Auditor": 24000, Reviewer: 14000, Verifier: 12000, "Reviewer & QA": 16000, "Backend Audit": 18000, "Frontend Audit": 18000, "Security Check": 14000 }[s.label] || (s.isDynamic ? 16000 : 18000);
       s.simTokens = Math.round(base * (0.8 + Math.random() * 0.5));
-      const rate = 0.9 + Math.random() * 0.6; // $ per 10k tokens
+      const rate = 0.9 + Math.random() * 0.6;
       s.simCost = Math.round((s.simTokens / 10000) * rate * 100) / 100;
       s.tokens = 0;
       s.costUsd = 0;
+      const tail = s.isDynamic ? ("/" + String(s.id).split("__").pop()) : "";
+      s.branch = "playbook/" + String(run.id).slice(-6) + tail;
     } else {
       s.status = "starting";
       s.tokens = 0;
       s.costUsd = 0;
-      dispatchLive(run, idx).catch((e) => {
-        s.status = "failed";
-        s.error = String(e.message || e).slice(0, 300);
-        s.finishedAt = nowIso();
-        finishRun(run, "failed", s.label + ": " + s.error);
-      });
+      dispatchLive(run, s).catch((e) => failNode(run, s, e.message || e));
     }
+    syncCursor(run);
     saveRuns();
     broadcast(run);
     ensureTimer();
   }
 
-  async function dispatchLocal(run, idx) {
-    const s = run.steps[idx];
+  async function dispatchLocal(run, s) {
     const local = getActiveAdapter();
     if (!s.agentId) throw new Error("no agent available for step " + s.label);
     const agent = (memory.state?.agents || []).find((a) => a.id === s.agentId);
     if (agent?.rawStatus === "paused") throw new Error(s.label + ": agent is paused");
+    const idx = Math.max(0, run.steps.indexOf(s));
     const title = ("[" + run.playbookName + " · " + (idx + 1) + "/" + run.steps.length + " " + s.label + "] " + run.task).slice(0, 200);
     const description = s.prompt + "\n\n---\nPlaybook run " + run.id + " · step " + (idx + 1) + " (" + s.label + "). When done, leave a short summary for the next step.";
     const issue = await local.createTask({
@@ -546,12 +840,12 @@ export function createPlaybooks({ memory, refresh }) {
     setTimeout(() => refresh?.(true), 40);
   }
 
-  async function dispatchLive(run, idx) {
-    const s = run.steps[idx];
+  async function dispatchLive(run, s) {
     if (!PAPERCLIP_API_KEY) throw new Error("Paperclip control is not configured (PAPERCLIP_API_KEY missing)");
     const companyId = memory.state?.company?.id;
     if (!companyId || !uuid(companyId)) throw new Error("company unknown");
     if (!s.agentId || !uuid(s.agentId)) throw new Error("no agent available for step " + s.label);
+    const idx = Math.max(0, run.steps.indexOf(s));
     const title = ("[" + run.playbookName + " · " + (idx + 1) + "/" + run.steps.length + " " + s.label + "] " + run.task).slice(0, 200);
     const description = s.prompt + "\n\n---\nPlaybook run " + run.id + " · step " + (idx + 1) + " (" + s.label + "). When done, leave a comment with a short summary for the next step.";
     const issue = await pc("POST", "/companies/" + companyId + "/issues", { title, description: description.slice(0, 8000), priority: "medium", status: "todo", assigneeAgentId: s.agentId });
@@ -559,7 +853,6 @@ export function createPlaybooks({ memory, refresh }) {
     s.issueIdentifier = issue.identifier || null;
     s.dispatchedAt = nowIso();
     if (!ACTIVE_RUN.has(run.status)) {
-      // The playbook was stopped before Paperclip returned the issue: cancel whatever starts for it.
       s.cancelRequested = true;
       run.cancelWatchUntil = Date.now() + CANCEL_WATCH_MS;
       cancelStepRuns(run, s);
@@ -577,7 +870,7 @@ export function createPlaybooks({ memory, refresh }) {
     setTimeout(() => refresh?.(true), 400);
   }
 
-  async function liveOutput(run, s) {
+  async function liveOutput(s) {
     const parts = [];
     try {
       if (s.issueId && uuid(s.issueId)) {
@@ -597,13 +890,13 @@ export function createPlaybooks({ memory, refresh }) {
     return (parts.length ? parts.join("\n") : head).slice(-3000);
   }
 
-  function advance(run, idx) {
-    if (idx + 1 < run.steps.length) enterStep(run, idx + 1);
-    else finishRun(run, "done");
-  }
-
   function demoOutput(run, s) {
+    if (s.fanout?.enabled) {
+      const items = demoFanoutItems(run.task, s.fanout.maxWorkers || DEFAULT_FANOUT);
+      return "Plan ready. Spawning " + items.length + " parallel workers.\n\n```json\n" + JSON.stringify({ fanout: items }, null, 2) + "\n```";
+    }
     const t = run.task.length > 80 ? run.task.slice(0, 77) + "…" : run.task;
+    if (s.isDynamic) return s.label + " finished on branch " + (s.branch || "playbook") + ". " + s.label + " is ready for review.";
     const samples = {
       Planner: "Plan for «" + t + "»: 1) reproduce and locate the cause, 2) change the affected module, 3) add a regression test, 4) verify on the preview.",
       Analyzer: "Found 3 refactor candidates for «" + t + "»: duplicated fetch helpers, oversized view component, stale feature flag.",
@@ -611,160 +904,193 @@ export function createPlaybooks({ memory, refresh }) {
       Refactorer: "Applied 3 refactorings, no behavior change, committed locally.",
       "UI/UX Auditor": "Checked desktop 1440 and mobile 390: fixed spacing and contrast issues, no overflow remaining.",
       Reviewer: "Review passed: tests green, diff scoped to the task. Ready to push and open the PR.",
+      "Reviewer & QA": "Joined the worker branches. Tests green. Ready to merge after approval.",
       Verifier: "Tests and lint pass after the refactor.",
+      "Scope & Triage": "Scope for «" + t + "»: backend API, frontend layout, and a security pass on auth.",
+      "Backend Audit": "Backend audit clean aside from one validation gap, fixed on the audit branch.",
+      "Frontend Audit": "Frontend audit: fixed a 390px overflow and a contrast miss.",
+      "Security Check": "Security check: no secret leaks. Noted one missing auth check.",
+      "Synthesis & PR Plan": "PR plan: land the three audit branches, then run the full suite.",
+      "Approve Gate": "Waiting point cleared. Plan is ready to merge.",
+      "Merge & Wrap-up": "Merged the approved branches and wrote the changelog.",
+      "Manual Gate": "Audit plan is ready for a human go / no-go.",
     };
-    return samples[s.label] || s.label + " finished «" + t + "».";
+    const text = samples[s.label] || s.label + " finished «" + t + "».";
+    return s.branch ? text + "\nBranch: " + s.branch : text;
   }
 
-  function tickDemo(run) {
-    const idx = run.currentStepIndex;
-    const s = run.steps[idx];
-    if (!s || s.status !== "running") return;
+  function onNodeSucceeded(run, s) {
+    if (checkBudget(run)) return;
+    const kids = materializeFanout(run, s);
+    if (kids.length) broadcast(run);
+    pump(run);
+  }
+
+  function advanceDemo(run, s) {
+    if (s.status !== "running") return "skip";
     const el = (Date.now() - s.simStartedAt) / 1000;
     s.simElapsedSec = Math.min(s.simDurationSec, el);
-    const frac = Math.min(1, el / s.simDurationSec);
-    // Ease the counters so they tick up smoothly.
+    const frac = Math.min(1, el / Math.max(0.05, s.simDurationSec));
     s.tokens = Math.round(s.simTokens * frac);
     s.costUsd = Math.round(s.simCost * frac * 10000) / 10000;
-    if (checkBudget(run)) return;
     if (frac >= 1) {
-      s.status = "done";
+      s.status = "succeeded";
       s.finishedAt = nowIso();
       s.durationSec = Math.round(stepElapsedSec(s, Date.now()) * 10) / 10;
       s.tokens = s.simTokens;
       s.costUsd = s.simCost;
       s.output = demoOutput(run, s);
-      if (checkBudget(run)) return;
-      advance(run, idx);
-      return;
+      return "done";
     }
-    broadcast(run);
-    if (Date.now() - lastPersist > 5000) saveRuns();
+    if (checkBudget(run)) return "budget";
+    return "progress";
   }
 
-  async function tickLive(run) {
-    const idx = run.currentStepIndex;
-    const s = run.steps[idx];
-    if (!s || !["running", "starting"].includes(s.status)) return;
-    if (!memory.state || memory.state.source === "demo") return;
-    const runsAll = memory.state.runs || [];
-    let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
-    if (!pr && s.issueId) {
-      const since = new Date(s.dispatchedAt || s.startedAt).getTime() - 5000;
-      const cands = runsAll.filter((r) => r.issueId === s.issueId && new Date(r.createdAt || r.startedAt || 0).getTime() >= since);
-      pr = cands.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] || null;
-      if (pr) { s.runId = pr.id; if (pr.agentId && pr.agentId !== s.agentId) { s.agentId = pr.agentId; s.agentName = memory.state.agents?.find((a) => a.id === pr.agentId)?.name || s.agentName; } }
+  function tickDemo(run) {
+    const running = run.steps.filter((s) => s.status === "running");
+    const finished = [];
+    let progress = false;
+    for (const s of running) {
+      const result = advanceDemo(run, s);
+      if (result === "budget") return;
+      if (result === "done") finished.push(s);
+      if (result === "progress") progress = true;
     }
-    if (pr) {
-      s.tokens = (pr.inputTokens || 0) + (pr.outputTokens || 0);
-      s.costUsd = Math.round(Number(pr.costCents || 0)) / 100;
-      if (s.status === "starting") s.status = "running";
-    }
-    if (checkBudget(run)) return;
-    const age = Date.now() - new Date(s.startedAt).getTime();
-    if (!pr) {
-      // Maybe the agent already finished the issue without a run visible in the 24h window.
-      const issue = (memory.state.issues || []).find((i) => i.id === s.issueId);
-      if (issue && ["done", "in_review"].includes(issue.status) && age > 15000) {
-        s.status = "done";
-        s.finishedAt = nowIso();
-        s.output = await liveOutput(run, s);
-        advance(run, idx);
-        return;
-      }
-      if (age > LIVE_START_TIMEOUT_MS) {
-        s.status = "failed";
-        s.error = "agent did not start a run in time";
-        s.finishedAt = nowIso();
-        finishRun(run, "failed", s.label + ": " + s.error);
-      } else broadcast(run);
-      return;
-    }
-    if (PAPERCLIP_ACTIVE.has(pr.status)) {
-      if (age > LIVE_STEP_TIMEOUT_MS) {
-        pc("POST", "/heartbeat-runs/" + pr.id + "/cancel", {}).catch(() => {});
-        s.status = "failed";
-        s.error = "step timed out";
-        s.finishedAt = nowIso();
-        finishRun(run, "timed_out", s.label + " timed out");
-        return;
-      }
+    for (const s of finished) onNodeSucceeded(run, s);
+    if (!finished.length && progress) {
       broadcast(run);
-      return;
+      if (Date.now() - lastPersist > 5000) saveRuns();
     }
+  }
+
+  function adoptAdapterRun(s, pr) {
+    s.tokens = (pr.inputTokens || 0) + (pr.outputTokens || 0);
+    s.costUsd = Math.round(Number(pr.costCents || 0)) / 100;
+    if (pr.branch) s.branch = pr.branch;
+    if (pr.worktreePath) s.worktreePath = pr.worktreePath;
+    if (s.status === "starting") s.status = "running";
+  }
+
+  async function settleAdapterNode(run, s, pr, output) {
     s.finishedAt = pr.finishedAt || nowIso();
     s.durationSec = Math.round(stepElapsedSec(s, Date.now()) * 10) / 10;
+    if (pr.branch) s.branch = pr.branch;
+    if (pr.worktreePath) s.worktreePath = pr.worktreePath;
     if (pr.status === "succeeded" || pr.status === "completed") {
-      s.status = "done";
-      s.output = await liveOutput(run, s);
-      if (checkBudget(run)) return;
-      advance(run, idx);
+      s.status = "succeeded";
+      s.output = output;
+      onNodeSucceeded(run, s);
     } else {
       s.status = "failed";
       s.error = pr.error || ("run " + pr.status);
-      finishRun(run, pr.status === "cancelled" ? "stopped" : "failed", s.label + ": " + s.error);
+      if (pr.status === "cancelled") {
+        s.status = "cancelled";
+        pump(run);
+      } else failNode(run, s, s.error);
+    }
+  }
+
+  async function tickLive(run) {
+    if (!memory.state || memory.state.source === "demo") return;
+    const active = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
+    for (const s of active) {
+      if (run.finishedAt || !ACTIVE_RUN.has(run.status)) return;
+      const runsAll = memory.state.runs || [];
+      let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
+      if (!pr && s.issueId) {
+        const since = new Date(s.dispatchedAt || s.startedAt).getTime() - 5000;
+        const cands = runsAll.filter((r) => r.issueId === s.issueId && new Date(r.createdAt || r.startedAt || 0).getTime() >= since);
+        pr = cands.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] || null;
+        if (pr) {
+          s.runId = pr.id;
+          if (pr.agentId && pr.agentId !== s.agentId) {
+            s.agentId = pr.agentId;
+            s.agentName = memory.state.agents?.find((a) => a.id === pr.agentId)?.name || s.agentName;
+          }
+        }
+      }
+      if (pr) adoptAdapterRun(s, pr);
+      if (checkBudget(run)) return;
+      const age = Date.now() - new Date(s.startedAt).getTime();
+      if (!pr) {
+        const issue = (memory.state.issues || []).find((i) => i.id === s.issueId);
+        if (issue && ["done", "in_review"].includes(issue.status) && age > 15000) {
+          s.status = "succeeded";
+          s.finishedAt = nowIso();
+          s.output = await liveOutput(s);
+          onNodeSucceeded(run, s);
+          continue;
+        }
+        if (age > LIVE_START_TIMEOUT_MS) {
+          failNode(run, s, "agent did not start a run in time");
+          return;
+        }
+        continue;
+      }
+      if (PAPERCLIP_ACTIVE.has(pr.status)) {
+        if (age > LIVE_STEP_TIMEOUT_MS) {
+          pc("POST", "/heartbeat-runs/" + pr.id + "/cancel", {}).catch(() => {});
+          s.status = "failed";
+          s.error = "step timed out";
+          s.finishedAt = nowIso();
+          finishRun(run, "timed_out", s.label + " timed out");
+          return;
+        }
+        continue;
+      }
+      await settleAdapterNode(run, s, pr, await liveOutput(s));
+    }
+    if (ACTIVE_RUN.has(run.status)) {
+      broadcast(run);
+      if (Date.now() - lastPersist > 5000) saveRuns();
     }
   }
 
   async function tickLocal(run) {
-    const idx = run.currentStepIndex;
-    const s = run.steps[idx];
-    if (!s || !["running", "starting"].includes(s.status)) return;
     const local = getActiveAdapter();
-    const runsAll = local.peekRuns?.() || memory.state?.runs || [];
-    let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
-    if (!pr && s.issueId) {
-      const since = new Date(s.dispatchedAt || s.startedAt || 0).getTime() - 5000;
-      const cands = runsAll.filter((r) => r.issueId === s.issueId && new Date(r.createdAt || r.startedAt || 0).getTime() >= since);
-      pr = cands.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] || null;
-      if (pr) s.runId = pr.id;
-    }
-    if (pr) {
-      s.tokens = (pr.inputTokens || 0) + (pr.outputTokens || 0);
-      s.costUsd = Math.round(Number(pr.costCents || 0)) / 100;
-      if (s.status === "starting") s.status = "running";
-    }
-    if (checkBudget(run)) return;
-    const age = Date.now() - new Date(s.startedAt).getTime();
-    if (!pr) {
-      if (age > LIVE_START_TIMEOUT_MS) {
-        s.status = "failed";
-        s.error = "agent did not start a run in time";
-        s.finishedAt = nowIso();
-        finishRun(run, "failed", s.label + ": " + s.error);
-      } else broadcast(run);
-      return;
-    }
-    if (PAPERCLIP_ACTIVE.has(pr.status)) {
-      if (age > LIVE_STEP_TIMEOUT_MS) {
-        local.stopRun(pr.id).catch(() => {});
-        s.status = "failed";
-        s.error = "step timed out";
-        s.finishedAt = nowIso();
-        finishRun(run, "timed_out", s.label + " timed out");
-        return;
+    const active = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
+    for (const s of active) {
+      if (run.finishedAt || !ACTIVE_RUN.has(run.status)) return;
+      const runsAll = local.peekRuns?.() || memory.state?.runs || [];
+      let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
+      if (!pr && s.issueId) {
+        const since = new Date(s.dispatchedAt || s.startedAt || 0).getTime() - 5000;
+        const cands = runsAll.filter((r) => r.issueId === s.issueId && new Date(r.createdAt || r.startedAt || 0).getTime() >= since);
+        pr = cands.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] || null;
+        if (pr) s.runId = pr.id;
       }
-      broadcast(run);
-      if (Date.now() - lastPersist > 5000) saveRuns();
-      return;
-    }
-    s.finishedAt = pr.finishedAt || nowIso();
-    s.durationSec = Math.round(stepElapsedSec(s, Date.now()) * 10) / 10;
-    if (pr.status === "succeeded" || pr.status === "completed") {
-      s.status = "done";
+      if (pr) adoptAdapterRun(s, pr);
+      if (checkBudget(run)) return;
+      const age = Date.now() - new Date(s.startedAt).getTime();
+      if (!pr) {
+        if (age > LIVE_START_TIMEOUT_MS) {
+          failNode(run, s, "agent did not start a run in time");
+          return;
+        }
+        continue;
+      }
+      if (PAPERCLIP_ACTIVE.has(pr.status)) {
+        if (age > LIVE_STEP_TIMEOUT_MS) {
+          local.stopRun(pr.id).catch(() => {});
+          s.status = "failed";
+          s.error = "step timed out";
+          s.finishedAt = nowIso();
+          finishRun(run, "timed_out", s.label + " timed out");
+          return;
+        }
+        continue;
+      }
+      let output = s.label + " finished";
       try {
         const logs = await local.getRunLog(pr.id, {});
         const text = logs.map((l) => l.message).filter(Boolean).slice(-20).join("\n");
-        s.output = (text || (s.issueIdentifier ? s.issueIdentifier + " " : "") + s.label + " finished").slice(-3000);
-      } catch {
-        s.output = s.label + " finished";
-      }
-      if (checkBudget(run)) return;
-      advance(run, idx);
-    } else {
-      s.status = "failed";
-      s.error = pr.error || ("run " + pr.status);
-      finishRun(run, pr.status === "cancelled" ? "stopped" : "failed", s.label + ": " + s.error);
+        output = (text || (s.issueIdentifier ? s.issueIdentifier + " " : "") + s.label + " finished").slice(-3000);
+      } catch { /* keep the short fallback */ }
+      await settleAdapterNode(run, s, pr, output);
+    }
+    if (ACTIVE_RUN.has(run.status)) {
+      broadcast(run);
+      if (Date.now() - lastPersist > 5000) saveRuns();
     }
   }
 
@@ -785,7 +1111,6 @@ export function createPlaybooks({ memory, refresh }) {
     }
   }
 
-  // ---------- API ----------
   function list() {
     return { playbooks: loadPlaybooks(), mode: mode() };
   }
@@ -825,12 +1150,19 @@ export function createPlaybooks({ memory, refresh }) {
 
   function duplicate(id) {
     const p = get(id);
+    const idMap = new Map();
+    const steps = p.steps.map((s) => {
+      const nid = uid("st");
+      idMap.set(s.id, nid);
+      return { ...s, id: nid };
+    });
+    for (const s of steps) s.dependsOn = (s.dependsOn || []).map((d) => idMap.get(d)).filter(Boolean);
     const copy = {
       ...structuredClone(p),
       id: uid("pb"),
       name: (p.name + " copy").slice(0, 80),
       builtin: false,
-      steps: p.steps.map((s) => ({ ...s, id: uid("st") })),
+      steps,
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };
@@ -840,11 +1172,37 @@ export function createPlaybooks({ memory, refresh }) {
     return copy;
   }
 
+  function blankNode(def) {
+    return {
+      id: def.id,
+      stepId: def.id,
+      parentStepId: null,
+      isDynamic: false,
+      label: def.label,
+      agentId: def.agentId || null,
+      agentName: null,
+      promptTemplate: def.promptTemplate,
+      requireApproval: Boolean(def.requireApproval || def.gate),
+      gate: Boolean(def.requireApproval || def.gate),
+      dependsOn: [...(def.dependsOn || [])],
+      fanout: def.fanout ? { ...def.fanout } : null,
+      estimatedSec: def.estimatedSec,
+      expectedSec: def.estimatedSec,
+      status: "pending",
+      tokens: 0,
+      costUsd: 0,
+      output: "",
+      branch: null,
+      worktreePath: null,
+    };
+  }
+
   function start(id, body = {}) {
     const p = get(id);
     const task = String(body.task || "").trim();
     if (!task) throw bad("task is required");
     if (task.length > 4000) throw bad("task is too long");
+    assertAcyclic(p.steps || []);
     const cap = body.budgetCapUsd != null && body.budgetCapUsd !== "" ? Math.round(clampNum(body.budgetCapUsd, 0, 100000, p.budgetCapUsd) * 100) / 100 : p.budgetCapUsd;
     const run = {
       id: uid("pbr"),
@@ -856,86 +1214,103 @@ export function createPlaybooks({ memory, refresh }) {
       mode: mode(),
       status: "running",
       currentStepIndex: 0,
-      steps: p.steps.map((s) => ({
-        stepId: s.id,
-        label: s.label,
-        agentId: s.agentId || null,
-        agentName: null,
-        promptTemplate: s.promptTemplate,
-        requireApproval: Boolean(s.requireApproval),
-        estimatedSec: s.estimatedSec,
-        expectedSec: s.estimatedSec,
-        status: "pending",
-        tokens: 0,
-        costUsd: 0,
-        output: "",
-      })),
+      steps: p.steps.map(blankNode),
       gate: null,
+      gates: [],
       error: null,
       startedAt: nowIso(),
       finishedAt: null,
     };
     loadRuns().unshift(run);
     saveRuns();
-    enterStep(run, 0);
+    pump(run);
     return decorate(run);
   }
 
   function findRun(runId) {
     const r = loadRuns().find((x) => x.id === runId);
     if (!r) throw bad("run not found", 404);
-    return r;
+    return hydrateRun(r);
   }
 
-  function approve(runId, via = "ui") {
+  function pickWaiting(run, stepId) {
+    const waiting = waitingNodes(run);
+    if (!waiting.length) return null;
+    if (stepId) {
+      const wanted = String(stepId);
+      return waiting.find((s) => s.id === wanted || s.stepId === wanted) || null;
+    }
+    if (waiting.length === 1) return waiting[0];
+    const cursor = run.steps[run.currentStepIndex];
+    if (cursor && WAITING.has(cursor.status)) return cursor;
+    return waiting[0];
+  }
+
+  function approve(runId, via = "ui", stepId = null) {
     const run = findRun(runId);
-    if (run.status !== "waiting_approval") throw bad("run is not waiting for approval", 409);
-    const idx = run.currentStepIndex;
-    const s = run.steps[idx];
+    if (!ACTIVE_RUN.has(run.status)) throw bad("run is not waiting for approval", 409);
+    const s = pickWaiting(run, stepId);
+    if (!s) throw bad(stepId ? "that step is not waiting for approval" : "run is not waiting for approval", 409);
     s.approved = true;
     s.approvedVia = via;
     s.approvedAt = nowIso();
-    if (run.gate?.since) run.pausedSec = (run.pausedSec || 0) + (Date.now() - new Date(run.gate.since).getTime()) / 1000;
-    startStep(run, idx);
+    if (s.gateSince) {
+      const paused = (Date.now() - new Date(s.gateSince).getTime()) / 1000;
+      run.pausedSec = (run.pausedSec || 0) + paused;
+      s.pausedSec = (s.pausedSec || 0) + paused;
+    }
+    s.status = "pending";
+    pump(run);
     return decorate(run);
   }
 
-  function reject(runId, via = "ui") {
+  function reject(runId, via = "ui", stepId = null) {
     const run = findRun(runId);
-    if (run.status !== "waiting_approval") throw bad("run is not waiting for approval", 409);
-    const s = run.steps[run.currentStepIndex];
-    s.status = "rejected";
+    if (!ACTIVE_RUN.has(run.status)) throw bad("run is not waiting for approval", 409);
+    const s = pickWaiting(run, stepId);
+    if (!s) throw bad(stepId ? "that step is not waiting for approval" : "run is not waiting for approval", 409);
+    s.status = "cancelled";
     s.rejectedVia = via;
+    s.error = "Rejected";
     s.finishedAt = nowIso();
-    finishRun(run, "rejected", "Rejected at " + s.label);
+    if (!stepId) {
+      finishRun(run, "rejected", "Rejected at " + s.label);
+      return decorate(run);
+    }
+    pump(run);
     return decorate(run);
   }
 
   function stop(runId) {
     const run = findRun(runId);
     if (!ACTIVE_RUN.has(run.status)) throw bad("run is not active", 409);
-    const s = currentStep(run);
-    const wasActive = Boolean(s && ["running", "starting"].includes(s.status));
+    const active = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
+    for (const s of active) cancelStepRuns(run, s);
     finishRun(run, "stopped", "Stopped by user");
-    // Works even when the step's Paperclip runId has not been resolved yet.
-    if (wasActive) cancelStepRuns(run, s);
-    saveRuns();
     return decorate(run);
   }
 
-  // Logs + structured activity for one step of a playbook run.
+  function resolveStep(run, stepIndex) {
+    const raw = String(stepIndex);
+    if (/^\d+$/.test(raw)) {
+      const idx = Number(raw);
+      if (idx >= 0 && idx < run.steps.length) return { idx, step: run.steps[idx] };
+    }
+    const idx = run.steps.findIndex((s) => s.id === raw || s.stepId === raw);
+    if (idx >= 0) return { idx, step: run.steps[idx] };
+    throw bad("step not found", 404);
+  }
+
   async function stepLogs(runId, stepIndex) {
     const run = findRun(runId);
-    const idx = Number(stepIndex);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= run.steps.length) throw bad("step not found", 404);
-    const s = run.steps[idx];
+    const { idx, step: s } = resolveStep(run, stepIndex);
     let logs = [];
     let paperclipRun = null;
     let note = null;
     if (run.mode === "demo") {
       syncDemoStepLogs(run, s, idx);
       logs = Array.isArray(s.logs) ? s.logs : [];
-      if (!s.startedAt) note = s.status === "waiting_approval" ? "Waiting for approval before this step starts." : "This step has not started yet.";
+      if (!s.startedAt) note = WAITING.has(s.status) ? "Waiting for approval before this step starts." : "This step has not started yet.";
     } else if (run.mode === "local") {
       const local = getActiveAdapter();
       let localRunId = s.runId || null;
@@ -948,9 +1323,9 @@ export function createPlaybooks({ memory, refresh }) {
       if (localRunId) {
         logs = await local.getRunLog(localRunId, {});
         const pr = all.find((r) => r.id === localRunId);
-        paperclipRun = pr ? { id: pr.id, status: pr.status, agentId: pr.agentId, issueIdentifier: pr.issueIdentifier || s.issueIdentifier || null, inputTokens: pr.inputTokens || 0, outputTokens: pr.outputTokens || 0, costCents: pr.costCents ?? null, startedAt: pr.startedAt || null, finishedAt: pr.finishedAt || null, branch: pr.branch || null, worktreePath: pr.worktreePath || null } : { id: localRunId, status: s.status === "done" ? "succeeded" : s.status };
+        paperclipRun = pr ? { id: pr.id, status: pr.status, agentId: pr.agentId, issueIdentifier: pr.issueIdentifier || s.issueIdentifier || null, inputTokens: pr.inputTokens || 0, outputTokens: pr.outputTokens || 0, costCents: pr.costCents ?? null, startedAt: pr.startedAt || null, finishedAt: pr.finishedAt || null, branch: pr.branch || s.branch || null, worktreePath: pr.worktreePath || s.worktreePath || null } : { id: localRunId, status: SUCCESS.has(s.status) ? "succeeded" : s.status, branch: s.branch || null, worktreePath: s.worktreePath || null };
       } else if (!s.startedAt) {
-        note = s.status === "waiting_approval" ? "Waiting for approval before this step starts." : "This step has not started yet.";
+        note = WAITING.has(s.status) ? "Waiting for approval before this step starts." : "This step has not started yet.";
       } else {
         note = "Waiting for the local CLI run to appear…";
       }
@@ -965,9 +1340,9 @@ export function createPlaybooks({ memory, refresh }) {
       if (pcRunId && uuid(pcRunId)) {
         logs = await fetchLogs([pcRunId]);
         const pr = all.find((r) => r.id === pcRunId);
-        paperclipRun = pr ? { id: pr.id, status: pr.status, agentId: pr.agentId, issueIdentifier: pr.issueIdentifier || s.issueIdentifier || null, inputTokens: pr.inputTokens || 0, outputTokens: pr.outputTokens || 0, costCents: pr.costCents ?? null, startedAt: pr.startedAt || null, finishedAt: pr.finishedAt || null } : { id: pcRunId, status: s.status === "done" ? "succeeded" : s.status };
+        paperclipRun = pr ? { id: pr.id, status: pr.status, agentId: pr.agentId, issueIdentifier: pr.issueIdentifier || s.issueIdentifier || null, inputTokens: pr.inputTokens || 0, outputTokens: pr.outputTokens || 0, costCents: pr.costCents ?? null, startedAt: pr.startedAt || null, finishedAt: pr.finishedAt || null, branch: pr.branch || s.branch || null } : { id: pcRunId, status: SUCCESS.has(s.status) ? "succeeded" : s.status };
       } else if (!s.startedAt) {
-        note = s.status === "waiting_approval" ? "Waiting for approval before this step starts." : "This step has not started yet.";
+        note = WAITING.has(s.status) ? "Waiting for approval before this step starts." : "This step has not started yet.";
       } else {
         note = "Waiting for the agent's Paperclip run to appear…";
       }
@@ -975,6 +1350,8 @@ export function createPlaybooks({ memory, refresh }) {
     return {
       runId: run.id,
       stepIndex: idx,
+      stepId: s.id,
+      nodeId: s.id,
       mode: run.mode,
       step: {
         label: s.label,
@@ -984,6 +1361,8 @@ export function createPlaybooks({ memory, refresh }) {
         runId: run.mode === "demo" ? run.id + ":" + idx : (paperclipRun?.id || s.runId || null),
         issueId: s.issueId || null,
         issueIdentifier: s.issueIdentifier || null,
+        branch: s.branch || paperclipRun?.branch || null,
+        worktreePath: s.worktreePath || paperclipRun?.worktreePath || null,
         tokens: s.tokens || 0,
         costUsd: s.costUsd || 0,
         startedAt: s.startedAt || null,
@@ -996,25 +1375,34 @@ export function createPlaybooks({ memory, refresh }) {
   }
 
   function pendingGates() {
-    return loadRuns().filter((r) => r.status === "waiting_approval").map((r) => {
-      const idx = r.currentStepIndex;
-      const s = r.steps[idx] || {};
-      return {
-        id: r.id,
-        playbookId: r.playbookId,
-        playbookName: r.playbookName,
-        task: r.task,
-        stepIndex: idx,
-        stepCount: r.steps.length,
-        stepLabel: s.label || "step",
-        reason: s.gateReason || r.gate?.reason || "manual",
-        agentId: s.agentId || null,
-        agentName: s.agentName || null,
-        since: r.gate?.since || s.startedAt || r.startedAt,
-        costUsd: Math.round(r.steps.reduce((a, x) => a + (x.costUsd || 0), 0) * 10000) / 10000,
-        budgetCapUsd: r.budgetCapUsd ?? null,
-      };
-    });
+    const out = [];
+    for (const r of loadRuns()) {
+      if (!ACTIVE_RUN.has(r.status)) continue;
+      const waiting = waitingNodes(r);
+      const costUsd = Math.round(r.steps.reduce((a, x) => a + (x.costUsd || 0), 0) * 10000) / 10000;
+      waiting.forEach((s) => {
+        const idx = r.steps.indexOf(s);
+        out.push({
+          id: r.id + ":" + s.id,
+          runId: r.id,
+          playbookId: r.playbookId,
+          playbookName: r.playbookName,
+          task: r.task,
+          stepIndex: idx,
+          stepId: s.id,
+          nodeId: s.id,
+          stepCount: r.steps.length,
+          stepLabel: s.label || "step",
+          reason: s.gateReason || "manual",
+          agentId: s.agentId || null,
+          agentName: s.agentName || null,
+          since: s.gateSince || r.gate?.since || r.startedAt,
+          costUsd,
+          budgetCapUsd: r.budgetCapUsd ?? null,
+        });
+      });
+    }
+    return out;
   }
 
   function listRuns(limit = 50) {

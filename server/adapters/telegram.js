@@ -342,8 +342,14 @@ export function createTelegram({ getState, exec, playbooks }) {
       + "\n   " + esc(short(g.task, 120)) + (g.since ? " · waiting since " + esc(kyivTime(g.since)) : "");
   }
 
+  function gateKey(g) {
+    if (g.runId && (g.stepId || g.nodeId)) return g.runId + ":" + (g.stepId || g.nodeId);
+    return g.id;
+  }
+
   function gateButtons(g, label) {
-    return [btn("Approve " + label, "pb:approve:" + g.id), btn("Reject " + label, "pb:reject:" + g.id)];
+    const key = gateKey(g);
+    return [btn("Approve " + label, "pb:approve:" + key), btn("Reject " + label, "pb:reject:" + key)];
   }
 
   function openRow() {
@@ -432,8 +438,8 @@ export function createTelegram({ getState, exec, playbooks }) {
     if (!playbooks) return { text: "<b>Playbooks</b>\nPlaybooks are not available.", rows: [navRow()] };
     let runs = [];
     try { runs = playbooks.listRuns(60).runs || []; } catch { runs = []; }
-    const active = runs.filter((r) => r.status === "running" || r.status === "waiting_approval");
-    const recent = runs.filter((r) => r.status !== "running" && r.status !== "waiting_approval");
+    const active = runs.filter((r) => r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_gate");
+    const recent = runs.filter((r) => r.status !== "running" && r.status !== "waiting_approval" && r.status !== "waiting_gate");
     const ordered = [...active, ...recent];
     if (!ordered.length) return { text: "<b>Playbooks</b>\nNo playbook runs yet.", rows: [navRow()] };
     const { page, pages, start } = pageOf(pageArg, ordered.length);
@@ -448,10 +454,19 @@ export function createTelegram({ getState, exec, playbooks }) {
       lines.push("");
       lines.push((i + 1) + ". <b>" + esc(r.playbookName) + "</b> · " + esc(status));
       lines.push("   " + esc(short(r.task, 100)));
+      const waiting = (r.steps || []).filter((s) => s.status === "waiting_gate" || s.status === "waiting_approval");
+      const live = (r.steps || []).filter((s) => s.status === "running" || s.status === "starting");
       lines.push("   Step " + (idx + 1) + "/" + (r.steps?.length || 0) + (step ? " · " + esc(step.label) + (step.agentName ? " (" + esc(step.agentName) + ")" : "") : "") + " · " + Math.round(r.progressPct || 0) + "%");
+      if (live.length > 1) lines.push("   Parallel: " + esc(live.map((s) => s.label).join(", ")));
+      if (waiting.length > 1) lines.push("   Gates: " + esc(waiting.map((s) => s.label).join(", ")));
       lines.push("   $" + Number(r.costUsd || 0).toFixed(2) + (r.budgetCapUsd ? " / $" + Number(r.budgetCapUsd).toFixed(2) : "") + " · " + esc(when));
-      if (r.status === "waiting_approval") rows.push([btn("Approve " + (i + 1), "pb:approve:" + r.id), btn("Reject " + (i + 1), "pb:reject:" + r.id), btn("Stop " + (i + 1), "pb:stop:" + r.id)]);
-      else if (r.status === "running") rows.push([btn("Stop " + (i + 1) + " " + short(r.playbookName, 14), "pb:stop:" + r.id)]);
+      waiting.slice(0, 3).forEach((s) => {
+        const key = r.id + ":" + (s.id || s.stepId);
+        rows.push([btn("Approve " + short(s.label, 10), "pb:approve:" + key), btn("Reject " + short(s.label, 10), "pb:reject:" + key)]);
+      });
+      if (r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_gate") {
+        rows.push([btn("Stop " + (i + 1) + " " + short(r.playbookName, 12), "pb:stop:" + r.id)]);
+      }
     });
     const pager = pagerRow("playbooks", page, pages);
     if (pager) rows.push(pager);
@@ -588,13 +603,19 @@ export function createTelegram({ getState, exec, playbooks }) {
     try {
       if (op === "pb") {
         const decision = parts[1];
-        const runId = parts.slice(2).join(":");
+        const rest = parts.slice(2).join(":");
         if (!playbooks || !["approve", "reject", "stop"].includes(decision)) throw new Error("unknown playbook action");
-        const run = decision === "approve" ? playbooks.approve(runId, "telegram") : decision === "reject" ? playbooks.reject(runId, "telegram") : playbooks.stop(runId);
-        const step = run.steps?.[run.currentStepIndex];
+        let runId = rest;
+        let stepId = null;
+        if (decision !== "stop") {
+          const cut = rest.indexOf(":");
+          if (cut > 0) { runId = rest.slice(0, cut); stepId = rest.slice(cut + 1) || null; }
+        }
+        const run = decision === "approve" ? playbooks.approve(runId, "telegram", stepId) : decision === "reject" ? playbooks.reject(runId, "telegram", stepId) : playbooks.stop(runId);
+        const step = stepId ? (run.steps || []).find((s) => s.id === stepId || s.stepId === stepId) : run.steps?.[run.currentStepIndex];
         note = decision === "approve" ? "Approved" : decision === "reject" ? "Rejected" : "Stopped";
         detail = "<b>Playbook " + note.toLowerCase() + "</b> · " + esc(run.playbookName)
-          + (decision === "approve" && step ? " · continuing with " + esc(step.label) : " · run stopped");
+          + (decision === "approve" && step ? " · continuing with " + esc(step.label) : decision === "reject" && step ? " · rejected " + esc(step.label) : " · run stopped");
         dropButtons = true;
       } else if (op === "nav") {
         const state = getState() || {};

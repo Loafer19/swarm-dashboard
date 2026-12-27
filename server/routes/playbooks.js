@@ -22,7 +22,8 @@ export function mountPlaybooks(app, engine) {
       res.status(e.status || 500).json({ error: String(e.message || e) });
     }
   });
-  app.post("/api/playbook-runs/:runId/approve", wrap((req) => ({ ok: true, run: engine.approve(req.params.runId, "ui") })));
-  app.post("/api/playbook-runs/:runId/reject", wrap((req) => ({ ok: true, run: engine.reject(req.params.runId, "ui") })));
+  const stepOf = (req) => req.body?.stepId || req.body?.nodeId || null;
+  app.post("/api/playbook-runs/:runId/approve", wrap((req) => ({ ok: true, run: engine.approve(req.params.runId, "ui", stepOf(req)) })));
+  app.post("/api/playbook-runs/:runId/reject", wrap((req) => ({ ok: true, run: engine.reject(req.params.runId, "ui", stepOf(req)) })));
   app.post("/api/playbook-runs/:runId/stop", wrap((req) => ({ ok: true, run: engine.stop(req.params.runId) })));
 }
