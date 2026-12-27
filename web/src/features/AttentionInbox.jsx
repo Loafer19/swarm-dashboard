@@ -47,17 +47,22 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
                 </div>
               </div>
             ))}
-            {g.key === "gates" && g.items.map((gate) => (
+            {g.key === "gates" && g.items.map((gate) => {
+              const runId = gate.runId || String(gate.id || "").split(":")[0];
+              const stepId = gate.stepId || gate.nodeId || null;
+              const body = stepId ? { stepId } : {};
+              return (
               <div key={gate.id} className="bg-black/30 rounded-md px-2.5 py-2" data-playbook-gate={gate.id}>
                 <div className="text-xs text-white/85"><span className="mono text-accent/90">{gate.playbookName}</span> · step {gate.stepIndex + 1}/{gate.stepCount} {gate.stepLabel}{gate.reason === "push" ? " (approve before push)" : ""}</div>
                 <div className="text-[11px] text-white/55 truncate" title={gate.task || ""}>{gate.task}</div>
                 <div className="mono text-[10px] text-white/35 mt-0.5">waiting since {ago(gate.since)}{gate.agentName ? " · " + gate.agentName : ""} · ${Number(gate.costUsd || 0).toFixed(2)}{gate.budgetCapUsd ? " / $" + Number(gate.budgetCapUsd).toFixed(2) : ""}</div>
                 <div className="flex gap-1.5 mt-2">
-                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/playbook-runs/" + encodeURIComponent(gate.id) + "/approve")}>{busy === "approve" ? "…" : "Approve"}</Btn>
-                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/playbook-runs/" + encodeURIComponent(gate.id) + "/reject")}>{busy === "reject" ? "…" : "Reject"}</Btn>
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/playbook-runs/" + encodeURIComponent(runId) + "/approve", body)}>{busy === "approve" ? "…" : "Approve"}</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/playbook-runs/" + encodeURIComponent(runId) + "/reject", body)}>{busy === "reject" ? "…" : "Reject"}</Btn>
                 </div>
               </div>
-            ))}
+              );
+            })}
             {g.key === "approvals" && g.items.map((a) => (
               <div key={a.id} className="bg-black/30 rounded-md px-2.5 py-2">
                 <div className="text-xs text-white/85">{approvalText(a)}</div>

@@ -61,7 +61,7 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
       out.push({ id: "pb-open-" + p.id, icon: Layers, group: "Playbooks", label: "Open playbook " + p.name, hint: "Playbooks view", run: () => onMode("playbooks") });
     }
     for (const r of pbRuns) {
-      const active = ["running", "waiting_approval", "starting"].includes(r.status);
+      const active = ["running", "waiting_approval", "waiting_gate", "starting"].includes(r.status);
       out.push({ id: "pbr-" + r.id, icon: Layers, group: "Playbooks", label: (active ? "Active run · " : "Run · ") + (r.playbookName || "Playbook"), hint: (r.status || "") + (r.task ? " · " + r.task : ""), run: () => onMode("playbooks") });
       if (active) out.push({ id: "pbr-stop-" + r.id, icon: Square, group: "Playbooks", label: "Stop playbook run " + (r.playbookName || ""), hint: r.status, run: post("/api/playbook-runs/" + encodeURIComponent(r.id) + "/stop") });
     }

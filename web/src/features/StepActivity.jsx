@@ -5,27 +5,43 @@ import LiveConsole from "./LiveConsole.jsx";
 import { onWsMessage } from "../wsBus.js";
 
 const STEP_ACTIVE = new Set(["running", "starting"]);
+const STEP_QUEUED = new Set(["waiting_approval", "waiting_gate", "pending", "skipped"]);
 
 function consoleStatus(stepStatus, paperclipStatus) {
   if (paperclipStatus) return paperclipStatus;
   if (STEP_ACTIVE.has(stepStatus)) return "running";
-  if (stepStatus === "done") return "succeeded";
+  if (stepStatus === "done" || stepStatus === "succeeded") return "succeeded";
   if (stepStatus === "failed" || stepStatus === "rejected") return "failed";
-  if (stepStatus === "stopped") return "cancelled";
-  if (stepStatus === "waiting_approval" || stepStatus === "pending" || stepStatus === "skipped") return "queued";
+  if (stepStatus === "stopped" || stepStatus === "cancelled") return "cancelled";
+  if (STEP_QUEUED.has(stepStatus)) return "queued";
   return stepStatus || "queued";
 }
 
 // Inline Activity / Raw logs panel for one step of a playbook run.
 // Reuses the Agent Console's LiveConsole (ActivityStream + Results + Activity | Raw logs toggle).
-export default function StepActivity({ run, stepIndex, agents, runs }) {
-  const step = run?.steps?.[stepIndex] || null;
+function resolveStep(run, stepIndex, stepId) {
+  const steps = run?.steps || [];
+  if (stepId != null && stepId !== "") {
+    const i = steps.findIndex((s, idx) => {
+      const id = s.id || s.stepId || ("step-" + (idx + 1));
+      return id === stepId || s.stepId === stepId;
+    });
+    if (i >= 0) return { index: i, step: steps[i], ref: steps[i].id || steps[i].stepId || String(i) };
+  }
+  const i = Number(stepIndex);
+  if (Number.isInteger(i) && i >= 0 && steps[i]) return { index: i, step: steps[i], ref: steps[i].id || steps[i].stepId || String(i) };
+  return { index: -1, step: null, ref: null };
+}
+
+export default function StepActivity({ run, stepIndex, stepId, agents, runs }) {
+  const resolved = useMemo(() => resolveStep(run, stepIndex, stepId), [run, stepIndex, stepId]);
+  const step = resolved.step;
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const key = run && step ? run.id + ":" + stepIndex : null;
+  const key = run && step ? run.id + ":" + resolved.ref : null;
   const keyRef = useRef(null);
 
-  const live = Boolean(step && (STEP_ACTIVE.has(step.status) || step.status === "waiting_approval" || (run && ["running", "waiting_approval"].includes(run.status) && !step.startedAt)));
+  const live = Boolean(step && (STEP_ACTIVE.has(step.status) || step.status === "waiting_approval" || step.status === "waiting_gate" || (run && ["running", "waiting_approval", "waiting_gate"].includes(run.status) && !step.startedAt)));
   const logCount = step?.logCount;
 
   useEffect(() => {
@@ -34,7 +50,7 @@ export default function StepActivity({ run, stepIndex, agents, runs }) {
     if (keyRef.current !== key) { keyRef.current = key; setData(null); setError(null); }
     const load = async () => {
       try {
-        const d = await api("/api/playbook-runs/" + encodeURIComponent(run.id) + "/steps/" + stepIndex + "/logs");
+        const d = await api("/api/playbook-runs/" + encodeURIComponent(run.id) + "/steps/" + encodeURIComponent(resolved.ref) + "/logs");
         if (!cancelled) { setData(d); setError(null); }
       } catch (e) {
         if (!cancelled) setError(e.message);
@@ -70,7 +86,7 @@ export default function StepActivity({ run, stepIndex, agents, runs }) {
     if (!step) return null;
     if (data?.paperclipRun) return data.paperclipRun;
     return {
-      id: data?.step?.runId || (run.id + ":" + stepIndex),
+      id: data?.step?.runId || (run.id + ":" + resolved.ref),
       status: consoleStatus(step.status),
       issueIdentifier: step.issueIdentifier || null,
       inputTokens: step.tokens || 0,
@@ -79,20 +95,20 @@ export default function StepActivity({ run, stepIndex, agents, runs }) {
       startedAt: step.startedAt || null,
       finishedAt: step.finishedAt || null,
     };
-  }, [data, step, run?.id, stepIndex]);
+  }, [data, step, run?.id, resolved.ref]);
 
   if (!step) return null;
   const agentLabel = step.agentName || data?.step?.agentName || "auto agent";
 
   return (
-    <div className="pb-step-activity" data-step-activity={stepIndex}>
+    <div className="pb-step-activity" data-step-activity={resolved.ref}>
       <div className="pb-section-head pb-activity-head">
         <span className="mono text-[10px] tracking-[0.2em] text-white/60 inline-flex items-center gap-1.5 min-w-0">
           <Radio size={12} strokeWidth={1.75} className="text-accent shrink-0" />
-          <span className="truncate">STEP ACTIVITY · {stepIndex + 1}. {step.label}</span>
+          <span className="truncate">STEP ACTIVITY · {resolved.index + 1}. {step.label}</span>
         </span>
         <span className="mono text-[10px] text-white/45 truncate min-w-0">
-          {agentLabel}{step.issueIdentifier ? " · " + step.issueIdentifier : ""}{live && STEP_ACTIVE.has(step.status) ? " · live" : ""}
+          {agentLabel}{step.issueIdentifier ? " · " + step.issueIdentifier : ""}{step.branch ? " · " + step.branch : ""}{live && STEP_ACTIVE.has(step.status) ? " · live" : ""}
         </span>
       </div>
       {error && <div className="pb-error mono">{error}</div>}

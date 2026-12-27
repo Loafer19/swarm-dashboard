@@ -224,16 +224,20 @@ export default function MatrixView({ state, setSelected }) {
                 </div>
               </div>
             ))}
-            {gates.map((g) => (
-              <div key={g.id} className="bg-black/25 rounded-md px-2.5 py-2">
+            {gates.map((g) => {
+              const runId = g.runId || String(g.id || "").split(":")[0];
+              const body = (g.stepId || g.nodeId) ? { stepId: g.stepId || g.nodeId } : {};
+              return (
+              <div key={g.id} className="bg-black/25 rounded-md px-2.5 py-2" data-playbook-gate={g.id}>
                 <div className="text-xs text-white/85"><span className="mono text-accent/90">{g.playbookName}</span> · step {g.stepIndex + 1}/{g.stepCount} {g.stepLabel}</div>
                 <div className="mono text-[10px] text-white/35 mt-0.5">playbook gate · waiting since {ago(g.since)}</div>
                 <div className="flex gap-1.5 mt-2">
-                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/playbook-runs/" + encodeURIComponent(g.id) + "/approve")}>Approve</Btn>
-                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/playbook-runs/" + encodeURIComponent(g.id) + "/reject")}>Reject</Btn>
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/playbook-runs/" + encodeURIComponent(runId) + "/approve", body)}>Approve</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/playbook-runs/" + encodeURIComponent(runId) + "/reject", body)}>Reject</Btn>
                 </div>
               </div>
-            ))}
+              );
+            })}
             {approvals.length + gates.length === 0 && <div className="mono text-[11px] text-white/35">No pending approvals.</div>}
           </div>
           <div className="flex flex-wrap items-center gap-2">

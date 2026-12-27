@@ -152,7 +152,7 @@ function statusIcon(status) {
   const s = String(status || "").toLowerCase();
   if (["done", "succeeded", "completed"].includes(s)) return "🟢";
   if (["failed", "error"].includes(s)) return "🔴";
-  if (["stuck", "waiting_approval", "timed_out", "warn", "blocked"].includes(s)) return "🟡";
+  if (["stuck", "waiting_approval", "waiting_gate", "timed_out", "warn", "blocked"].includes(s)) return "🟡";
   if (["budget_stopped", "over", "rejected"].includes(s)) return "⛔";
   if (["running", "starting", "in_progress", "queued"].includes(s)) return "🔵";
   if (["paused", "stopped", "cancelled"].includes(s)) return "⏸";
@@ -163,7 +163,7 @@ function stepIcon(status) {
   const s = String(status || "").toLowerCase();
   if (["done", "succeeded", "completed"].includes(s)) return "✅";
   if (["running", "starting", "in_progress"].includes(s)) return "🔄";
-  if (s === "waiting_approval") return "🟡";
+  if (s === "waiting_approval" || s === "waiting_gate") return "🟡";
   if (s === "failed") return "❌";
   if (s === "rejected") return "⛔";
   if (["stopped", "skipped", "cancelled"].includes(s)) return "⏭";
@@ -707,18 +707,29 @@ export function createTelegram({ getState, exec, playbooks }) {
   // ---------- Playbook Live Progress & Completion Cards ----------
   function buildPlaybookCard(run, { isCompletion = false } = {}) {
     const flat = flattenSteps(run);
+    const stepsArr = Array.isArray(run.steps) ? run.steps : [];
+    const dependents = new Map();
+    for (const s of stepsArr) for (const d of s.dependsOn || []) dependents.set(d, (dependents.get(d) || 0) + 1);
     const stepLines = flat.map(({ step: s, num }) => {
       const dur = stepDurSec(s);
       const who = s.agentName ? " (" + esc(s.agentName) + ")" : "";
-      return stepIcon(s.status) + " " + esc(num) + " " + esc(s.label || "Step") + who + (dur != null ? " · " + fmtDurSec(dur) : "");
+      const tags = [];
+      if (s.isDynamic) tags.push("fan-out");
+      else if (!s.fanout && ((dependents.get(s.id || s.stepId) || 0) > 1 || (s.dependsOn || []).length > 1)) tags.push("parallel");
+      if (s.fanout) tags.push("planner");
+      return (s.isDynamic ? "   ↳ " : "") + stepIcon(s.status) + " " + esc(num) + " " + esc(s.label || "Step") + who
+        + (dur != null ? " · " + fmtDurSec(dur) : "") + (tags.length ? " · <i>" + tags.join(", ") + "</i>" : "");
     });
+    const liveNow = stepsArr.filter((s) => s.status === "running" || s.status === "starting");
+    if (liveNow.length > 1) stepLines.push("⚡ " + liveNow.length + " steps running in parallel");
     const costLine = "💰 <b>" + fmtUsd(run.costUsd) + "</b>"
       + (run.budgetCapUsd ? " / " + fmtUsd(run.budgetCapUsd) : "")
       + " · " + fmtTokens(run.tokens) + " tok";
 
     const lines = [...stepLines, costLine];
     const statusLabel = String(run.status || "running").replace(/_/g, " ").toUpperCase();
-    const isTerminal = !["running", "waiting_approval"].includes(run.status);
+    const isTerminal = !["running", "waiting_approval", "waiting_gate"].includes(run.status);
+    const waitingSteps = stepsArr.filter((s) => s.status === "waiting_gate" || s.status === "waiting_approval");
 
     let quote = "";
     if (isCompletion || isTerminal) {
@@ -733,10 +744,19 @@ export function createTelegram({ getState, exec, playbooks }) {
 
     const prUrl = (isCompletion || isTerminal) ? detectPrUrl(run) : null;
     const btnRows = [];
-    if (run.status === "waiting_approval") {
-      btnRows.push([btn("Approve", "pb:approve:" + run.id), btn("Reject", "pb:reject:" + run.id)]);
+    if (!isTerminal && (waitingSteps.length || run.status === "waiting_approval" || run.status === "waiting_gate")) {
+      if (waitingSteps.length > 1) {
+        waitingSteps.slice(0, 4).forEach((s) => {
+          const key = run.id + ":" + (s.id || s.stepId);
+          btnRows.push([btn("Approve " + short(s.label, 12), "pb:approve:" + key), btn("Reject " + short(s.label, 12), "pb:reject:" + key)]);
+        });
+      } else {
+        const only = waitingSteps[0];
+        const key = only ? run.id + ":" + (only.id || only.stepId) : run.id;
+        btnRows.push([btn("Approve", "pb:approve:" + key), btn("Reject", "pb:reject:" + key)]);
+      }
       btnRows.push([btn("Stop", "pb:stop:" + run.id), btn("Refresh", "pb:refresh:" + run.id), openBtn({ view: "playbooks", run: run.id })]);
-    } else if (run.status === "running") {
+    } else if (!isTerminal) {
       btnRows.push([btn("Stop", "pb:stop:" + run.id), btn("Refresh", "pb:refresh:" + run.id), openBtn({ view: "playbooks", run: run.id })]);
     } else {
       const linkRow = [];
@@ -877,7 +897,7 @@ export function createTelegram({ getState, exec, playbooks }) {
       ],
       footer: kyivTime(),
       buttons: [
-        [btn("Approve", "pb:approve:" + run.id), btn("Reject", "pb:reject:" + run.id), btn("Stop", "pb:stop:" + run.id)],
+        [btn("Approve", "pb:approve:" + (s && (s.id || s.stepId) ? run.id + ":" + (s.id || s.stepId) : run.id)), btn("Reject", "pb:reject:" + (s && (s.id || s.stepId) ? run.id + ":" + (s.id || s.stepId) : run.id)), btn("Stop", "pb:stop:" + run.id)],
         [openBtn({ view: "playbooks", run: run.id })],
       ],
     });
@@ -1110,8 +1130,14 @@ export function createTelegram({ getState, exec, playbooks }) {
       + "\n   " + esc(short(g.task, 120)) + (g.since ? " · waiting since " + esc(kyivTime(g.since)) : "");
   }
 
+  function gateKey(g) {
+    if (g.runId && (g.stepId || g.nodeId)) return g.runId + ":" + (g.stepId || g.nodeId);
+    return g.id;
+  }
+
   function gateButtons(g, label) {
-    return [btn("Approve " + label, "pb:approve:" + g.id), btn("Reject " + label, "pb:reject:" + g.id)];
+    const key = gateKey(g);
+    return [btn("Approve " + label, "pb:approve:" + key), btn("Reject " + label, "pb:reject:" + key)];
   }
 
   function openRow() {
@@ -1201,8 +1227,8 @@ export function createTelegram({ getState, exec, playbooks }) {
     if (!playbooks) return { text: "<b>Playbooks</b>\nPlaybooks are not available.", rows: [navRow()] };
     let runs = [];
     try { runs = playbooks.listRuns(60).runs || []; } catch { runs = []; }
-    const active = runs.filter((r) => r.status === "running" || r.status === "waiting_approval");
-    const recent = runs.filter((r) => r.status !== "running" && r.status !== "waiting_approval");
+    const active = runs.filter((r) => r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_gate");
+    const recent = runs.filter((r) => r.status !== "running" && r.status !== "waiting_approval" && r.status !== "waiting_gate");
     const ordered = [...active, ...recent];
     if (!ordered.length) return { text: "<b>Playbooks</b>\nNo playbook runs yet. Use /run to start one.", rows: [navRow()] };
     const { page, pages, start } = pageOf(pageArg, ordered.length);
@@ -1217,10 +1243,19 @@ export function createTelegram({ getState, exec, playbooks }) {
       lines.push("");
       lines.push((i + 1) + ". " + statusIcon(r.status) + " <b>" + esc(r.playbookName) + "</b> · " + esc(status));
       lines.push("   " + esc(short(r.task, 100)));
-      lines.push("   <code>" + progressBar(r.progressPct || 0, 8) + "</code> · Step " + (idx + 1) + "/" + (r.steps?.length || 0) + (step ? " " + esc(step.label) : ""));
+      const waiting = (r.steps || []).filter((s) => s.status === "waiting_gate" || s.status === "waiting_approval");
+      const live = (r.steps || []).filter((s) => s.status === "running" || s.status === "starting");
+      lines.push("   <code>" + progressBar(r.progressPct || 0, 8) + "</code> · Step " + (idx + 1) + "/" + (r.steps?.length || 0) + (step ? " " + esc(step.label) + (step.agentName ? " (" + esc(step.agentName) + ")" : "") : ""));
+      if (live.length > 1) lines.push("   Parallel: " + esc(live.map((s) => s.label).join(", ")));
+      if (waiting.length > 1) lines.push("   Gates: " + esc(waiting.map((s) => s.label).join(", ")));
       lines.push("   " + fmtUsd(r.costUsd) + (r.budgetCapUsd ? " / " + fmtUsd(r.budgetCapUsd) : "") + " · " + esc(when));
-      if (r.status === "waiting_approval") rows.push([btn("Approve " + (i + 1), "pb:approve:" + r.id), btn("Reject " + (i + 1), "pb:reject:" + r.id), btn("Stop " + (i + 1), "pb:stop:" + r.id)]);
-      else if (r.status === "running") rows.push([btn("Stop " + (i + 1) + " " + short(r.playbookName, 14), "pb:stop:" + r.id), openBtn({ view: "playbooks", run: r.id }, "Open ↗")]);
+      waiting.slice(0, 3).forEach((s) => {
+        const key = r.id + ":" + (s.id || s.stepId);
+        rows.push([btn("Approve " + short(s.label, 10), "pb:approve:" + key), btn("Reject " + short(s.label, 10), "pb:reject:" + key)]);
+      });
+      if (r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_gate") {
+        rows.push([btn("Stop " + (i + 1) + " " + short(r.playbookName, 12), "pb:stop:" + r.id), openBtn({ view: "playbooks", run: r.id }, "Open ↗")]);
+      }
     });
     const pager = pagerRow("playbooks", page, pages);
     if (pager) rows.push(pager);
@@ -1584,31 +1619,38 @@ export function createTelegram({ getState, exec, playbooks }) {
     try {
       if (op === "pb") {
         const decision = parts[1];
-        const runId = parts.slice(2).join(":");
+        const rest = parts.slice(2).join(":");
         if (!playbooks) throw new Error("playbooks unavailable");
         if (decision === "refresh") {
-          const run = playbooks.getRun(runId);
+          const run = playbooks.getRun(rest);
           const card = buildPlaybookCard(run, { isCompletion: false });
           panel = { text: card.html, rows: card.rows };
           note = "Refreshed";
         } else if (decision === "rerun") {
-          const prev = playbooks.getRun(runId);
+          const prev = playbooks.getRun(rest);
           const pb = playbooks.get(prev.playbookId);
           await launchPlaybookFromTelegram(chatId, pb, prev.task);
           note = "Started again";
         } else if (decision === "see") {
           note = "Inspect";
-          detail = await describe("playbook", runId);
+          detail = await describe("playbook", rest);
         } else if (["approve", "reject", "stop"].includes(decision)) {
-          const run = decision === "approve" ? playbooks.approve(runId, "telegram") : decision === "reject" ? playbooks.reject(runId, "telegram") : playbooks.stop(runId);
-          const step = run.steps?.[run.currentStepIndex];
+          // DAG gates address one step as <runId>:<stepId>; legacy buttons carry only <runId>.
+          let runId = rest;
+          let stepId = null;
+          if (decision !== "stop") {
+            const cut = rest.indexOf(":");
+            if (cut > 0) { runId = rest.slice(0, cut); stepId = rest.slice(cut + 1) || null; }
+          }
+          const run = decision === "approve" ? playbooks.approve(runId, "telegram", stepId) : decision === "reject" ? playbooks.reject(runId, "telegram", stepId) : playbooks.stop(runId);
+          const step = stepId ? (run.steps || []).find((s) => s.id === stepId || s.stepId === stepId) : run.steps?.[run.currentStepIndex];
           note = decision === "approve" ? "Approved" : decision === "reject" ? "Rejected" : "Stopped";
           if (run.tgMessageId && run.tgMessageId === messageId) {
             const card = buildPlaybookCard(run, { isCompletion: false });
             panel = { text: card.html, rows: card.rows };
           } else {
             detail = "<b>Playbook " + note.toLowerCase() + "</b> · " + esc(run.playbookName)
-              + (decision === "approve" && step ? " · continuing with " + esc(step.label) : " · run stopped");
+              + (decision === "approve" && step ? " · continuing with " + esc(step.label) : decision === "reject" && step ? " · rejected " + esc(step.label) : " · run stopped");
             dropButtons = true;
           }
         } else {

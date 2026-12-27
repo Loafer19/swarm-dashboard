@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, Clock, Coins, Copy, Hand, Pencil, Play, Plus, ShieldCheck, Square, Timer, Trash2, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, Clock, Coins, Copy, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Workflow, X,
 } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
@@ -8,7 +8,7 @@ import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } 
 import StepActivity from "../features/StepActivity.jsx";
 import { onWsMessage } from "../wsBus.js";
 
-const ACTIVE = new Set(["running", "waiting_approval"]);
+const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
 const SEG_COLORS = ["var(--accent)", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#ff2a85", "#22d3ee", "#fb923c"];
 
 export function fmtSecs(sec) {
@@ -34,28 +34,110 @@ export function fmtUsd(n) {
 const STATUS_META = {
   running: { label: "RUNNING", variant: "running" },
   waiting_approval: { label: "WAITING APPROVAL", variant: "stuck" },
+  waiting_gate: { label: "WAITING GATE", variant: "stuck" },
   done: { label: "DONE", variant: "idle" },
+  succeeded: { label: "DONE", variant: "idle" },
   failed: { label: "FAILED", variant: "error" },
   stopped: { label: "STOPPED", variant: "paused" },
+  cancelled: { label: "CANCELLED", variant: "paused" },
   rejected: { label: "REJECTED", variant: "error" },
   budget_stopped: { label: "BUDGET STOPPED", variant: "error" },
   timed_out: { label: "TIMED OUT", variant: "stuck" },
 };
+
+function nodeKey(s, i) {
+  return s?.id || s?.stepId || ("step-" + ((i || 0) + 1));
+}
+
+function visualStatus(s) {
+  if (!s?.status) return "pending";
+  if (s.status === "succeeded" || s.status === "done") return "succeeded";
+  if (s.status === "running" || s.status === "starting") return "running";
+  if (s.status === "waiting_gate" || s.status === "waiting_approval") return "waiting_gate";
+  if (s.status === "failed" || s.status === "rejected") return "failed";
+  if (s.status === "cancelled" || s.status === "stopped") return "cancelled";
+  if (s.status === "skipped") return "skipped";
+  return "pending";
+}
+
+function layerGroups(steps) {
+  const nodes = (steps || []).map((s, i) => ({ ...s, _id: nodeKey(s, i) }));
+  const byId = new Map(nodes.map((n) => [n._id, n]));
+  const memo = new Map();
+  const depth = (id, stack) => {
+    if (!byId.has(id)) return 0;
+    if (memo.has(id)) return memo.get(id);
+    if (stack.has(id)) return 0;
+    stack.add(id);
+    const deps = (byId.get(id).dependsOn || []).filter((d) => byId.has(d));
+    const d = deps.length ? 1 + Math.max(...deps.map((dep) => depth(dep, stack))) : 0;
+    memo.set(id, d);
+    stack.delete(id);
+    return d;
+  };
+  const cols = new Map();
+  for (const n of nodes) {
+    const d = depth(n._id, new Set());
+    if (!cols.has(d)) cols.set(d, []);
+    cols.get(d).push(n);
+  }
+  return [...cols.keys()].sort((a, b) => a - b).map((d) => cols.get(d));
+}
+
+function layoutDag(steps, box) {
+  const groups = layerGroups(steps);
+  const pos = new Map();
+  let bottom = box.pad;
+  groups.forEach((col, ci) => {
+    col.forEach((n, ri) => {
+      const x = box.pad + ci * (box.w + box.colGap);
+      const y = box.pad + ri * (box.h + box.rowGap);
+      pos.set(n._id, { x, y, n });
+      bottom = Math.max(bottom, y + box.h);
+    });
+  });
+  const edges = [];
+  for (const n of groups.flat()) {
+    const to = pos.get(n._id);
+    for (const dep of n.dependsOn || []) {
+      const from = pos.get(dep);
+      if (!from || !to) continue;
+      const x1 = from.x + box.w;
+      const y1 = from.y + box.h / 2;
+      const x2 = to.x;
+      const y2 = to.y + box.h / 2;
+      const c = Math.max(18, (x2 - x1) / 2);
+      edges.push({ id: dep + ">" + n._id, d: "M " + x1 + " " + y1 + " C " + (x1 + c) + " " + y1 + ", " + (x2 - c) + " " + y2 + ", " + x2 + " " + y2 });
+    }
+  }
+  const width = box.pad * 2 + groups.length * box.w + Math.max(0, groups.length - 1) * box.colGap;
+  return { pos, edges, width: Math.max(width, box.w + box.pad * 2), height: bottom + box.pad };
+}
 
 function StatusPill({ status }) {
   const m = STATUS_META[status] || { label: String(status || "").toUpperCase(), variant: "paused" };
   return <Badge variant={m.variant} dot pulse={status === "running"}>{m.label}</Badge>;
 }
 
-function StepPills({ steps }) {
+function DagSummary({ steps }) {
+  const layers = layerGroups(steps);
   return (
     <div className="pb-pills">
-      {steps.map((s, i) => (
-        <React.Fragment key={s.id || i}>
+      {layers.map((layer, i) => (
+        <React.Fragment key={i}>
           {i > 0 && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
-          <span className={"pb-pill" + (s.requireApproval ? " pb-pill-gate" : "")} title={s.requireApproval ? "Manual approve gate before this step" : undefined}>
-            {s.requireApproval && <Hand size={10} strokeWidth={2} />}
-            {s.label}
+          <span className="pb-layer">
+            {layer.map((s) => {
+              const gated = Boolean(s.gate || s.requireApproval);
+              const fan = Boolean(s.fanout?.enabled);
+              return (
+                <span key={s._id} className={"pb-pill" + (gated ? " pb-pill-gate" : "") + (fan ? " pb-pill-fan" : "")} title={gated ? "Manual approve gate" : fan ? "Dynamic fan-out" : undefined}>
+                  {gated && <Hand size={10} strokeWidth={2} />}
+                  {fan && <Split size={10} strokeWidth={2} />}
+                  {s.label}
+                </span>
+              );
+            })}
           </span>
         </React.Fragment>
       ))}
@@ -63,12 +145,100 @@ function StepPills({ steps }) {
   );
 }
 
-function newStep(label = "") {
-  return { id: "new_" + Math.random().toString(36).slice(2, 9), label, agentId: "", promptTemplate: "{{task}}\n\nPrevious step output:\n{{prev_output}}", requireApproval: false, estimatedSec: 120 };
+function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full" }) {
+  const mini = variant === "mini";
+  const box = mini
+    ? { w: 112, h: 36, colGap: 28, rowGap: 8, pad: 8 }
+    : { w: 208, h: 148, colGap: 52, rowGap: 14, pad: 12 };
+  const layout = layoutDag(steps || [], box);
+  return (
+    <div className={"pb-dag scroll-thin" + (mini ? " pb-dag-mini" : "")} data-dag={mini ? "preview" : "run"}>
+      <div className="pb-dag-canvas" style={{ width: layout.width, height: layout.height }}>
+        <svg className="pb-dag-svg" width={layout.width} height={layout.height} aria-hidden="true">
+          {layout.edges.map((e) => <path key={e.id} d={e.d} className="pb-dag-edge" />)}
+        </svg>
+        {[...layout.pos.values()].map(({ x, y, n }) => {
+          const st = visualStatus(n);
+          const gated = st === "waiting_gate";
+          const selected = selectedId === n._id;
+          const interactive = !mini && Boolean(onSelect);
+          const body = (
+            <>
+              {mini ? (
+                <div className="pb-node-mini-label" title={n.label}>{n.label}</div>
+              ) : (
+                <>
+                  <div className="pb-node-title">
+                    <i className="pb-node-dot" />
+                    <span>{n.label}</span>
+                    {(n.gate || n.requireApproval) && <Hand size={12} strokeWidth={1.75} className="pb-gate-icon" />}
+                    {n.fanout?.enabled && <Split size={12} strokeWidth={1.75} />}
+                    {n.isDynamic && <span className="pb-pill">dynamic</span>}
+                  </div>
+                  <div className="pb-node-agent mono">{n.agentName || (n.agentId ? "agent" : "auto agent")}</div>
+                  <div className="pb-node-meta mono">
+                    <span className="pb-node-status">{st}</span>
+                    <span>{fmtSecs(n.elapsedSec || n.durationSec || 0)}</span>
+                    <span>{fmtUsd(n.costUsd || 0)}</span>
+                  </div>
+                  {n.branch && <span className="pb-branch mono" title={n.worktreePath || n.branch}><GitBranch size={10} strokeWidth={1.75} />{n.branch}</span>}
+                  {gated && onAction && (
+                    <div className="pb-node-actions">
+                      <Button variant="primary" disabled={busy} data-action="approve-node" onClick={(e) => { e.stopPropagation(); onAction("approve", n._id); }}>Approve</Button>
+                      <Button variant="danger" disabled={busy} data-action="reject-node" onClick={(e) => { e.stopPropagation(); onAction("reject", n._id); }}>Reject</Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          );
+          const className = "pb-node pb-node-" + st + (selected ? " pb-node-selected" : "");
+          const style = { left: x, top: y, width: box.w, height: box.h };
+          if (!interactive) {
+            return <div key={n._id} className={className} style={style} data-node={n._id} data-node-status={n.status || "preview"}>{body}</div>;
+          }
+          return (
+            <div
+              key={n._id}
+              role="button"
+              tabIndex={0}
+              className={className}
+              style={style}
+              data-node={n._id}
+              data-node-status={n.status || "pending"}
+              data-selected={selected ? "1" : "0"}
+              aria-pressed={selected}
+              aria-label={"Show activity for " + n.label}
+              onClick={() => onSelect(n._id)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(n._id); } }}
+            >
+              {body}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function newStep(label = "", dependsOn = []) {
+  return {
+    id: "step_" + Math.random().toString(36).slice(2, 9),
+    label,
+    agentId: "",
+    promptTemplate: label ? "{{task}}" : "{{task}}\n\nUpstream:\n{{upstream_outputs}}",
+    requireApproval: false,
+    gate: false,
+    estimatedSec: 120,
+    dependsOn,
+    fanout: null,
+  };
 }
 
 function blankPlaybook() {
-  return { name: "", description: "", budgetCapUsd: 10, approveBeforePush: true, steps: [{ ...newStep("Planner"), promptTemplate: "{{task}}" }, newStep("Coder")] };
+  const first = { ...newStep("Planner"), promptTemplate: "{{task}}", dependsOn: [] };
+  const second = newStep("Coder", [first.id]);
+  return { name: "", description: "", budgetCapUsd: 10, approveBeforePush: true, steps: [first, second] };
 }
 
 // ---------------- Recipe card ----------------
@@ -83,7 +253,7 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
         <Workflow size={16} strokeWidth={1.75} className="pb-card-icon" />
       </div>
       <p className="pb-card-desc">{pb.description || "No description."}</p>
-      <StepPills steps={pb.steps} />
+      <DagSummary steps={pb.steps} />
       <div className="pb-card-badges">
         <span className="pb-chip mono"><Coins size={11} strokeWidth={1.75} /> ${Number(pb.budgetCapUsd || 0).toFixed(2)} cap</span>
         <span className={"pb-chip mono" + (pb.approveBeforePush ? " pb-chip-on" : "")}>
@@ -125,7 +295,7 @@ function LaunchModal({ pb, onClose, onStart }) {
           </div>
           <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
         </div>
-        <StepPills steps={pb.steps} />
+        <DagSummary steps={pb.steps} />
         <label className="pb-field">
           <span>Task</span>
           <Textarea autoFocus rows={4} value={task} onChange={(e) => setTask(e.target.value)} placeholder="Describe the task for the first step…" data-field="task"
@@ -155,7 +325,15 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
   const editing = Boolean(initial?.id);
   const [form, setForm] = useState(() => initial ? {
     ...initial,
-    steps: initial.steps.map((s) => ({ ...s, agentId: s.agentId || "" })),
+    steps: initial.steps.map((s, i) => ({
+      ...s,
+      id: s.id || ("step-" + (i + 1)),
+      agentId: s.agentId || "",
+      dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : (i === 0 ? [] : [initial.steps[i - 1].id]),
+      fanout: s.fanout?.enabled ? { enabled: true, maxWorkers: s.fanout.maxWorkers || 6, defaultAgentId: s.fanout.defaultAgentId || "" } : null,
+      requireApproval: Boolean(s.requireApproval || s.gate),
+      gate: Boolean(s.requireApproval || s.gate),
+    })),
   } : blankPlaybook());
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -166,6 +344,24 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
     const steps = [...f.steps];
     [steps[i], steps[j]] = [steps[j], steps[i]];
     return { ...f, steps };
+  });
+  const removeStep = (i) => setForm((f) => {
+    const id = f.steps[i].id;
+    const steps = f.steps.filter((_, j) => j !== i).map((s) => ({ ...s, dependsOn: (s.dependsOn || []).filter((d) => d !== id) }));
+    return { ...f, steps };
+  });
+  const toggleDep = (i, depId) => setForm((f) => ({
+    ...f,
+    steps: f.steps.map((s, j) => {
+      if (j !== i) return s;
+      const cur = new Set(s.dependsOn || []);
+      if (cur.has(depId)) cur.delete(depId); else cur.add(depId);
+      return { ...s, dependsOn: [...cur] };
+    }),
+  }));
+  const addStep = () => setForm((f) => {
+    const prev = f.steps[f.steps.length - 1];
+    return { ...f, steps: [...f.steps, newStep("", prev ? [prev.id] : [])] };
   });
   const agentOptions = [{ value: "", label: "Auto-match by role" }, ...agents.map((a) => ({ value: a.id, label: a.name + (a.role ? " · " + a.role : "") }))];
 
@@ -179,12 +375,19 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
       budgetCapUsd: Number(form.budgetCapUsd) || 0,
       approveBeforePush: Boolean(form.approveBeforePush),
       steps: form.steps.map((s) => ({
-        id: s.id && !String(s.id).startsWith("new_") ? s.id : undefined,
+        id: s.id,
         label: s.label.trim(),
         agentId: s.agentId || null,
         promptTemplate: s.promptTemplate || "{{task}}",
-        requireApproval: Boolean(s.requireApproval),
+        requireApproval: Boolean(s.requireApproval || s.gate),
+        gate: Boolean(s.requireApproval || s.gate),
         estimatedSec: Number(s.estimatedSec) || 120,
+        dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
+        fanout: s.fanout?.enabled ? {
+          enabled: true,
+          maxWorkers: Math.min(8, Math.max(1, Number(s.fanout.maxWorkers) || 6)),
+          defaultAgentId: s.fanout.defaultAgentId || null,
+        } : null,
       })),
     };
     try {
@@ -221,7 +424,7 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
           <span>Description</span>
           <Textarea rows={2} value={form.description} onChange={(e) => set({ description: e.target.value })} placeholder="What this playbook does" data-field="description" />
         </label>
-        <div className="grid grid-cols-2 gap-3 items-end">
+        <div className="pb-editor-grid">
           <label className="pb-field">
             <span>Budget cap ($)</span>
             <Input type="number" min="0" step="0.5" value={form.budgetCapUsd} onChange={(e) => set({ budgetCapUsd: e.target.value })} className="mono" data-field="budget" />
@@ -232,19 +435,27 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-2">
+          <div className="mono text-[10px] tracking-[0.2em] text-white/60 mb-2">DAG PREVIEW</div>
+          <DagGraph steps={form.steps} variant="mini" />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-2 gap-2">
             <div className="mono text-[10px] tracking-[0.2em] text-white/60">STEPS · {form.steps.length}</div>
-            <Button variant="secondary" onClick={() => set({ steps: [...form.steps, newStep("")] })} data-action="add-step"><Plus size={13} strokeWidth={1.75} /> Add step</Button>
+            <Button variant="secondary" onClick={addStep} data-action="add-step"><Plus size={13} strokeWidth={1.75} /> Add step</Button>
           </div>
           <div className="space-y-2">
-            {form.steps.map((s, i) => (
+            {form.steps.map((s, i) => {
+              const earlier = form.steps.slice(0, i);
+              const selected = new Set(s.dependsOn || []);
+              return (
               <div key={s.id || i} className="pb-step-edit" data-step-edit={i}>
                 <div className="flex items-center gap-2 mb-2">
                   <span className="pb-step-num mono">{i + 1}</span>
                   <Input value={s.label} onChange={(e) => setStep(i, { label: e.target.value })} placeholder="Step label, e.g. Reviewer" className="flex-1" data-field="step-label" />
                   <Button variant="ghost" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move step up"><ArrowUp size={13} strokeWidth={1.75} /></Button>
                   <Button variant="ghost" onClick={() => move(i, 1)} disabled={i === form.steps.length - 1} aria-label="Move step down"><ArrowDown size={13} strokeWidth={1.75} /></Button>
-                  <Button variant="ghost" onClick={() => set({ steps: form.steps.filter((_, j) => j !== i) })} disabled={form.steps.length <= 1} aria-label="Remove step"><Trash2 size={13} strokeWidth={1.75} /></Button>
+                  <Button variant="ghost" onClick={() => removeStep(i)} disabled={form.steps.length <= 1} aria-label="Remove step"><Trash2 size={13} strokeWidth={1.75} /></Button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px] gap-2 mb-2">
                   <label className="pb-field">
@@ -256,15 +467,41 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
                     <Input type="number" min="5" step="5" value={s.estimatedSec} onChange={(e) => setStep(i, { estimatedSec: e.target.value })} className="mono" />
                   </label>
                 </div>
+                <div className="pb-field mb-2">
+                  <span>Depends on</span>
+                  <div className="pb-deps">
+                    {earlier.map((prev) => (
+                      <button key={prev.id} type="button" className={"pb-dep-chip" + (selected.has(prev.id) ? " on" : "")} data-dep={prev.id} aria-pressed={selected.has(prev.id)} onClick={() => toggleDep(i, prev.id)}>
+                        {prev.label || prev.id}
+                      </button>
+                    ))}
+                    {!earlier.length && <span className="mono text-[10.5px] text-white/50">First step · starts immediately</span>}
+                  </div>
+                  {earlier.length > 0 && <span className="mono text-[10px] text-white/45">Default is the previous step. Uncheck it for a parallel branch, or select several to join.</span>}
+                </div>
                 <label className="pb-field">
-                  <span>Prompt template · <code>{"{{task}}"}</code> and <code>{"{{prev_output}}"}</code></span>
+                  <span>Prompt template · <code>{"{{task}}"}</code> <code>{"{{prev_output}}"}</code> <code>{"{{upstream_outputs}}"}</code></span>
                   <Textarea rows={3} value={s.promptTemplate} onChange={(e) => setStep(i, { promptTemplate: e.target.value })} className="mono text-[11px]" />
                 </label>
-                <div className="mt-2">
-                  <Toggle id={"pb-gate-" + i} checked={s.requireApproval} onCheckedChange={(v) => setStep(i, { requireApproval: v })} label="Manual approve gate before this step" />
+                <div className="mt-2 space-y-2">
+                  <Toggle id={"pb-fan-" + i} checked={Boolean(s.fanout?.enabled)} onCheckedChange={(v) => setStep(i, { fanout: v ? { enabled: true, maxWorkers: s.fanout?.maxWorkers || 6, defaultAgentId: s.fanout?.defaultAgentId || "" } : null })} label="Dynamic fan-out" />
+                  {s.fanout?.enabled && (
+                    <div className="pb-editor-grid">
+                      <label className="pb-field">
+                        <span>Max workers (1–8)</span>
+                        <Input type="number" min="1" max="8" step="1" className="mono" value={s.fanout.maxWorkers || 6} data-field="max-workers" onChange={(e) => setStep(i, { fanout: { ...s.fanout, maxWorkers: Math.min(8, Math.max(1, Number(e.target.value) || 1)) } })} />
+                      </label>
+                      <label className="pb-field">
+                        <span>Worker agent</span>
+                        <Select ariaLabel="Worker agent" value={s.fanout.defaultAgentId || ""} onValueChange={(v) => setStep(i, { fanout: { ...s.fanout, defaultAgentId: v } })} options={agentOptions} />
+                      </label>
+                    </div>
+                  )}
+                  <Toggle id={"pb-gate-" + i} checked={Boolean(s.requireApproval || s.gate)} onCheckedChange={(v) => setStep(i, { requireApproval: v, gate: v })} label="Manual approve gate" />
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
@@ -289,8 +526,8 @@ function SegmentedBar({ run, metric }) {
           const pending = values[i] <= 0;
           return (
             <div
-              key={s.stepId || i}
-              className={"pb-seg" + (pending ? " pb-seg-pending" : "") + (s.status === "running" ? " pb-seg-running" : "")}
+              key={s.id || s.stepId || i}
+              className={"pb-seg" + (pending ? " pb-seg-pending" : "") + (s.status === "running" || s.status === "starting" ? " pb-seg-running" : "")}
               style={{ flexGrow: pending ? 0.0001 : share, flexBasis: pending ? "10px" : 0, background: pending ? undefined : SEG_COLORS[i % SEG_COLORS.length] }}
               title={s.label + " · " + fmt(values[i]) + " · " + Math.round(share * 100) + "%"}
               data-share={Math.round(share * 100)}
@@ -323,92 +560,39 @@ function SegmentedBar({ run, metric }) {
   );
 }
 
-// ---------------- Linear step strip ----------------
-function stepState(s, run, i) {
-  if (s.status === "done") return "DONE";
-  if (s.status === "running" || s.status === "starting") return "RUNNING";
-  if (s.status === "waiting_approval") return "GATE";
-  if (s.status === "failed") return "FAILED";
-  if (s.status === "stopped") return "STOPPED";
-  if (s.status === "rejected") return "REJECTED";
-  if (s.status === "skipped") return "SKIPPED";
-  const isLast = i === run.steps.length - 1;
-  if (s.requireApproval || (run.approveBeforePush && isLast)) return "GATE: MANUAL APPROVE";
-  return "WAITING";
-}
-
-function StepStrip({ run, selectedIndex, onSelect }) {
-  return (
-    <div className="pb-strip scroll-thin">
-      {run.steps.map((s, i) => {
-        const st = stepState(s, run, i);
-        const cls = s.status === "done" ? "done" : (s.status === "running" || s.status === "starting") ? "running" : s.status === "waiting_approval" ? "gate" : ["failed", "rejected", "stopped"].includes(s.status) ? "bad" : "waiting";
-        let frac = 0;
-        if (s.status === "done") frac = 1;
-        else if (s.status === "running" || s.status === "starting") {
-          frac = run.mode === "demo" && s.simDurationSec ? Math.min(0.98, (s.simElapsedSec || 0) / s.simDurationSec) : Math.min(0.95, (s.elapsedSec || 0) / Math.max(1, s.expectedSec || s.estimatedSec || 60));
-        }
-        const gated = st.startsWith("GATE");
-        return (
-          <React.Fragment key={s.stepId || i}>
-            {i > 0 && <ArrowRight size={16} strokeWidth={1.75} className="pb-strip-arrow" />}
-            <button
-              type="button"
-              className={"pb-step pb-step-" + cls + (selectedIndex === i ? " pb-step-selected" : "")}
-              data-step={i}
-              data-step-status={s.status}
-              data-selected={selectedIndex === i ? "1" : "0"}
-              aria-pressed={selectedIndex === i}
-              aria-label={"Show activity for step " + (i + 1) + ": " + s.label}
-              onClick={() => onSelect?.(i)}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="pb-step-num mono">{s.status === "done" ? <Check size={12} strokeWidth={2.5} /> : i + 1}</span>
-                <span className="font-semibold truncate">{s.label}</span>
-                {gated && <Hand size={12} strokeWidth={1.75} className="pb-gate-icon" />}
-              </div>
-              <div className="pb-step-agent mono truncate">{s.agentName || (s.agentId ? s.agentId : "auto agent")}{s.issueIdentifier ? " · " + s.issueIdentifier : ""}</div>
-              <div className="pb-step-state mono">
-                {st}
-                {s.startedAt && s.status !== "waiting_approval" ? " · " + fmtSecs(s.elapsedSec) : ""}
-                {s.startedAt && s.status !== "waiting_approval" ? " · " + fmtUsd(s.costUsd) : ""}
-              </div>
-              <div className="pb-step-bar"><i style={{ width: Math.round(frac * 100) + "%" }} /></div>
-              {s.output && s.status === "done" && <div className="pb-step-out" title={s.output}>{s.output}</div>}
-              {s.error && <div className="pb-step-out text-red-300">{s.error}</div>}
-            </button>
-          </React.Fragment>
-        );
-      })}
-    </div>
-  );
-}
-
 // ---------------- Active run ----------------
-// Step the panel follows when the user has not picked one: running / gated step, else the last started step.
-export function autoStepIndex(run) {
+const LIVE_NODE = new Set(["running", "starting", "waiting_gate", "waiting_approval"]);
+
+function autoNodeId(run) {
   const steps = run.steps || [];
-  const cur = run.currentStepIndex;
-  if (ACTIVE.has(run.status) && steps[cur] && ["running", "starting", "waiting_approval"].includes(steps[cur].status)) return cur;
-  const act = steps.findIndex((s) => ["running", "starting", "waiting_approval"].includes(s.status));
-  if (act >= 0) return act;
-  for (let i = steps.length - 1; i >= 0; i--) if (steps[i].startedAt || !["pending", "skipped"].includes(steps[i].status)) return i;
-  return 0;
+  const cur = steps[run.currentStepIndex];
+  if (ACTIVE.has(run.status) && cur && LIVE_NODE.has(cur.status)) return nodeKey(cur, run.currentStepIndex);
+  const act = steps.findIndex((s) => LIVE_NODE.has(s.status));
+  if (act >= 0) return nodeKey(steps[act], act);
+  for (let i = steps.length - 1; i >= 0; i--) if (steps[i].startedAt || !["pending", "skipped"].includes(steps[i].status)) return nodeKey(steps[i], i);
+  return steps[0] ? nodeKey(steps[0], 0) : null;
 }
 
 function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned, setPinned }) {
-  const auto = autoStepIndex(run);
-  const manual = pinned && pinned.runId === run.id && pinned.index < run.steps.length ? pinned.index : null;
-  const selectedIndex = manual != null ? manual : auto;
-  const onSelect = (i) => setPinned(i === auto ? null : { runId: run.id, index: i });
+  const steps = run.steps || [];
+  const auto = autoNodeId(run);
+  const pinnedId = pinned && pinned.runId === run.id ? pinned.nodeId : null;
+  const manual = pinnedId && steps.some((s, i) => nodeKey(s, i) === pinnedId) ? pinnedId : null;
+  const selectedId = manual || auto;
+  const selectedIndex = Math.max(0, steps.findIndex((s, i) => nodeKey(s, i) === selectedId));
+  const onSelect = (id) => setPinned(id === auto ? null : { runId: run.id, nodeId: id });
   const active = ACTIVE.has(run.status);
-  const gateStep = run.status === "waiting_approval" ? run.steps[run.currentStepIndex] : null;
+  const gates = steps.filter((s) => s.status === "waiting_gate" || s.status === "waiting_approval");
+  const labelOf = (id) => {
+    const i = steps.findIndex((s, idx) => nodeKey(s, idx) === id);
+    return i >= 0 ? steps[i].label : "step";
+  };
   return (
     <Panel className="pb-run" data-run-status={run.status}>
       <div className="pb-run-head">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="mono text-[10px] tracking-[0.2em] text-accent">{active ? "ACTIVE PIPELINE" : "RUN"}</span>
+            <span className="mono text-[10px] tracking-[0.2em] text-accent">{active ? "ACTIVE DAG" : "RUN"}</span>
             <StatusPill status={run.status} />
             <span className="mono text-[10px] text-white/50">{run.mode === "demo" ? "sandbox simulation" : run.mode === "local" ? "local CLI" : "Paperclip live"}</span>
           </div>
@@ -425,23 +609,23 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
       </div>
 
       <div className="pb-overall" aria-label="Overall progress">
-        <i style={{ width: run.progressPct + "%" }} className={run.status === "waiting_approval" ? "paused" : ""} />
+        <i style={{ width: run.progressPct + "%" }} className={run.status === "waiting_approval" || run.status === "waiting_gate" ? "paused" : ""} />
       </div>
 
-      {gateStep && (
-        <div className="pb-gate" role="alert" data-gate>
+      {gates.map((gateStep) => (
+        <div className="pb-gate" role="alert" data-gate={gateStep.id} key={gateStep.id}>
           <Hand size={18} strokeWidth={1.75} className="shrink-0" />
           <div className="min-w-0 flex-1">
-            <div className="font-semibold">Manual approve gate · step {run.currentStepIndex + 1}: {gateStep.label}</div>
+            <div className="font-semibold">Manual approve gate · {gateStep.label}</div>
             <div className="mono text-[11px] text-white/60">{gateStep.gateReason === "push" ? "Approve before push is on for this playbook." : "This step requires manual approval."} The same Approve / Reject buttons were sent to Telegram.</div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Button variant="primary" onClick={() => onAction(run, "approve")} disabled={busy} data-action="approve"><Check size={13} strokeWidth={2} /> Approve &amp; Continue</Button>
-            <Button variant="danger" onClick={() => onAction(run, "reject")} disabled={busy} data-action="reject"><X size={13} strokeWidth={2} /> Reject &amp; Stop</Button>
+            <Button variant="primary" onClick={() => onAction(run, "approve", gateStep.id)} disabled={busy} data-action="approve"><Check size={13} strokeWidth={2} /> Approve &amp; Continue</Button>
+            <Button variant="danger" onClick={() => onAction(run, "reject", gateStep.id)} disabled={busy} data-action="reject"><X size={13} strokeWidth={2} /> Reject</Button>
           </div>
         </div>
-      )}
-      {run.error && !gateStep && run.status !== "done" && <div className="pb-error mono">{run.error}</div>}
+      ))}
+      {run.error && !gates.length && run.status !== "done" && <div className="pb-error mono">{run.error}</div>}
 
       <div className="pb-section-head">
         <span className="mono text-[10px] tracking-[0.2em] text-white/60">STEP BREAKDOWN</span>
@@ -453,13 +637,19 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
       </div>
       <SegmentedBar run={run} metric={metric} />
 
-      <div className="pb-section-head"><span className="mono text-[10px] tracking-[0.2em] text-white/60">PIPELINE</span></div>
-      <StepStrip run={run} selectedIndex={selectedIndex} onSelect={onSelect} />
+      <div className="pb-section-head"><span className="mono text-[10px] tracking-[0.2em] text-white/60">DAG</span></div>
+      <DagGraph
+        steps={steps}
+        selectedId={selectedId}
+        busy={busy}
+        onSelect={onSelect}
+        onAction={(action, stepId) => onAction(run, action, stepId)}
+      />
 
-      <StepActivity run={run} stepIndex={selectedIndex} agents={agents} runs={runs} />
-      {manual != null && manual !== auto && (
+      <StepActivity run={run} stepIndex={selectedIndex} stepId={selectedId} agents={agents} runs={runs} />
+      {manual && manual !== auto && (
         <div className="pb-activity-follow mono">
-          <span>Pinned to step {manual + 1}. The pipeline is on step {auto + 1}.</span>
+          <span>Pinned to {labelOf(manual)}. The pipeline focus is {labelOf(auto)}.</span>
           <button type="button" className="pb-link" onClick={() => setPinned(null)} data-action="follow-active">Follow active step</button>
         </div>
       )}
@@ -478,8 +668,8 @@ export default function PlaybooksView({ state, container, initialRunId = null })
   const [launch, setLaunch] = useState(null);
   const [editor, setEditor] = useState(null); // { initial } | { initial: null }
   const [busy, setBusy] = useState(false);
-  const [pinned, setPinned] = useState(null); // { runId, index } when the user clicked a step other than the active one
-  const [, tick] = useState(0);
+  const [pinned, setPinned] = useState(null); // { runId, nodeId } when the user clicked a node other than the active one
+  const [nowTick, setNowTick] = useState(0);
   const loaded = useRef(false);
 
   const reload = useCallback(async () => {
@@ -494,7 +684,7 @@ export default function PlaybooksView({ state, container, initialRunId = null })
 
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => { localStorage.setItem("swarm.pbMetric", metric); }, [metric]);
-  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => setNowTick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
   // Live updates over the dashboard's single shared WebSocket (owned by App.jsx).
   useEffect(() => onWsMessage((m) => {
@@ -528,12 +718,16 @@ export default function PlaybooksView({ state, container, initialRunId = null })
   const liveRun = useMemo(() => {
     if (!shownRun) return null;
     if (shownRun.status !== "running" || !shownRun._receivedAt) return shownRun;
-    const cur = shownRun.steps[shownRun.currentStepIndex];
-    if (!cur?.startedAt || cur.status !== "running") return shownRun;
     const since = Math.max(0, (Date.now() - shownRun._receivedAt) / 1000);
-    const steps = shownRun.steps.map((s, i) => (i === shownRun.currentStepIndex ? { ...s, elapsedSec: (s.elapsedSec || 0) + since, simElapsedSec: s.simElapsedSec != null ? s.simElapsedSec + since : s.simElapsedSec } : s));
+    let touched = false;
+    const steps = shownRun.steps.map((s) => {
+      if ((s.status !== "running" && s.status !== "starting") || !s.startedAt) return s;
+      touched = true;
+      return { ...s, elapsedSec: (s.elapsedSec || 0) + since, simElapsedSec: s.simElapsedSec != null ? s.simElapsedSec + since : s.simElapsedSec };
+    });
+    if (!touched) return shownRun;
     return { ...shownRun, steps, elapsedSec: (shownRun.elapsedSec || 0) + since };
-  }, [shownRun, tick]);
+  }, [shownRun, nowTick]);
 
   const start = async (pb, task, cap) => {
     const body = { task };
@@ -544,10 +738,10 @@ export default function PlaybooksView({ state, container, initialRunId = null })
     pushToast({ ok: true, text: "Started " + pb.name });
   };
 
-  const onAction = async (run, action) => {
+  const onAction = async (run, action, stepId) => {
     setBusy(true);
     try {
-      const res = await api("/api/playbook-runs/" + run.id + "/" + action, { method: "POST", body: "{}" });
+      const res = await api("/api/playbook-runs/" + run.id + "/" + action, { method: "POST", body: stepId ? JSON.stringify({ stepId }) : "{}" });
       setRuns((prev) => prev.map((r) => (r.id === res.run.id ? { ...res.run, _receivedAt: Date.now() } : r)));
       pushToast({ ok: true, text: action === "approve" ? "Approved, continuing" : action === "reject" ? "Rejected, run stopped" : "Run stopped" });
     } catch (e) { pushToast({ ok: false, text: e.message }); }
@@ -577,7 +771,7 @@ export default function PlaybooksView({ state, container, initialRunId = null })
         <div className="pb-top">
           <div className="min-w-0">
             <h2 className="pb-h2"><Workflow size={16} strokeWidth={1.75} /> Playbooks</h2>
-            <div className="mono text-[11px] text-white/55">Agent chains with budget caps, approve gates, and per-step time / token / cost breakdown{mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip live") : ""}</div>
+            <div className="mono text-[11px] text-white/55">DAG playbooks with parallel branches, dynamic fan-out, budget caps, and approve gates{mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip live") : ""}</div>
           </div>
           <Button variant="primary" size="md" onClick={() => setEditor({ initial: null })} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
         </div>

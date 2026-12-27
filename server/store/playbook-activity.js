@@ -137,9 +137,9 @@ function scriptFor(run, s, idx) {
 
 // Refresh s.logs for a demo step according to its progress. Returns true if the visible log count changed.
 export function syncDemoStepLogs(run, s, idx) {
-  if (!s.startedAt || ["pending", "waiting_approval"].includes(s.status)) return false;
+  if (!s.startedAt || ["pending", "waiting_approval", "waiting_gate"].includes(s.status)) return false;
   const script = scriptFor(run, s, idx);
-  const done = s.status === "done";
+  const done = s.status === "done" || s.status === "succeeded";
   let frac = 1;
   if (!done) {
     if (s.simDurationSec) frac = Math.min(1, (s.simElapsedSec || 0) / s.simDurationSec);
