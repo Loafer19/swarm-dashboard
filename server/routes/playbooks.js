@@ -1,0 +1,21 @@
+// Playbooks CRUD, runs, and gate decisions.
+export function mountPlaybooks(app, engine) {
+  const wrap = (fn, status = 200) => (req, res) => {
+    try {
+      res.status(status).json(fn(req));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: String(e.message || e) });
+    }
+  };
+  app.get("/api/playbooks", wrap(() => engine.list()));
+  app.post("/api/playbooks", wrap((req) => ({ ok: true, playbook: engine.create(req.body || {}) }), 201));
+  app.get("/api/playbooks/:id", wrap((req) => ({ playbook: engine.get(req.params.id) })));
+  app.put("/api/playbooks/:id", wrap((req) => ({ ok: true, playbook: engine.update(req.params.id, req.body || {}) })));
+  app.delete("/api/playbooks/:id", wrap((req) => ({ ok: true, ...engine.remove(req.params.id) })));
+  app.post("/api/playbooks/:id/duplicate", wrap((req) => ({ ok: true, playbook: engine.duplicate(req.params.id) }), 201));
+  app.post("/api/playbooks/:id/run", wrap((req) => ({ ok: true, run: engine.start(req.params.id, req.body || {}) }), 201));
+  app.get("/api/playbook-runs", wrap((req) => engine.listRuns(Math.min(200, Number(req.query.limit) || 50))));
+  app.post("/api/playbook-runs/:runId/approve", wrap((req) => ({ ok: true, run: engine.approve(req.params.runId, "ui") })));
+  app.post("/api/playbook-runs/:runId/reject", wrap((req) => ({ ok: true, run: engine.reject(req.params.runId, "ui") })));
+  app.post("/api/playbook-runs/:runId/stop", wrap((req) => ({ ok: true, run: engine.stop(req.params.runId) })));
+}

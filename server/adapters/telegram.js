@@ -35,7 +35,7 @@ function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-export function createTelegram({ getState, exec }) {
+export function createTelegram({ getState, exec, playbooks }) {
   const stats = { lastSentAt: null, lastError: null, polling: process.env.TELEGRAM_POLLING === "1" };
   let primed = false;
   let polling = false;
@@ -140,6 +140,14 @@ export function createTelegram({ getState, exec }) {
     stats.lastSentAt = new Date().toISOString();
     stats.lastError = null;
     return data;
+  }
+
+  // Playbook alerts (manual approve gates, budget stops). Returns false when Telegram is off.
+  async function notify(text, rows) {
+    const cfg = effective();
+    if (!cfg.enabled || !cfg.token || !cfg.chatId) return false;
+    await send(cfg.chatId, text, buttons(rows));
+    return true;
   }
 
   function loadSent() {
@@ -464,7 +472,17 @@ export function createTelegram({ getState, exec }) {
     let detail = null;
     let dropButtons = false;
     try {
-      if (op === "nav") {
+      if (op === "pb") {
+        const decision = parts[1];
+        const runId = parts.slice(2).join(":");
+        if (!playbooks || (decision !== "approve" && decision !== "reject")) throw new Error("unknown playbook action");
+        const run = decision === "approve" ? playbooks.approve(runId, "telegram") : playbooks.reject(runId, "telegram");
+        const step = run.steps?.[run.currentStepIndex];
+        note = decision === "approve" ? "Approved" : "Rejected";
+        detail = "<b>Playbook " + note.toLowerCase() + "</b> · " + esc(run.playbookName)
+          + (decision === "approve" && step ? " · continuing with " + esc(step.label) : " · run stopped");
+        dropButtons = true;
+      } else if (op === "nav") {
         const state = getState() || {};
         const target = parts[1];
         panel = target === "agents" ? agentsPanel(state) : target === "approvals" ? approvalsPanel(state) : statusPanel(state);
@@ -625,7 +643,7 @@ export function createTelegram({ getState, exec }) {
     }
   }
 
-  return { start, onState, status: publicStatus, updateConfig, sendTest, handleWebhook };
+  return { start, onState, status: publicStatus, updateConfig, sendTest, handleWebhook, notify };
 }
 
 function sleep(ms) {

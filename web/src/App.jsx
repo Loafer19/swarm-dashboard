@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, Hexagon, Inbox, LayoutGrid, Plus, Radio, Settings } from "lucide-react";
+import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, Hexagon, Inbox, LayoutGrid, Plus, Radio, Settings, Workflow } from "lucide-react";
 import CardsView from "./views/CardsView.jsx";
 import Swarm3D from "./views/Swarm3D.jsx";
 import MatrixView from "./views/MatrixView.jsx";
 import TimelineView from "./views/TimelineView.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
+import PlaybooksView from "./views/PlaybooksView.jsx";
 import Inspector from "./features/Inspector.jsx";
 import NewTaskModal from "./features/NewTaskModal.jsx";
 import CommandPalette from "./features/CommandPalette.jsx";
@@ -112,6 +113,7 @@ const MODES = [
   { id: "matrix", label: "Live Matrix", icon: Columns3 },
   { id: "timeline", label: "Timeline", icon: GanttChart },
   { id: "analytics", label: "Analytics", icon: ChartColumn },
+  { id: "playbooks", label: "Playbooks", icon: Workflow },
 ];
 
 function initialScene() {
@@ -462,6 +464,7 @@ export default function App() {
           : mode === "3d" ? <Swarm3D {...props} {...sceneProps} />
           : mode === "matrix" ? <MatrixView {...props} />
           : mode === "timeline" ? <TimelineView {...props} />
+          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} />
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}

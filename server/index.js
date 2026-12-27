@@ -12,6 +12,7 @@ import { createMemory } from "./store/memory.js";
 import { createRuntime } from "./store/runtime.js";
 import { createControl } from "./routes/control.js";
 import { mountRoutes } from "./routes/index.js";
+import { createPlaybooks } from "./store/playbooks.js";
 import { authed } from "./routes/auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -19,13 +20,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const memory = createMemory();
 const demoStore = createDemoStore();
 const runtime = createRuntime(memory, demoStore);
+const playbooks = createPlaybooks({ memory, refresh: (b) => runtime.refresh(b) });
 const control = createControl({ memory, demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
 
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "256kb" }));
-mountRoutes(app, { memory, demoStore, runtime, control });
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks });
 
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
@@ -73,8 +75,10 @@ setInterval(() => runtime.refresh(true), POLL_MS);
 memory.telegram = createTelegram({
   getState: () => memory.state,
   exec: (action, arg) => control.executeExternal(action, arg),
+  playbooks,
 });
 memory.telegram.start();
 
 server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", demo=" + !pool + ")"));
 runtime.refresh(false);
+playbooks.boot();
