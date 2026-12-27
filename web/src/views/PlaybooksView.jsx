@@ -85,7 +85,17 @@ function layerGroups(steps) {
   return [...cols.keys()].sort((a, b) => a - b).map((d) => cols.get(d));
 }
 
-function expandPreviewFanout(rawSteps, mini) {
+function fanoutCap(p) {
+  return Math.max(1, Math.min(8, Math.round(Number(p?.fanout?.maxWorkers) || 4)));
+}
+
+function isFanoutChild(s, parentId) {
+  return s.parentStepId === parentId || (s.isDynamic && (s.dependsOn || []).includes(parentId));
+}
+
+// Variant B: before launch, a fan-out planner is followed by ONE compact stacked-deck node
+// ("Workers · up to ×N") instead of a tall stack of virtual workers, so the preview stays single-row.
+function expandPreviewFanout(rawSteps) {
   const base = (rawSteps || []).map((s, i) => ({
     ...s,
     _id: nodeKey(s, i),
@@ -94,69 +104,52 @@ function expandPreviewFanout(rawSteps, mini) {
   const out = [...base];
   for (const p of base) {
     if (!p.fanout?.enabled) continue;
-    const hasChildren = base.some((s) => s.parentStepId === p._id || (s.isDynamic && (s.dependsOn || []).includes(p._id)));
-    if (hasChildren) continue;
-    const maxW = Math.max(1, Math.min(8, Math.round(Number(p.fanout?.maxWorkers) || 4)));
-    const virtuals = [];
-    if (mini) {
-      virtuals.push({
-        id: p._id + "__virt_1",
-        _id: p._id + "__virt_1",
-        label: "Worker 1",
-        isVirtualFanout: true,
-        maxWorkers: maxW,
-        parentStepId: p._id,
-        dependsOn: [p._id],
-        status: "virtual",
-      });
-      if (maxW > 1) {
-        virtuals.push({
-          id: p._id + "__virt_2",
-          _id: p._id + "__virt_2",
-          label: "×" + maxW + " workers",
-          isVirtualFanout: true,
-          maxWorkers: maxW,
-          parentStepId: p._id,
-          dependsOn: [p._id],
-          status: "virtual",
-        });
-      }
-    } else {
-      const count = maxW >= 3 ? 3 : maxW;
-      for (let i = 1; i <= count; i++) {
-        const isOverflow = maxW >= 3 && i === 3;
-        virtuals.push({
-          id: p._id + "__virt_" + i,
-          _id: p._id + "__virt_" + i,
-          label: isOverflow ? ("… up to " + maxW + " workers") : ("Worker " + i),
-          isVirtualFanout: true,
-          maxWorkers: maxW,
-          parentStepId: p._id,
-          dependsOn: [p._id],
-          status: "virtual",
-        });
-      }
-    }
-    const vIds = virtuals.map((v) => v._id);
+    if (base.some((s) => isFanoutChild(s, p._id))) continue;
+    const maxW = fanoutCap(p);
+    const deckId = p._id + "__deck";
+    const deck = {
+      id: deckId,
+      _id: deckId,
+      label: "Workers · up to ×" + maxW,
+      isVirtualFanout: true,
+      isDeck: true,
+      maxWorkers: maxW,
+      parentStepId: p._id,
+      dependsOn: [p._id],
+      status: "virtual",
+    };
+    // Downstream join steps wait for the deck instead of the planner directly.
     for (const node of out) {
-      if (node._id === p._id || vIds.includes(node._id)) continue;
+      if (node._id === p._id || node._id === deckId) continue;
       if ((node.dependsOn || []).includes(p._id)) {
-        const rewired = [];
-        for (const d of node.dependsOn) {
-          if (d === p._id) rewired.push(...vIds);
-          else rewired.push(d);
-        }
-        node.dependsOn = [...new Set(rewired)];
+        node.dependsOn = [...new Set(node.dependsOn.map((d) => (d === p._id ? deckId : d)))];
       }
     }
     const at = out.findIndex((n) => n._id === p._id);
-    out.splice(at + 1, 0, ...virtuals);
+    out.splice(at + 1, 0, deck);
   }
   return out;
 }
 
+// Once a run has materialized dynamic children, report the REAL spawned count per planner.
+function liveFanoutCounts(rawSteps) {
+  const base = (rawSteps || []).map((s, i) => ({ ...s, _id: nodeKey(s, i) }));
+  const counts = new Map();
+  for (const p of base) {
+    if (!p.fanout?.enabled) continue;
+    const kids = base.filter((s) => s._id !== p._id && isFanoutChild(s, p._id));
+    if (!kids.length) continue;
+    counts.set(p._id, {
+      count: kids.length,
+      max: fanoutCap(p),
+      active: kids.filter((k) => ["running", "starting", "queued"].includes(k.status)).length,
+    });
+  }
+  return counts;
+}
+
 function layoutDag(steps, box, mini = false) {
-  const expanded = expandPreviewFanout(steps, mini);
+  const expanded = expandPreviewFanout(steps);
   const groups = layerGroups(expanded);
   const pos = new Map();
   let bottom = box.pad;
@@ -196,23 +189,36 @@ function StatusPill({ status }) {
   return <Badge variant={m.variant} dot pulse={status === "running"}>{m.label}</Badge>;
 }
 
-function DagSummary({ steps }) {
+function DagSummary({ steps, numbered = false, fanoutPills = false }) {
   const layers = layerGroups(steps);
+  const order = new Map((steps || []).map((s, i) => [nodeKey(s, i), i + 1]));
   return (
-    <div className="pb-pills">
+    <div className={"pb-pills" + (fanoutPills ? " pb-pills-recipe" : "")}>
       {layers.map((layer, i) => (
         <React.Fragment key={i}>
-          {i > 0 && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
+          {i > 0 && !(fanoutPills && layers[i - 1].some((s) => s.fanout?.enabled)) && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
           <span className="pb-layer">
             {layer.map((s) => {
               const gated = Boolean(s.gate || s.requireApproval);
               const fan = Boolean(s.fanout?.enabled);
+              const maxW = fan ? fanoutCap(s) : 0;
               return (
-                <span key={s._id} className={"pb-pill" + (gated ? " pb-pill-gate" : "") + (fan ? " pb-pill-fan" : "")} title={gated ? "Manual approve gate" : fan ? "Dynamic fan-out" : undefined}>
-                  {gated && <Hand size={10} strokeWidth={2} />}
-                  {fan && <Split size={10} strokeWidth={2} />}
-                  {s.label}
-                </span>
+                <React.Fragment key={s._id}>
+                  <span className={"pb-pill" + (gated ? " pb-pill-gate" : "") + (fan ? " pb-pill-fan" : "")} title={gated ? "Manual approve gate" : fan ? "Dynamic fan-out · up to ×" + maxW + " workers" : undefined}>
+                    {gated && <Hand size={10} strokeWidth={2} />}
+                    {fan && !fanoutPills && <Split size={10} strokeWidth={2} />}
+                    {numbered && order.get(s._id) ? order.get(s._id) + ". " : ""}{s.label}
+                  </span>
+                  {fan && fanoutPills && (
+                    <>
+                      <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />
+                      <span className="pb-pill pb-pill-fanout mono" data-fanout-pill={maxW} title={"Planner spawns a dynamic pool of up to " + maxW + " parallel workers"}>
+                        <Split size={10} strokeWidth={2} /> up to ×{maxW}
+                      </span>
+                      {(i < layers.length - 1 || s !== layer[layer.length - 1]) && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
+                    </>
+                  )}
+                </React.Fragment>
               );
             })}
           </span>
@@ -225,9 +231,10 @@ function DagSummary({ steps }) {
 function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full" }) {
   const mini = variant === "mini";
   const box = mini
-    ? { w: 112, h: 36, colGap: 28, rowGap: 8, pad: 8 }
+    ? { w: 136, h: 40, colGap: 28, rowGap: 8, pad: 10 }
     : { w: 208, h: 148, colGap: 52, rowGap: 14, pad: 12 };
   const layout = layoutDag(steps || [], box, mini);
+  const liveFans = liveFanoutCounts(steps);
   return (
     <div className={"pb-dag scroll-thin" + (mini ? " pb-dag-mini" : "")} data-dag={mini ? "preview" : "run"}>
       <div className="pb-dag-canvas" style={{ width: layout.width, height: layout.height }}>
@@ -240,24 +247,29 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
           const gated = !isVirtual && st === "waiting_gate";
           const selected = !isVirtual && selectedId === n._id;
           const interactive = !mini && !isVirtual && Boolean(onSelect);
+          const live = !isVirtual ? liveFans.get(n._id) : null;
           const body = (
             <>
-              {mini ? (
-                <div className="pb-node-mini-label" title={n.label}>
-                  {isVirtual && <Split size={10} strokeWidth={2} className="shrink-0 opacity-80" />}
+              {mini && isVirtual ? (
+                <div className="pb-deck-mini" title={"Dynamic worker pool · up to ×" + n.maxWorkers + " (spawned at run time)"} data-fanout-deck={n.maxWorkers}>
+                  <div className="pb-node-mini-label">
+                    <Split size={10} strokeWidth={2} className="shrink-0 opacity-80" />
+                    <span className="truncate">Workers · up to ×{n.maxWorkers}</span>
+                  </div>
+                  <div className="pb-deck-sub mono">dynamic pool</div>
+                </div>
+              ) : mini ? (
+                <div className="pb-node-mini-label" title={live ? n.label + " · ×" + live.count + " live (" + live.count + "/" + live.max + " workers)" : n.label}>
                   <span className="truncate">{n.label}</span>
+                  {live && <span className="pb-fan-live pb-fan-live-mini mono" data-fanout-live={live.count}>×{live.count} live</span>}
                 </div>
               ) : isVirtual ? (
                 <>
-                  <div className="pb-node-title">
-                    <Split size={12} strokeWidth={2} className="text-accent shrink-0" />
-                    <span>{n.label}</span>
+                  <div className="pb-node-title pb-deck-title">
+                    <Split size={mini ? 10 : 12} strokeWidth={2} className="text-accent shrink-0" />
+                    <span>Workers · up to ×{n.maxWorkers}</span>
                   </div>
-                  <div className="pb-node-agent mono">dynamic · up to {n.maxWorkers}</div>
-                  <div className="pb-node-meta mono">
-                    <span className="pb-node-status">fan-out slot</span>
-                    <span>parallel</span>
-                  </div>
+                  <div className="pb-node-agent pb-deck-sub mono">dynamic pool · not started</div>
                 </>
               ) : (
                 <>
@@ -274,6 +286,11 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
                     <span>{fmtSecs(n.elapsedSec || n.durationSec || 0)}</span>
                     <span>{fmtUsd(n.costUsd || 0)}</span>
                   </div>
+                  {live && (
+                    <span className="pb-fan-live mono" data-fanout-live={live.count} title={"Real spawned workers: " + live.count + " of up to " + live.max}>
+                      ×{live.count} live · {live.count}/{live.max} workers
+                    </span>
+                  )}
                   {n.branch && <span className="pb-branch mono" title={n.worktreePath || n.branch}><GitBranch size={10} strokeWidth={1.75} />{n.branch}</span>}
                   {gated && onAction && (
                     <div className="pb-node-actions">
@@ -285,10 +302,10 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
               )}
             </>
           );
-          const className = "pb-node pb-node-" + st + (selected ? " pb-node-selected" : "");
+          const className = "pb-node pb-node-" + st + (selected ? " pb-node-selected" : "") + (isVirtual ? " pb-dag-node--deck" : "") + (live ? " pb-dag-node--fanlive" : "");
           const style = { left: x, top: y, width: box.w, height: box.h };
           if (!interactive) {
-            return <div key={n._id} className={className} style={style} data-node={n._id} data-node-status={n.status || "preview"}>{body}</div>;
+            return <div key={n._id} className={className} style={style} data-node={n._id} data-node-status={n.status || "preview"} data-fanout-deck={isVirtual ? n.maxWorkers : undefined}>{body}</div>;
           }
           return (
             <div
@@ -346,7 +363,7 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
         <Workflow size={16} strokeWidth={1.75} className="pb-card-icon" />
       </div>
       <p className="pb-card-desc">{pb.description || "No description."}</p>
-      <DagGraph steps={pb.steps} variant="mini" />
+      <DagSummary steps={pb.steps} numbered fanoutPills />
       <div className="pb-card-badges">
         <span className="pb-chip mono"><Coins size={11} strokeWidth={1.75} /> ${Number(pb.budgetCapUsd || 0).toFixed(2)} cap</span>
         <span className={"pb-chip mono" + (pb.approveBeforePush ? " pb-chip-on" : "")}>
