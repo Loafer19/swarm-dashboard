@@ -102,7 +102,7 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
           goal: goal.trim(),
           supervisorAgentId: supervisorAgentId || undefined,
           maxWorkers: Math.max(1, Math.min(8, Number(maxWorkers) || 5)),
-          maxCycles: Math.max(1, Math.min(15, Number(maxCycles) || 8)),
+          maxCycles: Math.max(1, Math.min(50, Number(maxCycles) || 8)),
           budgetCapUsd: Math.max(0.5, Number(budgetCapUsd) || 15),
           maxTokens: Number(maxTokens) > 0 ? Math.round(Number(maxTokens)) : undefined,
           supervisorMode,
@@ -174,7 +174,7 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
           </label>
           <label className="pb-field">
             <span>Max Cycles (1–15)</span>
-            <Input type="number" min="1" max="15" step="1" value={maxCycles} onChange={(e) => setMaxCycles(e.target.value)} />
+            <Input type="number" min="1" max="50" step="1" value={maxCycles} onChange={(e) => setMaxCycles(e.target.value)} />
           </label>
           <label className="pb-field">
             <span>Topology</span>
@@ -365,7 +365,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
             </div>
             <div className="flex items-center gap-2 mt-2">
               <Button variant="primary" disabled={busy} data-action="approve-mission" onClick={() => onAction(mission.id, "approve")}>
-                <Check size={13} strokeWidth={2} /> Approve
+                <Check size={13} strokeWidth={2} /> {(mission.escalation?.kind === "max_cycles" || mission.cycle >= mission.maxCycles) ? "Approve (+10 cycles)" : "Approve"}
               </Button>
               <Button variant="danger" disabled={busy} data-action="reject-mission" onClick={() => onAction(mission.id, "reject")}>
                 <X size={13} strokeWidth={2} /> Reject
