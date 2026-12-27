@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, Hexagon, Inbox, LayoutGrid, Plus, Radio, Settings } from "lucide-react";
 import CardsView from "./views/CardsView.jsx";
 import Swarm3D from "./views/Swarm3D.jsx";
 import MatrixView from "./views/MatrixView.jsx";
 import TimelineView from "./views/TimelineView.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
-import Inspector from "./components/Inspector.jsx";
-import NewTaskModal from "./components/NewTaskModal.jsx";
-import CommandPalette from "./components/CommandPalette.jsx";
-import AttentionInbox from "./components/AttentionInbox.jsx";
-import SettingsDrawer from "./components/SettingsDrawer.jsx";
-import SandboxMenu from "./components/SandboxMenu.jsx";
+import Inspector from "./features/Inspector.jsx";
+import NewTaskModal from "./features/NewTaskModal.jsx";
+import CommandPalette from "./features/CommandPalette.jsx";
+import AttentionInbox from "./features/AttentionInbox.jsx";
+import SettingsDrawer from "./features/SettingsDrawer.jsx";
+import SandboxMenu from "./features/SandboxMenu.jsx";
 import { api } from "./api.js";
 import { subscribeToast } from "./toast.js";
+import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
 
 export { api };
 
@@ -73,9 +75,9 @@ function Toasts() {
   }), []);
   if (!items.length) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-[60] space-y-2 pointer-events-none">
+    <div className="toast-stack fixed bottom-4 right-4 space-y-2 pointer-events-none">
       {items.map((t) => (
-        <div key={t.id} className={"toast px-3 py-2 mono text-[11px] " + (t.ok ? "text-green-300" : "text-red-300")}>{t.text}</div>
+        <div key={t.id} className={"toast px-3 py-2 mono text-[11px] inline-flex items-center gap-1.5 " + (t.ok ? "text-green-300" : "text-red-300")}>{t.ok && <Check size={14} strokeWidth={1.75} />}{t.text}</div>
       ))}
     </div>
   );
@@ -91,23 +93,23 @@ function Login({ onOk }) {
   };
   return (
     <div className="h-full flex items-center justify-center">
-      <form onSubmit={submit} className="glass p-8 w-full max-w-[360px] mx-3 space-y-4">
+      <Panel as="form" onSubmit={submit} className="p-8 w-full max-w-[360px] mx-3 space-y-4">
         <div className="mono text-accent tracking-[0.3em] text-xs">SWARM CONTROL</div>
         <h1 className="text-xl font-semibold">Enter dashboard password</h1>
-        <input autoFocus type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 mono outline-none focus:border-accent" />
+        <Input autoFocus type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="mono" />
         {err && <div className="text-sm text-red-400">{err}</div>}
-        <button type="submit" className="w-full bg-accent hover:bg-orange-500 rounded-md py-2 font-semibold text-black">Unlock</button>
-      </form>
+        <Button type="submit" variant="primary" size="md" className="w-full">Unlock</Button>
+      </Panel>
     </div>
   );
 }
 
 const MODES = [
-  { id: "cards", label: "Cards" },
-  { id: "3d", label: "Swarm" },
-  { id: "matrix", label: "Live Matrix" },
-  { id: "timeline", label: "Timeline" },
-  { id: "analytics", label: "Analytics" },
+  { id: "cards", label: "Cards", icon: LayoutGrid },
+  { id: "3d", label: "Swarm", icon: Hexagon },
+  { id: "matrix", label: "Live Matrix", icon: Columns3 },
+  { id: "timeline", label: "Timeline", icon: GanttChart },
+  { id: "analytics", label: "Analytics", icon: ChartColumn },
 ];
 
 function initialScene() {
@@ -137,6 +139,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [heatmap, setHeatmap] = useState(() => localStorage.getItem("swarm.heatmap") === "1");
   const [, tick] = useState(0);
+  const mainRef = useRef(null);
   const wsRef = useRef(null);
   const seenRef = useRef(null);
   const subRef = useRef(null);
@@ -327,10 +330,15 @@ export default function App() {
   const companyTitle = (state?.company?.name || "Paperclip") + " · Grok CLI";
   const openSettings = () => { setInboxOpen(false); setSettingsOpen(true); };
   const toggleInbox = () => { setSettingsOpen(false); setInboxOpen((v) => !v); };
+  const projectOptions = [{ value: "all", label: "All projects" }, ...(state?.projects || []).map((p) => ({ value: p.id, label: p.name }))];
+  if (!projectOptions.some((o) => o.value === project)) projectOptions.push({ value: project, label: project });
+  const alertTitle = notifyErr || (notifyOn ? "Browser alerts on" : "Enable browser alerts");
+  const toggleNotify = () => { if (notifyOn) { setNotifyOn(false); setNotifyErr(""); } else enableNotify(); };
 
   return (
+    <TooltipProvider>
     <div className="h-full min-w-0 flex flex-col overflow-hidden relative">
-      <header className="relative z-[45] shrink-0 min-w-0 px-3 lg:px-5 pt-2.5 pb-2 border-b border-white/[0.06] bg-[#07080b]/95">
+      <header className="app-header relative shrink-0 min-w-0 px-3 lg:px-5 pt-2.5 pb-2 border-b border-white/[0.06] bg-[#07080b]/95">
         <div className="flex items-center gap-2 min-w-0 select-none">
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             <div className="relative w-8 h-8 rounded-md bg-accent/10 border border-accent/40 flex items-center justify-center shrink-0">
@@ -342,17 +350,21 @@ export default function App() {
             </div>
           </div>
 
-          <select aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)} className="hidden sm:inline-flex h-control glass mono text-xs bg-transparent max-w-[200px]">
-            <option value="all" className="bg-[#0d0f14]">All projects</option>
-            {state?.projects?.map((p) => <option key={p.id} value={p.id} className="bg-[#0d0f14]">{p.name}</option>)}
-          </select>
+          <div className="hidden sm:block max-w-[200px] min-w-[140px]">
+            <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass bg-transparent" />
+          </div>
 
           <div className="ml-auto flex items-center gap-1.5 min-w-0 overflow-x-auto scroll-thin">
             {(state?.mode === "demo" || state?.demo) && <SandboxMenu />}
-            <button type="button" onClick={() => setTaskOpen(true)} className="inline-flex h-control mono text-[11px] bg-accent text-black font-bold hover:bg-orange-500">+ <span className="hidden min-[420px]:inline">New </span>Task</button>
-            <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control w-8 px-0 glass mono text-[11px] text-white/70 hover:text-white" title="Command palette" aria-label="Command palette">⌘K</button>
-            <button type="button" onClick={openSettings} className={"inline-flex h-control w-8 px-0 glass mono text-[11px] hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} title="Settings" aria-label="Settings" aria-expanded={settingsOpen}>⚙</button>
+            <Button variant="primary" size="md" onClick={() => setTaskOpen(true)}><Plus size={14} strokeWidth={1.75} /> <span className="hidden min-[420px]:inline">New </span>Task</Button>
+            <Hint content="Command palette (Ctrl+K or ⌘K)">
+              <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control px-2 glass mono text-[11px] text-white/70 hover:text-white" aria-label="Command palette"><Command size={14} strokeWidth={1.75} />K</button>
+            </Hint>
+            <Hint content="Settings">
+              <button type="button" onClick={openSettings} className={"inline-flex h-control w-8 px-0 glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
+            </Hint>
             <button type="button" onClick={toggleInbox} className={"inline-flex h-control glass mono text-[11px] hover:text-white " + (inboxOpen ? "text-white border-accent/40" : "text-white/80")} title="Attention inbox" aria-expanded={inboxOpen}>
+              <Inbox size={14} strokeWidth={1.75} />
               <span className="hidden sm:inline">Inbox</span>
               <span className={"min-w-4 text-center rounded px-1 font-bold " + (attention.count ? "bg-accent text-black" : "bg-white/10 text-white/50")}>{attention.count || 0}</span>
             </button>
@@ -361,57 +373,70 @@ export default function App() {
 
         <div className="mt-2 flex flex-col gap-1.5 min-w-0 select-none sm:flex-row sm:items-center">
           <div className="flex items-center gap-1.5 min-w-0 sm:hidden">
-            <select aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)} className="h-control glass mono text-xs bg-transparent min-w-0 flex-1">
-              <option value="all" className="bg-[#0d0f14]">All projects</option>
-              {state?.projects?.map((p) => <option key={p.id} value={p.id} className="bg-[#0d0f14]">{p.name}</option>)}
-            </select>
+            <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass min-w-0 flex-1 bg-transparent" />
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => { if (notifyOn) { setNotifyOn(false); setNotifyErr(""); } else enableNotify(); }}
-                title={notifyErr || (notifyOn ? "Browser alerts on" : "Enable browser alerts")}
-                aria-pressed={notifyOn}
-                aria-label={notifyOn ? "Alerts on" : "Alerts"}
-                className={"inline-flex h-control w-8 px-0 glass mono text-[11px] " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
-              >
-                <span className={"w-1.5 h-1.5 rounded-full " + (notifyOn ? "bg-accent" : "bg-white/30")} />
-              </button>
-              <span className="inline-flex h-control glass mono text-[11px]" title="Paperclip data mode">
-                <span className={"w-1.5 h-1.5 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
-                {modeLabel}
-              </span>
-              <span className="inline-flex h-control glass mono text-[11px]" title="WebSocket">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
-                {wsState}
-              </span>
+              <Hint content={alertTitle}>
+                <button
+                  type="button"
+                  onClick={toggleNotify}
+                  aria-pressed={notifyOn}
+                  aria-label={notifyOn ? "Alerts on" : "Alerts"}
+                  className={"inline-flex h-control w-8 px-0 glass " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
+                >
+                  {notifyOn ? <Bell size={16} strokeWidth={1.75} /> : <BellOff size={16} strokeWidth={1.75} />}
+                </button>
+              </Hint>
+              <Hint content="Paperclip data mode">
+                <span className="inline-flex h-control glass mono text-[11px]">
+                  <Activity size={14} strokeWidth={1.75} style={{ color: modeColor }} />
+                  {modeLabel}
+                </span>
+              </Hint>
+              <Hint content="WebSocket">
+                <span className="inline-flex h-control glass mono text-[11px]">
+                  <Radio size={14} strokeWidth={1.75} style={{ color: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
+                  {wsState}
+                </span>
+              </Hint>
             </div>
           </div>
           <div className="glass p-0.5 flex gap-0.5 min-w-0 flex-1 overflow-x-auto scroll-thin" role="tablist" aria-label="Views">
-            {MODES.map((m) => (
-              <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} onClick={() => setMode(m.id)} className={"h-7 px-2.5 rounded-[4px] text-[11px] mono whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{m.label}</button>
-            ))}
+            {MODES.map((m) => {
+              const Icon = m.icon;
+              return (
+                <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} onClick={() => setMode(m.id)} className={"inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] text-[11px] mono whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>
+                  <Icon size={14} strokeWidth={1.75} />
+                  {m.label}
+                </button>
+              );
+            })}
           </div>
           <div className="ml-auto hidden sm:flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => { if (notifyOn) { setNotifyOn(false); setNotifyErr(""); } else enableNotify(); }}
-              title={notifyErr || (notifyOn ? "Browser alerts on" : "Enable browser alerts")}
-              aria-pressed={notifyOn}
-              aria-label={notifyOn ? "Alerts on" : "Alerts"}
-              className={"inline-flex h-control glass mono text-[11px] " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
-            >
-              <span className={"w-1.5 h-1.5 rounded-full " + (notifyOn ? "bg-accent" : "bg-white/30")} />
-              <span className="hidden lg:inline">{notifyOn ? "Alerts on" : "Alerts"}</span>
-            </button>
-            <span className="inline-flex h-control glass mono text-[11px]" title="Paperclip data mode">
-              <span className={"w-1.5 h-1.5 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
-              {modeLabel}
-            </span>
-            <span className="inline-flex h-control glass mono text-[11px]" title="WebSocket">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
-              <span className="hidden min-[420px]:inline">WS </span>{wsState}
-            </span>
-            {state?.paperclipUrl && <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="inline-flex h-control glass mono text-[11px] text-white/60 hover:text-accent">Paperclip ↗</a>}
+            <Hint content={alertTitle}>
+              <button
+                type="button"
+                onClick={toggleNotify}
+                aria-pressed={notifyOn}
+                aria-label={notifyOn ? "Alerts on" : "Alerts"}
+                className={"inline-flex h-control glass mono text-[11px] " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
+              >
+                {notifyOn ? <Bell size={16} strokeWidth={1.75} /> : <BellOff size={16} strokeWidth={1.75} />}
+                <span className="hidden lg:inline">{notifyOn ? "Alerts on" : "Alerts"}</span>
+              </button>
+            </Hint>
+            <Hint content="Paperclip data mode">
+              <span className="inline-flex h-control glass mono text-[11px]">
+                <span className={"w-1.5 h-1.5 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
+                {modeLabel}
+              </span>
+            </Hint>
+            <Hint content="WebSocket">
+              <span className="inline-flex h-control glass mono text-[11px]">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ background: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
+                <span className="hidden min-[420px]:inline">WS </span>{wsState}
+              </span>
+            </Hint>
+            {state?.paperclipUrl && <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="inline-flex h-control glass mono text-[11px] text-white/60 hover:text-accent"><ExternalLink size={14} strokeWidth={1.75} /> Paperclip</a>}
           </div>
         </div>
         {notifyErr && <div className="mt-1 mono text-[10px] text-yellow-300">{notifyErr}</div>}
@@ -426,7 +451,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className={"flex-1 min-h-0 min-w-0 relative overflow-hidden " + (selected ? "has-inspector " : "") + ((inboxOpen || settingsOpen) ? "has-side" : "")}>
+      <main ref={mainRef} className={"flex-1 min-h-0 min-w-0 relative overflow-hidden " + (selected ? "has-inspector " : "") + ((inboxOpen || settingsOpen) ? "has-side" : "")}>
         {!view ? (
           <div className="h-full flex items-center justify-center mono text-white/40">connecting to Paperclip…</div>
         ) : mode === "cards" ? <CardsView {...props} />
@@ -435,8 +460,8 @@ export default function App() {
           : mode === "timeline" ? <TimelineView {...props} />
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} />}
-        {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} />}
-        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} />}
+        {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} />}
       </main>
       {palette && (
         <CommandPalette
@@ -462,5 +487,6 @@ export default function App() {
       {taskOpen && state && <NewTaskModal state={state} onClose={() => setTaskOpen(false)} />}
       <Toasts />
     </div>
+    </TooltipProvider>
   );
 }

@@ -1,16 +1,21 @@
 # syntax=docker/dockerfile:1
 FROM node:22-alpine AS web
-WORKDIR /app/web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
-COPY web/ ./
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY server/package.json server/package.json
+COPY web/package.json web/package.json
+COPY bin/prepare.js bin/prepare.js
+RUN SWARM_SKIP_PREPARE=1 npm ci --no-audit --no-fund
+COPY web ./web
 RUN npm run build
 
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY server/package.json server/package.json
+COPY web/package.json web/package.json
 COPY bin/prepare.js bin/prepare.js
-RUN SWARM_SKIP_PREPARE=1 npm ci --omit=dev --no-audit --no-fund
+RUN SWARM_SKIP_PREPARE=1 npm ci --omit=dev --workspace=@swarm-dashboard/server --include-workspace-root --no-audit --no-fund
 
 FROM node:22-alpine
 ENV NODE_ENV=production PORT=3000 SWARM_DATA_DIR=/data

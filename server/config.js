@@ -1,0 +1,14 @@
+// Process env read once at startup. Same values the monolithic server used.
+import fs from "node:fs";
+
+export const PORT = Number(process.env.PORT || 3000);
+export const COMPANY_ID = process.env.PAPERCLIP_COMPANY_ID || "";
+export const PAPERCLIP_API_URL = (process.env.PAPERCLIP_API_URL || "").replace(/\/$/, "");
+export const PAPERCLIP_API_KEY = process.env.PAPERCLIP_API_KEY || (process.env.PAPERCLIP_API_KEY_FILE ? (() => { try { return fs.readFileSync(process.env.PAPERCLIP_API_KEY_FILE, "utf8").trim(); } catch { return ""; } })() : "");
+export const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || "";
+export const POLL_MS = Number(process.env.POLL_MS || 1500);
+export const PAPERCLIP_URL = process.env.PAPERCLIP_PUBLIC_URL || "";
+export const DAILY_BUDGET_USD = process.env.DAILY_BUDGET_USD != null && process.env.DAILY_BUDGET_USD !== "" && !Number.isNaN(Number(process.env.DAILY_BUDGET_USD))
+  ? Number(process.env.DAILY_BUDGET_USD)
+  : null;
+export const FORCE_DEMO = process.env.SWARM_FORCE_DEMO === "1";

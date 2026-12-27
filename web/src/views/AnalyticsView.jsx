@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { ChartColumn } from "lucide-react";
 import { fmtCost, fmtNum, timeKyiv } from "../App.jsx";
-import { BudgetEditor } from "../components/BudgetBars.jsx";
+import { BudgetEditor } from "../features/BudgetBars.jsx";
+import { Input } from "../ui/index.js";
 
 function initialBudget(server) {
   try {
@@ -132,7 +134,7 @@ export default function AnalyticsView({ state }) {
 
       <section className="glass p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2 mb-2">
-          <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Burn rate</div>
+          <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 inline-flex items-center gap-1"><ChartColumn size={14} strokeWidth={1.75} />Burn rate</div>
           <div className="glass p-0.5 flex">
             <button type="button" onClick={() => setMode("hourly")} className={"h-7 px-2.5 rounded mono text-[11px] " + (mode === "hourly" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Hourly</button>
             <button type="button" onClick={() => setMode("daily")} className={"h-7 px-2.5 rounded mono text-[11px] " + (mode === "daily" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Daily</button>
@@ -149,7 +151,7 @@ export default function AnalyticsView({ state }) {
             <div className="text-sm text-white/70 mt-1">Today {fmtCost(today)}{budgetValid ? " of $" + Number(budgetUsd).toFixed(2) : ""}</div>
           </div>
           <label className="mono text-[11px] text-white/50 ml-auto">USD
-            <input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder={state.dailyBudgetUsd != null ? String(state.dailyBudgetUsd) : "unset"} className="ml-2 w-24 bg-black/40 border border-white/10 rounded-md px-2 py-1 text-white outline-none focus:border-accent" />
+            <Input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder={state.dailyBudgetUsd != null ? String(state.dailyBudgetUsd) : "unset"} className="ml-2 w-24" />
           </label>
         </div>
         <div className="mt-3 h-2 rounded bg-white/10 overflow-hidden">

@@ -1,8 +1,8 @@
 // In-memory Paperclip stand-in. Fictional names only. Mutated by control actions and by tickDemo().
-import { buildAnalytics, buildAttention } from "./analytics.js";
-import { annotateStuck } from "./stuck.js";
-import { attachBudgets } from "./budgets.js";
-import { deriveHandoffs, mergeHandoffs } from "./handoffs.js";
+import { buildAnalytics, buildAttention } from "../store/analytics.js";
+import { annotateStuck } from "../store/stuck.js";
+import { attachBudgets } from "../store/budgets.js";
+import { deriveHandoffs, mergeHandoffs } from "../store/handoffs.js";
 
 const ACTIVE = new Set(["running", "queued", "starting"]);
 const PRIOS = ["low", "medium", "high", "critical", "urgent"];

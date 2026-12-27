@@ -15,7 +15,11 @@ if (!existsSync(join(webDir, "package.json"))) process.exit(0);
 if (existsSync(join(webDir, "dist", "index.html"))) process.exit(0);
 
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-const ci = spawnSync(npm, ["ci", "--no-audit", "--no-fund"], { cwd: webDir, stdio: "inherit" });
-if (ci.status) process.exit(ci.status ?? 1);
-const build = spawnSync(npm, ["run", "build"], { cwd: webDir, stdio: "inherit" });
+const env = { ...process.env, SWARM_SKIP_PREPARE: "1" };
+const installed = existsSync(join(root, "node_modules", "vite")) || existsSync(join(webDir, "node_modules", "vite"));
+if (!installed) {
+  const ci = spawnSync(npm, ["ci", "--no-audit", "--no-fund"], { cwd: root, stdio: "inherit", env });
+  if (ci.status) process.exit(ci.status ?? 1);
+}
+const build = spawnSync(npm, ["run", "build"], { cwd: root, stdio: "inherit", env });
 process.exit(build.status ?? 1);

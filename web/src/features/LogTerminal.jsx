@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ArrowDown } from "lucide-react";
 import { timeKyiv } from "../App.jsx";
 
 const AGENT_PALETTE = ["#ff7a33", "#38bdf8", "#3ddc97", "#a78bfa", "#f5c542", "#f472b6", "#22d3ee", "#fb7185"];
@@ -31,7 +32,7 @@ export default function LogTerminal({ logs, agents, runs, height = "h-full", sho
           );
         })}
       </div>
-      {!follow && <button type="button" onClick={() => setFollow(true)} className="absolute bottom-2 right-3 mono text-[10px] bg-accent text-black px-2 py-0.5 rounded">follow ↓</button>}
+      {!follow && <button type="button" onClick={() => setFollow(true)} className="absolute bottom-2 right-3 mono text-[10px] bg-accent text-black px-2 py-0.5 rounded inline-flex items-center gap-1">follow <ArrowDown size={14} strokeWidth={1.75} /></button>}
     </div>
   );
 }

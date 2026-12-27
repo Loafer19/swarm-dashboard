@@ -1,22 +1,35 @@
 import React, { useRef, useState } from "react";
+import { AlertTriangle, Check, Pause, Users } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago } from "../App.jsx";
 import { pushToast } from "../toast.js";
+import { Badge, Button } from "../ui/index.js";
+
+const SEMANTIC = {
+  running: "running",
+  idle: "idle",
+  active: "idle",
+  succeeded: "idle",
+  paused: "paused",
+  error: "error",
+  failed: "error",
+};
 
 export function StatusPill({ status }) {
+  const variant = SEMANTIC[status];
   const c = statusColor(status);
+  const style = variant ? undefined : { color: c, borderColor: c + "66", background: c + "14" };
   return (
-    <span className="mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md border flex items-center gap-1.5" style={{ color: c, borderColor: c + "66", background: c + "14" }}>
-      <span className={"w-1.5 h-1.5 rounded-full " + (status === "running" ? "pulse" : "")} style={{ background: c }} />
+    <Badge variant={variant || "paused"} dot pulse={status === "running"} style={style}>
       {status || "unknown"}
-    </span>
+    </Badge>
   );
 }
 
 export function StuckBadge({ minutes }) {
   return (
-    <span className="mono text-[10px] tracking-wider px-1.5 py-0.5 rounded-md border border-amber-400/70 text-amber-200 bg-amber-400/10" title={minutes ? "silent " + minutes + "m" : "stuck"}>
+    <Badge variant="stuck" title={minutes ? "silent " + minutes + "m" : "stuck"}>
       STUCK{minutes ? " " + minutes + "m" : ""}
-    </span>
+    </Badge>
   );
 }
 
@@ -30,7 +43,7 @@ export function useAction() {
     setBusy(key); setMsg(null);
     try {
       await api(path, { method: "POST", body: JSON.stringify(body || {}) });
-      const text = key + " ✓";
+      const text = key;
       setMsg({ ok: true, text });
       pushToast({ ok: true, text });
     } catch (e) {
@@ -45,11 +58,10 @@ export function useAction() {
   return { busy, msg, run };
 }
 
+const TONE = { accent: "primary", danger: "danger", default: "secondary" };
+
 export function Btn({ children, onClick, tone = "default", disabled, title }) {
-  const cls = tone === "accent" ? "bg-accent/15 border-accent/40 text-orange-300 hover:bg-accent/25"
-    : tone === "danger" ? "bg-red-500/10 border-red-500/40 text-red-300 hover:bg-red-500/20"
-    : "bg-white/5 border-white/10 text-white/75 hover:bg-white/10";
-  return <button type="button" title={title} disabled={disabled} onClick={onClick} className={"mono text-[11px] px-2.5 py-1 rounded-md border disabled:opacity-40 " + cls}>{children}</button>;
+  return <Button variant={TONE[tone] || "secondary"} size="sm" title={title} disabled={disabled} onClick={onClick}>{children}</Button>;
 }
 
 function AgentCard({ a, state, setSelected }) {
@@ -95,8 +107,8 @@ function AgentCard({ a, state, setSelected }) {
           {a.activeRunId ? "run " + fmtDur(a.activeRunStartedAt) : "last heartbeat " + ago(a.lastHeartbeatAt)}
           {a.lastRunStatus && !a.activeRunId ? " · last run " + a.lastRunStatus : ""}
         </div>
-        {a.errorReason && <div className="text-red-300 text-[11px] mt-1 truncate" title={a.errorReason}>⚠ {a.errorReason}</div>}
-        {paused && a.pauseReason && <div className="text-yellow-300 text-[11px] mt-1 truncate">⏸ {a.pauseReason}</div>}
+        {a.errorReason && <div className="text-red-300 text-[11px] mt-1 truncate flex items-center gap-1" title={a.errorReason}><AlertTriangle size={14} strokeWidth={1.75} /> {a.errorReason}</div>}
+        {paused && a.pauseReason && <div className="text-yellow-300 text-[11px] mt-1 truncate flex items-center gap-1"><Pause size={14} strokeWidth={1.75} /> {a.pauseReason}</div>}
       </div>
 
       {activity.length > 0 && (
@@ -114,7 +126,7 @@ function AgentCard({ a, state, setSelected }) {
         {(a.stuck || a.lastRunStatus === "failed") && (a.stuckRunId || a.lastRunId) && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(a.stuckRunId || a.lastRunId) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
         <Btn onClick={() => setSelected({ kind: "agent", id: a.id, tab: "console" })}>Console</Btn>
         <Btn onClick={() => setSelected({ kind: "agent", id: a.id })}>Inspect</Btn>
-        {msg && <span className={"mono text-[10px] ml-auto truncate " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
+        {msg && <span className={"mono text-[10px] ml-auto truncate inline-flex items-center gap-1 " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.ok && <Check size={14} strokeWidth={1.75} />}{msg.text}</span>}
       </div>
       {runs.length > 0 && <div className="flex gap-1">{runs.slice(0, 12).map((r) => <span key={r.id} title={r.status} className="h-1 flex-1 rounded-md" style={{ background: statusColor(r.status), opacity: 0.8 }} />)}</div>}
     </div>
@@ -129,7 +141,7 @@ export default function CardsView({ state, setSelected }) {
         <div className="glass px-4 py-2.5 mono text-[11px] text-white/55 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Swarm idle — no active grok_local runs right now. Showing live Paperclip state.</div>
       )}
       {agents.length === 0 ? (
-        <div className="glass p-10 text-center text-white/40 mono text-sm">No agents for this filter.</div>
+        <div className="glass p-10 text-center text-white/40 mono text-sm flex flex-col items-center gap-2"><Users size={18} strokeWidth={1.75} /> No agents for this filter.</div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {agents.map((a) => <AgentCard key={a.id} a={a} state={state} setSelected={setSelected} />)}

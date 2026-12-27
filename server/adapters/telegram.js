@@ -1,5 +1,5 @@
 // Two-way Telegram bridge. Optional: the dashboard works with no token configured.
-import { readJson, writeJson } from "./data-dir.js";
+import { readJson, writeJson } from "../store/data-dir.js";
 
 const CONFIG_FILE = "telegram.json";
 const SENT_FILE = "telegram-sent.json";

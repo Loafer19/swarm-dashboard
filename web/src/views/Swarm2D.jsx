@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, RotateCcw } from "lucide-react";
 import { statusColor, timeKyiv } from "../App.jsx";
 import { heatColor, pickHandoffs, HANDOFF_COLORS, scoreAgents } from "../heatmap.js";
 import SceneSwitch from "./SceneSwitch.jsx";
@@ -214,7 +215,7 @@ export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, s
     <div className="h-full relative swarm3d-bg overflow-hidden">
       <div className="graph-toolbar select-none">
         <SceneSwitch sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
-        <button type="button" onClick={() => setCam({ x: 0, y: 0, k: 1 })} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">reset</button>
+        <button type="button" onClick={() => setCam({ x: 0, y: 0, k: 1 })} className="inline-flex items-center gap-1 mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white"><RotateCcw size={14} strokeWidth={1.75} />reset</button>
       </div>
       <div ref={wrap} className="graph-stage touch-none cursor-grab active:cursor-grabbing" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}>
         <svg viewBox={`0 0 ${geom.W} ${geom.H}`} className="w-full h-full" role="img" aria-label="Swarm graph">
@@ -266,8 +267,8 @@ export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, s
         </div>
       </div>
       {hover?.kind === "handoff" && (
-        <div className="graph-hover glass px-3 py-2 mono text-[11px] space-y-0.5">
-          <div>{hover.fromName} → {hover.toName}</div>
+        <div className="graph-hover glass px-3 py-2 mono text-[11px] space-y-0.5" role="tooltip">
+          <div className="inline-flex items-center gap-1">{hover.fromName} <ArrowRight size={14} strokeWidth={1.75} /> {hover.toName}</div>
           <div className="text-accent">{hover.kind} · {hover.issueIdentifier}</div>
           <div className="text-white/80 truncate" title={hover.title}>{hover.title}</div>
           <div className="text-white/40">{timeKyiv(hover.at)}</div>

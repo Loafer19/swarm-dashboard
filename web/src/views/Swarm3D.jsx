@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ArrowRight, RotateCw } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { statusColor, timeKyiv } from "../App.jsx";
 import { heatColor, pickHandoffs, HANDOFF_COLORS, scoreAgents } from "../heatmap.js";
 import { useGraphReplay } from "../replay.js";
-import Scrubber, { HeatLegend } from "../components/Scrubber.jsx";
+import Scrubber, { HeatLegend } from "../features/Scrubber.jsx";
 import SceneSwitch from "./SceneSwitch.jsx";
 import Swarm2D from "./Swarm2D.jsx";
 
@@ -446,7 +447,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       <div ref={mountRef} className="graph-stage" />
       <div className="graph-toolbar select-none">
         <SceneSwitch sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
-        <button type="button" onClick={() => setAutoRotate((v) => !v)} className={"mono text-[11px] h-7 px-2.5 rounded-md border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60 hover:text-white")}>auto-rotate {autoRotate ? "on" : "off"}</button>
+        <button type="button" onClick={() => setAutoRotate((v) => !v)} className={"inline-flex items-center gap-1 mono text-[11px] h-7 px-2.5 rounded-md border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60 hover:text-white")}><RotateCw size={14} strokeWidth={1.75} />auto-rotate {autoRotate ? "on" : "off"}</button>
         {Object.keys(PRESETS).map((p) => <button type="button" key={p} onClick={() => preset(p)} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">{p}</button>)}
         <button type="button" onClick={() => preset("iso")} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">reset</button>
       </div>
@@ -458,8 +459,8 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         </div>
       </div>
       {hover?.kind === "handoff" && (
-        <div className="graph-hover glass px-3 py-2 mono text-[11px] space-y-0.5">
-          <div>{hover.fromName} → {hover.toName}</div>
+        <div className="graph-hover glass px-3 py-2 mono text-[11px] space-y-0.5" role="tooltip">
+          <div className="inline-flex items-center gap-1">{hover.fromName} <ArrowRight size={14} strokeWidth={1.75} /> {hover.toName}</div>
           <div className="text-accent">{hover.kindName} · {hover.issueIdentifier}</div>
           <div className="text-white/80 truncate" title={hover.title}>{hover.title}</div>
           <div className="text-white/40">{hover.when}</div>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { fmtDur, statusColor, timeKyiv } from "../App.jsx";
-import { StatusPill } from "../views/CardsView.jsx";
+import { StatusPill, StuckBadge } from "../views/CardsView.jsx";
 
 const FILTERS = [
   { id: "all", label: "all" },
@@ -62,7 +62,7 @@ export default function LiveConsole({ logs, agents, runs, focus, tall = false })
       <div className="flex flex-col gap-1.5 shrink-0 select-none">
         <div className="flex items-center gap-1.5 min-w-0">
           {run ? <StatusPill status={run.status} /> : <span className="mono text-[10px] text-white/40">no run</span>}
-          {run?.stuck && <span className="mono text-[10px] tracking-wider px-1.5 py-0.5 rounded-md border border-amber-400/70 text-amber-200 bg-amber-400/10 shrink-0">STUCK{run.stuckMinutes ? " " + run.stuckMinutes + "m" : ""}</span>}
+          {run?.stuck && <StuckBadge minutes={run.stuckMinutes} />}
           <span className="mono text-[10px] text-white/45 truncate min-w-0" title={meta}>{meta}</span>
         </div>
         <div className="flex items-center gap-1.5 min-w-0">

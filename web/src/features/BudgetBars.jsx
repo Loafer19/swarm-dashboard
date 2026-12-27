@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, fmtCost } from "../App.jsx";
 import { pushToast } from "../toast.js";
+import { Button, Input } from "../ui/index.js";
 
 function Bar({ label, spentCents, capUsd, pct }) {
   const level = pct == null ? "ok" : pct >= 100 ? "over" : pct >= 80 ? "warn" : "ok";
@@ -59,12 +60,12 @@ export function BudgetEditor({ agent }) {
       <BudgetBars budget={budget} />
       <div className="flex flex-wrap items-end gap-2">
         <label className="mono text-[10px] text-white/45">Daily USD
-          <input type="number" min="0" step="0.5" value={daily} onChange={(e) => setDaily(e.target.value)} placeholder="none" className="mt-1 block w-24 bg-black/40 border border-white/10 rounded-md px-2 py-1 text-white outline-none focus:border-accent" />
+          <Input type="number" min="0" step="0.5" value={daily} onChange={(e) => setDaily(e.target.value)} placeholder="none" className="mt-1 w-24" />
         </label>
         <label className="mono text-[10px] text-white/45">Monthly USD
-          <input type="number" min="0" step="1" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="none" className="mt-1 block w-24 bg-black/40 border border-white/10 rounded-md px-2 py-1 text-white outline-none focus:border-accent" />
+          <Input type="number" min="0" step="1" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="none" className="mt-1 w-24" />
         </label>
-        <button type="button" disabled={busy} onClick={save} className="mono text-[11px] px-2.5 py-1 rounded-md bg-accent text-black font-bold disabled:opacity-40">{busy ? "…" : "Save"}</button>
+        <Button variant="primary" size="sm" disabled={busy} onClick={save}>{busy ? "…" : "Save"}</Button>
       </div>
       <div className="mono text-[10px] text-white/30">Empty clears a cap. Warns at 80% and 100%.</div>
     </div>

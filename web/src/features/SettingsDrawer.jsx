@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
+import { Button, Drawer, Input, Toggle } from "../ui/index.js";
 
 const ALERTS = [
   { id: "stuck", label: "Stuck tasks" },
@@ -9,7 +10,7 @@ const ALERTS = [
   { id: "attention", label: "Approvals, blocks, errors" },
 ];
 
-export default function SettingsDrawer({ onClose }) {
+export default function SettingsDrawer({ onClose, container }) {
   const [status, setStatus] = useState(null);
   const [token, setToken] = useState("");
   const [chatId, setChatId] = useState("");
@@ -71,12 +72,14 @@ export default function SettingsDrawer({ onClose }) {
   };
 
   return (
-    <aside className="layer-drawer" aria-label="Settings">
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.06] select-none">
-        <div className="mono text-[10px] uppercase tracking-[0.25em] text-accent truncate">Settings · Telegram</div>
-        <button type="button" onClick={onClose} className="close-x" aria-label="Close settings">×</button>
-      </div>
-      <div className="flex-1 overflow-y-auto scroll-thin p-4 space-y-4">
+    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings · Telegram" label="Settings" container={container} footer={
+      <>
+        <Button variant="primary" size="md" disabled={busy} onClick={save}>Save</Button>
+        <Button variant="secondary" size="md" disabled={busy} onClick={test}>Send test</Button>
+        <Button variant="ghost" size="md" disabled={busy || !status?.tokenSet} onClick={clearToken}>Clear token</Button>
+      </>
+    }>
+      <div className="space-y-4">
         <div className="glass p-3 space-y-1 mono text-[11px]">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full" style={{ background: status?.configured ? "#3ddc97" : "#8b90a0" }} />
@@ -90,26 +93,20 @@ export default function SettingsDrawer({ onClose }) {
         </div>
         <p className="text-xs text-white/45">Optional. The control room works with Telegram unset. Values are stored on the server and never shown in full.</p>
         <label className="block text-xs text-white/50">Bot token
-          <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={status?.tokenSet ? "saved · enter to replace" : "123456:ABC…"} className="mt-1 w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-sm text-white mono outline-none focus:border-accent" />
+          <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={status?.tokenSet ? "saved · enter to replace" : "123456:ABC…"} className="mt-1 mono" />
         </label>
         <label className="block text-xs text-white/50">Chat id
-          <input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-100…" className="mt-1 w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-sm text-white mono outline-none focus:border-accent" />
+          <Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-100…" className="mt-1 mono" />
         </label>
         <label className="block text-xs text-white/50">Webhook secret
-          <input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={status?.secretSet ? "saved · enter to replace" : "shared header secret"} className="mt-1 w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-sm text-white mono outline-none focus:border-accent" />
+          <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={status?.secretSet ? "saved · enter to replace" : "shared header secret"} className="mt-1 mono" />
         </label>
-        <label className="flex items-center gap-2 text-sm text-white/75">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="accent-[#ff5500]" />
-          Bridge enabled
-        </label>
+        <Toggle id="tg-enabled" checked={enabled} onCheckedChange={setEnabled} label="Bridge enabled" />
         <div>
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Alerts</div>
           <div className="grid grid-cols-2 gap-1.5">
             {ALERTS.map((a) => (
-              <label key={a.id} className="flex items-center gap-2 text-xs text-white/70">
-                <input type="checkbox" checked={Boolean(alerts[a.id])} onChange={(e) => setAlerts((prev) => ({ ...prev, [a.id]: e.target.checked }))} className="accent-[#ff5500]" />
-                {a.label}
-              </label>
+              <Toggle key={a.id} id={"tg-alert-" + a.id} checked={Boolean(alerts[a.id])} onCheckedChange={(on) => setAlerts((prev) => ({ ...prev, [a.id]: on }))} label={a.label} />
             ))}
           </div>
         </div>
@@ -120,11 +117,6 @@ export default function SettingsDrawer({ onClose }) {
           <div>Telegram sends header <span className="mono">X-Telegram-Bot-Api-Secret-Token</span>. That route stays open when the dashboard password is set. For a laptop with no public URL, run with <span className="mono">TELEGRAM_POLLING=1</span>.</div>
         </div>
       </div>
-      <div className="p-3 border-t border-white/5 flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={save} className="mono text-[11px] px-3 py-1.5 rounded-md bg-accent text-black font-bold disabled:opacity-40">Save</button>
-        <button type="button" disabled={busy} onClick={test} className="mono text-[11px] px-3 py-1.5 rounded-md border border-white/10 text-white/80 disabled:opacity-40">Send test</button>
-        <button type="button" disabled={busy || !status?.tokenSet} onClick={clearToken} className="mono text-[11px] px-3 py-1.5 rounded-md border border-white/10 text-white/50 disabled:opacity-40">Clear token</button>
-      </div>
-    </aside>
+    </Drawer>
   );
 }

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Command, Search } from "lucide-react";
 import { api } from "../App.jsx";
+import { Modal } from "../ui/index.js";
 
 export default function CommandPalette({ state, modes, mode, sceneMode, showLabels, heatmap, selected, onClose, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap }) {
   const [q, setQ] = useState("");
@@ -79,10 +81,11 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
 
   let lastGroup = "";
   return (
-    <div className="fixed inset-0 z-[50] bg-black/70 flex items-start justify-center p-3 pt-[10vh]" onMouseDown={onClose}>
-      <div onMouseDown={(e) => e.stopPropagation()} className="panel-solid w-full max-w-xl overflow-hidden" role="dialog" aria-label="Command palette">
+    <Modal open onOpenChange={(next) => { if (!next) onClose(); }} label="Command palette" className="max-w-xl overflow-hidden p-0" onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus(); }}>
+      <div>
         <div className="flex items-center gap-2 px-3 border-b border-white/10">
-          <span className="mono text-[10px] text-accent">⌘K</span>
+          <span className="mono text-[10px] text-accent inline-flex items-center gap-1"><Command size={14} strokeWidth={1.75} />K</span>
+          <Search size={14} strokeWidth={1.75} className="text-white/35" />
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Agents, issues, views, actions…" className="flex-1 bg-transparent py-3 text-sm outline-none" />
           <button type="button" onClick={onClose} className="mono text-[10px] text-white/40 hover:text-white px-1.5 py-1 rounded" aria-label="Close command palette">esc</button>
         </div>
@@ -104,6 +107,6 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
         </div>
         {error && <div className="px-3 py-2 text-xs text-red-300 border-t border-white/10">{error}</div>}
       </div>
-    </div>
+    </Modal>
   );
 }

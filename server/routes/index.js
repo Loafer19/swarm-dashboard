@@ -1,0 +1,20 @@
+// Mount order matches the previous server: public routes, webhook, then the auth gate.
+import { authed, mountAuth } from "./auth.js";
+import { mountRead } from "./read.js";
+import { mountBudgets } from "./budgets.js";
+import { mountHistory } from "./history.js";
+import { mountDemo } from "./demo.js";
+import { mountTelegramWebhook, mountTelegramApi } from "./telegram.js";
+
+export function mountRoutes(app, { memory, demoStore, runtime, control }) {
+  mountAuth(app, memory);
+  mountTelegramWebhook(app, memory);
+  app.use("/api", (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: "auth_required" })));
+  mountRead(app, { memory, demoStore, runtime });
+  control.mount(app);
+  mountBudgets(app, { memory, refresh: (broadcast) => runtime.refresh(broadcast) });
+  mountHistory(app, { memory, demoStore });
+  mountDemo(app, { demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
+  mountTelegramApi(app, memory);
+  app.use("/api", (_req, res) => res.status(404).json({ error: "not_found" }));
+}

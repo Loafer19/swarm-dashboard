@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { ArrowRight, X } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
+import { Input } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge } from "../views/CardsView.jsx";
 import LogTerminal from "./LogTerminal.jsx";
 import LiveConsole from "./LiveConsole.jsx";
@@ -44,7 +46,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
     <aside className="layer-inspector" aria-label={selected.kind + " inspector"}>
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.06] select-none">
         <div className="mono text-[10px] uppercase tracking-[0.25em] text-accent truncate">{selected.kind} inspector</div>
-        <button type="button" onClick={onClose} className="close-x" aria-label="Close inspector">×</button>
+        <button type="button" onClick={onClose} className="close-x" aria-label="Close inspector"><X size={16} strokeWidth={1.75} /></button>
       </div>
       {(agent || focusRun) && (
         <div className="px-4 pt-2 flex gap-1 select-none">
@@ -134,10 +136,10 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               <div className="mono text-accent text-xs">{issue.identifier} · {issue.priority}</div>
               <div className="text-lg font-semibold leading-snug break-words" title={issue.title}>{issue.title}</div>
               {issue.description && <div className="text-sm text-white/65 mt-1 whitespace-pre-wrap">{issue.description}</div>}
-              <div className="flex items-center gap-2 mt-1"><StatusPill status={issue.status} />{assignee && <button className="mono text-[11px] text-white/50 hover:text-accent" onClick={() => setSelected({ kind: "agent", id: assignee.id })}>→ {assignee.name}</button>}</div>
+              <div className="flex items-center gap-2 mt-1"><StatusPill status={issue.status} />{assignee && <button className="mono text-[11px] text-white/50 hover:text-accent inline-flex items-center gap-1" onClick={() => setSelected({ kind: "agent", id: assignee.id })}><ArrowRight size={14} strokeWidth={1.75} /> {assignee.name}</button>}</div>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {issue.status === "in_review" && <Btn tone="accent" disabled={busy} onClick={() => run("approve", "/api/control/issues/" + issue.id + "/approve")}>Approve → done</Btn>}
+              {issue.status === "in_review" && <Btn tone="accent" disabled={busy} onClick={() => run("approve", "/api/control/issues/" + issue.id + "/approve")}>Approve <ArrowRight size={14} strokeWidth={1.75} /> done</Btn>}
               {agentRuns.find((r) => ["running", "queued", "starting"].includes(r.status)) && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(issue.id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
               {(issue.status === "blocked" || agentRuns.some((r) => r.stuck || r.status === "failed")) && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(issue.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
             </div>
@@ -175,7 +177,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
       </div>
       {issueId && (
         <div className="p-3 border-t border-white/5 flex gap-2">
-          <input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 bg-black/40 border border-white/10 rounded-md px-3 py-2 text-xs mono outline-none focus:border-accent" />
+          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 text-xs mono" />
           <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
         </div>
       )}

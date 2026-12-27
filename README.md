@@ -69,7 +69,7 @@ npx github:Loafer19/swarm-dashboard --database-url postgres://user:pass@localhos
 ```bash
 git clone https://github.com/Loafer19/swarm-dashboard.git
 cd swarm-dashboard
-npm install && npm --prefix web install
+npm install
 npm run build
 node server/index.js          # sandbox
 # or

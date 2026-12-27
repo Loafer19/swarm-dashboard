@@ -1,13 +1,15 @@
 import React from "react";
+import { CheckCircle2 } from "lucide-react";
 import { ago, fmtCost } from "../App.jsx";
 import { Btn, StuckBadge, useAction } from "../views/CardsView.jsx";
+import { Drawer } from "../ui/index.js";
 
 function approvalText(a) {
   const p = a.payload || {};
   return p.summary || p.title || p.reason || a.type || "approval";
 }
 
-export default function AttentionInbox({ attention, state, onClose, setSelected, loadLogs }) {
+export default function AttentionInbox({ attention, state, onClose, setSelected, loadLogs, container }) {
   const { busy, msg, run } = useAction();
   const agentName = (id) => state.agents.find((a) => a.id === id)?.name || "agent";
   const groups = [
@@ -27,13 +29,8 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
   };
 
   return (
-    <aside className="layer-drawer" aria-label="Attention inbox">
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.06] select-none shrink-0">
-        <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Attention</div>
-        <button type="button" onClick={onClose} className="close-x" aria-label="Close inbox">×</button>
-      </div>
-      <div className="flex-1 overflow-y-auto scroll-thin p-3">
-      {empty && <div className="text-sm text-white/40 py-8 text-center">All clear.</div>}
+    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Attention" label="Attention inbox" container={container}>
+      {empty && <div className="text-sm text-white/40 py-8 text-center flex flex-col items-center gap-2"><CheckCircle2 size={18} strokeWidth={1.75} /> All clear.</div>}
       {groups.map((g) => g.items.length === 0 ? null : (
         <section key={g.key} className="mb-3">
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1.5">{g.label} · {g.items.length}</div>
@@ -95,7 +92,6 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
         </section>
       ))}
       {msg && <div className={"mono text-[10px] " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</div>}
-      </div>
-    </aside>
+    </Drawer>
   );
 }

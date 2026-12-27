@@ -12,6 +12,10 @@
     "LICENSE",
     "README.md"
   ],
+  "workspaces": [
+    "server",
+    "web"
+  ],
   "scripts": {
     "build": "npm --prefix web run build",
     "start": "node server/index.js",

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Pause, Play, Radio } from "lucide-react";
 import { timeKyiv } from "../App.jsx";
+import { Button } from "../ui/index.js";
 
 function label(ts) {
   return timeKyiv(ts).slice(0, 5);
@@ -49,7 +51,7 @@ export default function Scrubber({ replay }) {
 
   return (
     <div className="graph-scrubber select-none">
-      <button type="button" onClick={() => (replay.playing ? replay.pause() : replay.play())} className="mono text-[11px] h-7 px-2 rounded-md bg-accent text-black font-bold shrink-0">{replay.playing ? "Pause" : "Play"}</button>
+      <Button variant="primary" size="sm" className="shrink-0" onClick={() => (replay.playing ? replay.pause() : replay.play())}>{replay.playing ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}{replay.playing ? "Pause" : "Play"}</Button>
       <div className="scrub-speeds seg">
         {[1, 2, 5].map((n) => (
           <button key={n} type="button" data-on={replay.speed === n ? "1" : "0"} aria-pressed={replay.speed === n} onClick={() => replay.setSpeed(n)}>{n}x</button>
@@ -90,7 +92,7 @@ export default function Scrubber({ replay }) {
       <div className={"mono text-[10px] h-7 px-2 rounded-md border inline-flex items-center shrink-0 whitespace-nowrap " + (replay.mode === "replay" ? "border-amber-300/50 text-amber-200" : "border-white/10 text-white/55")}>
         {replay.mode === "replay" ? "REPLAY" : "LIVE"} · {label(at)}
       </div>
-      <button type="button" onClick={replay.goLive} className={"mono text-[11px] h-7 px-2 rounded-md border shrink-0 " + (replay.mode === "live" ? "border-accent/50 text-orange-300" : "border-white/15 text-white/70 hover:text-white")}>LIVE</button>
+      <Button variant={replay.mode === "live" ? "primary" : "secondary"} size="sm" className="shrink-0" onClick={replay.goLive}><Radio size={14} strokeWidth={1.75} />LIVE</Button>
     </div>
   );
 }
