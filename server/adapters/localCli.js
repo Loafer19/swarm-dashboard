@@ -148,6 +148,9 @@ export function createLocalCliAdapter({ memory } = {}) {
     for (const [key, value] of Object.entries(run)) {
       if (!key.startsWith("_")) out[key] = value;
     }
+    if (typeof out.result === "string" && out.result.length > 24000) {
+      out.result = out.result.slice(0, 24000);
+    }
     return out;
   }
 
@@ -308,8 +311,10 @@ export function createLocalCliAdapter({ memory } = {}) {
   }
 
   function candidateBins(name) {
-    const home = os.homedir();
-    return [
+    const home = process.env.HOME || os.homedir();
+    const list = [
+      path.join(dataDir(), "bin", name),
+      process.env.GROK_HOME ? path.join(process.env.GROK_HOME, "bin", name) : null,
       path.join(home, ".local", "bin", name),
       path.join(home, ".local", "share", "mise", "shims", name),
       path.join(home, ".grok", "bin", name),
@@ -317,6 +322,7 @@ export function createLocalCliAdapter({ memory } = {}) {
       path.join(home, ".claude", "bin", name),
       path.join(home, ".codex", "bin", name),
     ];
+    return list.filter(Boolean);
   }
 
   async function detectOne(name) {
@@ -366,8 +372,8 @@ export function createLocalCliAdapter({ memory } = {}) {
     return clis?.[agent.cli]?.path || agent.cli;
   }
 
-  function buildInvocation(agent, prompt, cwd, clis) {
-    const model = String(agent.model || "").trim();
+  function buildInvocation(agent, prompt, cwd, clis, modelOverride = null) {
+    const model = String(modelOverride || agent.model || "").trim();
     if (model.startsWith("-")) fail(400, "bad model");
     if (agent.cli === "grok") {
       const format = clis?.grok?.outputFormat || "stream-json";
@@ -439,20 +445,46 @@ export function createLocalCliAdapter({ memory } = {}) {
   }
 
   function noteUsage(run, obj) {
-    const usage = obj && (obj.usage || (obj.message && obj.message.usage));
-    if (!usage || typeof usage !== "object") return;
-    const input = Number(usage.input_tokens ?? usage.inputTokens ?? 0);
-    const output = Number(usage.output_tokens ?? usage.outputTokens ?? 0);
-    if (Number.isFinite(input) && input > (run.inputTokens || 0)) run.inputTokens = input;
-    if (Number.isFinite(output) && output > (run.outputTokens || 0)) run.outputTokens = output;
-    const usd = usage.cost_usd ?? usage.costUsd;
+    if (!obj || typeof obj !== "object") return;
+    const usage = obj.usage || (obj.message && obj.message.usage);
+    if (usage && typeof usage === "object") {
+      const input = Number(usage.input_tokens ?? usage.inputTokens ?? 0);
+      const output = Number(usage.output_tokens ?? usage.outputTokens ?? 0);
+      const cacheRead = Number(
+        usage.cache_read_input_tokens ?? usage.cacheReadTokens ?? usage.cacheReadInputTokens
+        ?? usage.cached_input_tokens ?? usage.cachedInputTokens ?? 0
+      );
+      const cacheWrite = Number(usage.cache_creation_input_tokens ?? usage.cacheWriteTokens ?? 0);
+      const cached = (Number.isFinite(cacheRead) ? cacheRead : 0) + (Number.isFinite(cacheWrite) ? cacheWrite : 0);
+      if (Number.isFinite(input) && input > (run.inputTokens || 0)) run.inputTokens = input;
+      if (Number.isFinite(output) && output > (run.outputTokens || 0)) run.outputTokens = output;
+      if (cached > (run.cachedInputTokens || 0)) run.cachedInputTokens = cached;
+    }
+    const usd = obj.total_cost_usd ?? obj.totalCostUsd ?? usage?.total_cost_usd ?? usage?.cost_usd ?? usage?.costUsd;
     if (usd != null && Number.isFinite(Number(usd))) {
       run.costCents = Math.max(run.costCents || 0, Math.round(Number(usd) * 100));
     }
   }
 
+  function extractEventText(obj) {
+    if (!obj || typeof obj !== "object") return "";
+    if (obj.type === "result" && typeof obj.result === "string" && obj.result.trim()) {
+      return obj.result.trim();
+    }
+    if (obj.type === "result" && typeof obj.text === "string" && obj.text.trim()) {
+      return obj.text.trim();
+    }
+    if (obj.type === "assistant" && Array.isArray(obj.message?.content)) {
+      const texts = obj.message.content
+        .filter((c) => c && c.type === "text" && typeof c.text === "string" && c.text.trim())
+        .map((c) => c.text.trim());
+      if (texts.length) return texts.join("\n");
+    }
+    return "";
+  }
+
   function emit(run, stream, message) {
-    const text = String(message ?? "");
+    const text = String(message ?? "").replace(/\r$/, "");
     if (!text.trim()) return;
     run._seq = (run._seq || 0) + 1;
     const row = {
@@ -471,7 +503,17 @@ export function createLocalCliAdapter({ memory } = {}) {
         const obj = JSON.parse(trimmed);
         if (obj && typeof obj === "object") {
           if (typeof obj.type === "string" && obj.type) row.type = obj.type.slice(0, 80);
-          if (typeof obj.message === "string" && obj.message) row.message = obj.message.slice(0, 8000);
+          const extracted = extractEventText(obj);
+          if (extracted) {
+            row.message = extracted.slice(0, 8000);
+            if (obj.type === "result") {
+              run.result = extracted.slice(0, 100000);
+            } else if (obj.type === "assistant") {
+              run._assistantText = ((run._assistantText ? run._assistantText + "\n" : "") + extracted).slice(-100000);
+            }
+          } else if (typeof obj.message === "string" && obj.message) {
+            row.message = obj.message.slice(0, 8000);
+          }
           const encoded = JSON.stringify(obj);
           if (encoded.length <= 8000) row.payload = obj;
           noteUsage(run, obj);
@@ -488,11 +530,12 @@ export function createLocalCliAdapter({ memory } = {}) {
     scheduleSave();
   }
 
+  // Strict line-buffered splitter so JSONL events (e.g. grok/claude stream-json)
+  // are never torn across arbitrary chunk boundaries or short flush timers.
   function makeSplitter(run, stream) {
+    const MAX_LINE_BYTES = 256 * 1024;
     let carry = "";
-    let timer = null;
     const flushCarry = () => {
-      if (timer) { clearTimeout(timer); timer = null; }
       if (!carry) return;
       const text = carry;
       carry = "";
@@ -501,14 +544,13 @@ export function createLocalCliAdapter({ memory } = {}) {
     return {
       push(chunk) {
         carry += chunk;
-        const parts = carry.split("\n");
-        carry = parts.pop() || "";
-        for (const line of parts) emit(run, stream, line);
-        if (carry.length >= 512) flushCarry();
-        else if (carry && !timer) {
-          timer = setTimeout(flushCarry, 120);
-          timer.unref?.();
+        let idx;
+        while ((idx = carry.indexOf("\n")) !== -1) {
+          const line = carry.slice(0, idx);
+          carry = carry.slice(idx + 1);
+          emit(run, stream, line);
         }
+        if (carry.length >= MAX_LINE_BYTES) flushCarry();
       },
       end: flushCarry,
     };
@@ -583,6 +625,12 @@ export function createLocalCliAdapter({ memory } = {}) {
     const worktreePath = path.join(repoPath, ".swarm-worktrees", String(runId).replace(/[^a-z0-9_-]/gi, ""));
     fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
     const base = safeRef(agent.baseBranch) || "HEAD";
+    if (base !== "HEAD") {
+      const remoteRef = base.startsWith("origin/") ? base.slice("origin/".length) : base;
+      try { await git(repoPath, ["fetch", "origin", remoteRef]); } catch { /* offline or local-only ref */ }
+    } else {
+      try { await git(repoPath, ["fetch", "--prune", "origin"]); } catch { /* best-effort */ }
+    }
     try {
       await git(repoPath, ["worktree", "add", "-b", branch, worktreePath, base]);
     } catch (e) {
@@ -597,6 +645,7 @@ export function createLocalCliAdapter({ memory } = {}) {
   function settle(run, status, error, code) {
     if (run._settled) return;
     run._settled = true;
+    if (!run.result && run._assistantText) run.result = run._assistantText.slice(0, 100000);
     children.delete(run.id);
     if (run.status !== "cancelled") {
       run.status = status;
@@ -642,7 +691,7 @@ export function createLocalCliAdapter({ memory } = {}) {
 
   async function spawnRun(run, agent, cwd) {
     const clis = await detectClis();
-    const invocation = buildInvocation(agent, run.prompt, cwd, clis);
+    const invocation = buildInvocation(agent, run.prompt, cwd, clis, run.model);
     let child;
     try {
       child = spawn(invocation.bin, invocation.args, {
@@ -709,7 +758,9 @@ export function createLocalCliAdapter({ memory } = {}) {
       liveness: "starting",
       inputTokens: 0,
       outputTokens: 0,
+      cachedInputTokens: 0,
       costCents: 0,
+      result: null,
       model: model || agent.model || null,
       modelTier: modelTier || null,
       cli: agent.cli,
@@ -833,7 +884,10 @@ export function createLocalCliAdapter({ memory } = {}) {
       liveness: run.liveness,
       inputTokens: Math.round(run.inputTokens || 0),
       outputTokens: Math.round(run.outputTokens || 0),
+      cachedInputTokens: Math.round(run.cachedInputTokens || 0),
+      tokens: Math.round((run.inputTokens || 0) + (run.cachedInputTokens || 0) + (run.outputTokens || 0)),
       costCents: Math.round((run.costCents || 0) * 100) / 100,
+      result: run.result || run._assistantText || null,
       model: run.model || null,
       cli: run.cli || null,
       branch: run.branch || null,
@@ -901,7 +955,8 @@ export function createLocalCliAdapter({ memory } = {}) {
     if (ACTIVE.has(prev.status)) fail(409, "run is still active");
     const agent = mustAgent(prev.agentId);
     const issue = prev.issueId ? state.issues.find((i) => i.id === prev.issueId) || null : null;
-    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry" });
+    const reuse = prev.worktreePath && fs.existsSync(prev.worktreePath) ? prev : null;
+    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry", reuse, model: prev.model || null });
     pushActivity({ action: "run.retried", entityType: "heartbeat_run", entityId: woke.runId, agentId: agent.id, runId: woke.runId });
     flush();
     return woke;
@@ -985,10 +1040,14 @@ export function createLocalCliAdapter({ memory } = {}) {
     let branch = null;
     let worktreePath = null;
     if (wake && assignee) {
+      const reuse = payload.reuseWorktreePath && fs.existsSync(String(payload.reuseWorktreePath))
+        ? { worktreePath: String(payload.reuseWorktreePath), branch: payload.reuseBranch ? String(payload.reuseBranch) : null }
+        : null;
       const woke = await startRun(assignee, {
         issue,
         prompt: payload.prompt || null,
         source: payload.source || "on_demand",
+        reuse,
         model: payload.model || null,
         modelTier: payload.modelTier || null,
       });
@@ -1140,7 +1199,7 @@ export function createLocalCliAdapter({ memory } = {}) {
         agentId: run.agentId,
         at,
         costCents: run.costCents || 0,
-        tokens: Math.round((run.inputTokens || 0) + (run.outputTokens || 0)),
+        tokens: Math.round((run.inputTokens || 0) + (run.cachedInputTokens || 0) + (run.outputTokens || 0)),
       });
     }
     return {
@@ -1164,7 +1223,8 @@ export function createLocalCliAdapter({ memory } = {}) {
       model: run.model,
       inputTokens: run.inputTokens || 0,
       outputTokens: run.outputTokens || 0,
-      tokens: (run.inputTokens || 0) + (run.outputTokens || 0),
+      cachedInputTokens: run.cachedInputTokens || 0,
+      tokens: (run.inputTokens || 0) + (run.cachedInputTokens || 0) + (run.outputTokens || 0),
       costCents: run.costCents || 0,
       at: run.finishedAt || run.lastOutputAt || run.startedAt || run.createdAt,
       runId: run.id,
@@ -1180,8 +1240,9 @@ export function createLocalCliAdapter({ memory } = {}) {
       const spend = mine.reduce((sum, run) => ({
         input: sum.input + (run.inputTokens || 0),
         output: sum.output + (run.outputTokens || 0),
+        cached: sum.cached + (run.cachedInputTokens || 0),
         cents: sum.cents + (run.costCents || 0),
-      }), { input: 0, output: 0, cents: 0 });
+      }), { input: 0, output: 0, cached: 0, cents: 0 });
       const rawStatus = agent.paused ? "paused" : "idle";
       return {
         id: agent.id,
@@ -1200,7 +1261,7 @@ export function createLocalCliAdapter({ memory } = {}) {
         pausedAt: agent.pausedAt || null,
         errorReason: !activeRun && lastRun?.status === "failed" ? lastRun.error : null,
         lastHeartbeatAt: activeRun?.lastOutputAt || lastRun?.finishedAt || agent.updatedAt || null,
-        tokens: { input: Math.round(spend.input), output: Math.round(spend.output), cached: 0 },
+        tokens: { input: Math.round(spend.input), output: Math.round(spend.output), cached: Math.round(spend.cached) },
         costCents: Math.round(spend.cents),
         budgetCents: agent.monthlyBudgetUsd != null ? Math.round(Number(agent.monthlyBudgetUsd) * 100) : null,
         activeRunId: activeRun?.id || null,
@@ -1283,7 +1344,7 @@ export function createLocalCliAdapter({ memory } = {}) {
         runs24h: runs.filter((run) => new Date(run.createdAt).getTime() > dayAgo).length,
         issuesOpen: issues.filter((issue) => !["done", "cancelled"].includes(issue.status)).length,
         issuesDone: issues.filter((issue) => issue.status === "done").length,
-        tokens: agentRows.reduce((sum, agent) => sum + agent.tokens.input + agent.tokens.output, 0),
+        tokens: agentRows.reduce((sum, agent) => sum + agent.tokens.input + agent.tokens.cached + agent.tokens.output, 0),
         costCents: agentRows.reduce((sum, agent) => sum + agent.costCents, 0),
         pendingApprovals: approvals.length,
       },
