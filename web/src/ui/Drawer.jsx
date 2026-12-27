@@ -2,12 +2,12 @@ import React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
-export function Drawer({ open = true, onOpenChange, title, label, children, footer, container }) {
+export function Drawer({ open = true, onOpenChange, title, label, children, footer, container, onOpenAutoFocus }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal container={container || undefined}>
         <Dialog.Overlay className="drawer-backdrop" />
-        <Dialog.Content className="layer-drawer" aria-label={label || title}>
+        <Dialog.Content className="layer-drawer" aria-label={label || title} onOpenAutoFocus={onOpenAutoFocus}>
           <div className="drawer-head">
             <Dialog.Title className="drawer-title">{title}</Dialog.Title>
             <Dialog.Description className="sr-only">{label || title}</Dialog.Description>

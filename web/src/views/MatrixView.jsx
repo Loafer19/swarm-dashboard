@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { ArrowLeft } from "lucide-react";
 import { statusColor, fmtDur, ago } from "../App.jsx";
-import { Btn, useAction, StatusPill, StuckBadge, FailedBadge } from "./CardsView.jsx";
+import { Btn, useAction, StatusPill, StuckBadge } from "./CardsView.jsx";
 
 const COLS = [
   { key: "backlog", label: "Backlog", match: ["backlog"] },
@@ -186,26 +186,7 @@ export default function MatrixView({ state, setSelected }) {
         )}
       </section>
 
-      <section className="grid lg:grid-cols-[260px_minmax(0,1fr)] gap-3 min-h-0 min-w-0">
-        <div className="glass p-3 flex flex-col min-h-0">
-          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 mb-2">Runs</div>
-          <div className="flex-1 overflow-y-auto scroll-thin space-y-1">
-            {state.runs.slice(0, 25).map((r) => (
-              <div key={r.id} className="rounded-md border border-transparent hover:bg-white/5">
-                <button type="button" title="Open in Live Console" onClick={() => openConsole({ kind: "run", id: r.id })} className="w-full text-left px-2 py-1.5">
-                  <div className="flex items-center justify-between gap-1 mono text-[10.5px]"><span className="truncate">{agentName(r.agentId)}</span><span className="flex items-center gap-1">{r.stuck && <StuckBadge minutes={r.stuckMinutes} />}{!r.stuck && r.status === "failed" && <FailedBadge />}<span style={{ color: statusColor(r.status) }}>{r.status}</span></span></div>
-                  <div className="mono text-[9.5px] text-white/35 truncate">{r.issueIdentifier || ""} · {fmtDur(r.startedAt || r.createdAt, r.finishedAt)} · {ago(r.createdAt)}</div>
-                </button>
-                {(["running", "queued", "starting"].includes(r.status) || r.stuck || r.status === "failed") && (
-                  <div className="flex gap-1 px-2 pb-1.5">
-                    {["running", "queued", "starting"].includes(r.status) && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(r.id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
-                    {(r.stuck || r.status === "failed") && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(r.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-3 min-h-0 min-w-0">
         <div className="glass p-3 flex flex-col min-h-0 gap-3 overflow-y-auto scroll-thin">
           <div className="flex items-center justify-between gap-2">
             <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Active runs · live console</div>
@@ -225,7 +206,7 @@ export default function MatrixView({ state, setSelected }) {
                 </span>
               </div>
             ))}
-            {activeRuns.length === 0 && <div className="mono text-[11px] text-white/35">No active runs. Pick a run on the left to inspect it.</div>}
+            {activeRuns.length === 0 && <div className="mono text-[11px] text-white/35">No active runs.</div>}
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/5">

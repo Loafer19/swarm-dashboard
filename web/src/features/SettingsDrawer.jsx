@@ -82,7 +82,7 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
   };
 
   return (
-    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings" label="Settings" container={container} footer={
+    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings" label="Settings" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }} footer={
       <>
         <Button variant="primary" size="md" disabled={busy} onClick={save}>Save</Button>
         <Button variant="secondary" size="md" disabled={busy} onClick={test}>Send test</Button>

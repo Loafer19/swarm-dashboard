@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Command, Search } from "lucide-react";
+import { Box, CheckSquare, CircleDot, Command, Compass, Eye, Flame, FolderKanban, Inbox, Layers, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Modal } from "../ui/index.js";
@@ -41,44 +41,44 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
     // Agents: inspect + inline controls
     for (const a of agents) {
       const paused = a.rawStatus === "paused";
-      out.push({ id: "agent-" + a.id, group: "Agents", label: a.name, hint: (a.status || "") + (a.title ? " · " + a.title : "") + " · inspect", run: () => onSelect({ kind: "agent", id: a.id }) });
-      out.push({ id: "agent-console-" + a.id, group: "Agents", label: "Console " + a.name, hint: "live console", run: () => onSelect({ kind: "agent", id: a.id, tab: "console" }) });
-      if (a.status !== "running") out.push({ id: "agent-wake-" + a.id, group: "Agents", label: "Wake " + a.name, hint: paused ? "paused" : a.status, run: post("/api/control/agents/" + a.id + "/wake") });
-      if (paused) out.push({ id: "agent-resume-" + a.id, group: "Agents", label: "Resume " + a.name, hint: "paused", run: post("/api/control/agents/" + a.id + "/resume") });
-      else out.push({ id: "agent-pause-" + a.id, group: "Agents", label: "Pause " + a.name, hint: a.status, run: post("/api/control/agents/" + a.id + "/pause") });
-      if (a.activeRunId) out.push({ id: "agent-stop-" + a.id, group: "Agents", label: "Stop " + a.name, hint: "stop active run", run: post("/api/tasks/" + encodeURIComponent(a.activeRunId) + "/stop") });
-      if ((a.stuck || a.lastRunStatus === "failed") && (a.stuckRunId || a.lastRunId)) out.push({ id: "agent-retry-" + a.id, group: "Agents", label: "Retry " + a.name, hint: a.stuck ? "stuck" : "failed", run: post("/api/tasks/" + encodeURIComponent(a.stuckRunId || a.lastRunId) + "/retry") });
+      out.push({ id: "agent-" + a.id, icon: Eye, group: "Agents", label: a.name, hint: (a.status || "") + (a.title ? " · " + a.title : "") + " · inspect", run: () => onSelect({ kind: "agent", id: a.id }) });
+      out.push({ id: "agent-console-" + a.id, icon: Terminal, group: "Agents", label: "Console " + a.name, hint: "live console", run: () => onSelect({ kind: "agent", id: a.id, tab: "console" }) });
+      if (a.status !== "running") out.push({ id: "agent-wake-" + a.id, icon: Play, group: "Agents", label: "Wake " + a.name, hint: paused ? "paused" : a.status, run: post("/api/control/agents/" + a.id + "/wake") });
+      if (paused) out.push({ id: "agent-resume-" + a.id, icon: Play, group: "Agents", label: "Resume " + a.name, hint: "paused", run: post("/api/control/agents/" + a.id + "/resume") });
+      else out.push({ id: "agent-pause-" + a.id, icon: Pause, group: "Agents", label: "Pause " + a.name, hint: a.status, run: post("/api/control/agents/" + a.id + "/pause") });
+      if (a.activeRunId) out.push({ id: "agent-stop-" + a.id, icon: Square, group: "Agents", label: "Stop " + a.name, hint: "stop active run", run: post("/api/tasks/" + encodeURIComponent(a.activeRunId) + "/stop") });
+      if ((a.stuck || a.lastRunStatus === "failed") && (a.stuckRunId || a.lastRunId)) out.push({ id: "agent-retry-" + a.id, icon: RotateCcw, group: "Agents", label: "Retry " + a.name, hint: a.stuck ? "stuck" : "failed", run: post("/api/tasks/" + encodeURIComponent(a.stuckRunId || a.lastRunId) + "/retry") });
     }
 
     // Tasks / issues
     for (const i of state?.issues || []) {
-      out.push({ id: "issue-" + i.id, group: "Tasks", label: (i.identifier || "") + " " + i.title, hint: (i.status || "") + " · " + agentName(i.assigneeAgentId), run: () => onSelect({ kind: "issue", id: i.id }) });
+      out.push({ id: "issue-" + i.id, icon: CheckSquare, group: "Tasks", label: (i.identifier || "") + " " + i.title, hint: (i.status || "") + " · " + agentName(i.assigneeAgentId), run: () => onSelect({ kind: "issue", id: i.id }) });
     }
 
     // Playbooks: presets + custom, and active runs
     for (const p of playbooks) {
-      out.push({ id: "pb-run-" + p.id, group: "Playbooks", label: "Run playbook " + p.name, hint: (p.builtin ? "preset" : "custom") + " · " + (p.steps?.length || 0) + " steps", keepOpen: true, run: () => { setPendingRun(p); setTask(""); } });
-      out.push({ id: "pb-open-" + p.id, group: "Playbooks", label: "Open playbook " + p.name, hint: "Playbooks view", run: () => onMode("playbooks") });
+      out.push({ id: "pb-run-" + p.id, icon: PlayCircle, group: "Playbooks", label: "Run playbook " + p.name, hint: (p.builtin ? "preset" : "custom") + " · " + (p.steps?.length || 0) + " steps", keepOpen: true, run: () => { setPendingRun(p); setTask(""); } });
+      out.push({ id: "pb-open-" + p.id, icon: Layers, group: "Playbooks", label: "Open playbook " + p.name, hint: "Playbooks view", run: () => onMode("playbooks") });
     }
     for (const r of pbRuns) {
       const active = ["running", "waiting_approval", "starting"].includes(r.status);
-      out.push({ id: "pbr-" + r.id, group: "Playbooks", label: (active ? "Active run · " : "Run · ") + (r.playbookName || "Playbook"), hint: (r.status || "") + (r.task ? " · " + r.task : ""), run: () => onMode("playbooks") });
-      if (active) out.push({ id: "pbr-stop-" + r.id, group: "Playbooks", label: "Stop playbook run " + (r.playbookName || ""), hint: r.status, run: post("/api/playbook-runs/" + encodeURIComponent(r.id) + "/stop") });
+      out.push({ id: "pbr-" + r.id, icon: Layers, group: "Playbooks", label: (active ? "Active run · " : "Run · ") + (r.playbookName || "Playbook"), hint: (r.status || "") + (r.task ? " · " + r.task : ""), run: () => onMode("playbooks") });
+      if (active) out.push({ id: "pbr-stop-" + r.id, icon: Square, group: "Playbooks", label: "Stop playbook run " + (r.playbookName || ""), hint: r.status, run: post("/api/playbook-runs/" + encodeURIComponent(r.id) + "/stop") });
     }
 
     // Navigation / views
-    for (const m of modes) out.push({ id: "view-" + m.id, group: "Navigation", label: "Go to " + m.label, hint: mode === m.id ? "current view" : "switch view", run: () => onMode(m.id) });
-    out.push({ id: "nav-inbox", group: "Navigation", label: "Open Inbox", hint: "approvals, gates, failed, stuck", run: () => onInbox() });
-    out.push({ id: "nav-settings", group: "Navigation", label: "Open Settings", hint: "Telegram bridge", run: () => onSettings?.() });
-    out.push({ id: "nav-plugins", group: "Navigation", label: "Open Settings → Plugins", hint: "3D graph, scrubber, ⌘K", run: () => onSettings?.("plugins") });
-    out.push({ id: "proj-all", group: "Navigation", label: "Project: All projects", hint: "clear filter", run: () => onProject("all") });
-    for (const p of state?.projects || []) out.push({ id: "proj-" + p.id, group: "Navigation", label: "Project: " + p.name, hint: "filter", run: () => onProject(p.id) });
+    for (const m of modes) out.push({ id: "view-" + m.id, icon: m.icon || Compass, group: "Navigation", label: "Go to " + m.label, hint: mode === m.id ? "current view" : "switch view", run: () => onMode(m.id) });
+    out.push({ id: "nav-inbox", icon: Inbox, group: "Navigation", label: "Open Inbox", hint: "approvals, gates, failed, stuck", run: () => onInbox() });
+    out.push({ id: "nav-settings", icon: Settings, group: "Navigation", label: "Open Settings", hint: "Telegram bridge", run: () => onSettings?.() });
+    out.push({ id: "nav-plugins", icon: SlidersHorizontal, group: "Navigation", label: "Open Settings → Plugins", hint: "3D graph, scrubber, ⌘K", run: () => onSettings?.("plugins") });
+    out.push({ id: "proj-all", icon: FolderKanban, group: "Navigation", label: "Project: All projects", hint: "clear filter", run: () => onProject("all") });
+    for (const p of state?.projects || []) out.push({ id: "proj-" + p.id, icon: FolderKanban, group: "Navigation", label: "Project: " + p.name, hint: "filter", run: () => onProject(p.id) });
 
     // Actions
-    out.push({ id: "new-task", group: "Actions", label: "New Task", hint: "create an issue", run: () => onNewTask() });
-    if (allow3d) out.push({ id: "scene", group: "Actions", label: sceneMode === "3d" ? "Switch Swarm to 2D" : "Switch Swarm to 3D", hint: "2D / 3D", run: () => { onMode("3d"); onScene(sceneMode === "3d" ? "2d" : "3d"); } });
-    out.push({ id: "labels", group: "Actions", label: showLabels ? "Hide graph labels" : "Show graph labels", hint: "Swarm", run: () => onLabels(!showLabels) });
-    out.push({ id: "heatmap", group: "Actions", label: heatmap ? "Heatmap off" : "Heatmap on", hint: "load coloring", run: () => onHeatmap?.(!heatmap) });
+    out.push({ id: "new-task", icon: Plus, group: "Actions", label: "New Task", hint: "create an issue", run: () => onNewTask() });
+    if (allow3d) out.push({ id: "scene", icon: Box, group: "Actions", label: sceneMode === "3d" ? "Switch Swarm to 2D" : "Switch Swarm to 3D", hint: "2D / 3D", run: () => { onMode("3d"); onScene(sceneMode === "3d" ? "2d" : "3d"); } });
+    out.push({ id: "labels", icon: Tags, group: "Actions", label: showLabels ? "Hide graph labels" : "Show graph labels", hint: "Swarm", run: () => onLabels(!showLabels) });
+    out.push({ id: "heatmap", icon: Flame, group: "Actions", label: heatmap ? "Heatmap off" : "Heatmap on", hint: "load coloring", run: () => onHeatmap?.(!heatmap) });
     return out;
   }, [state, modes, mode, sceneMode, showLabels, heatmap, allow3d, playbooks, pbRuns, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap]);
 
@@ -170,9 +170,16 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
               lastGroup = it.group;
               return (
                 <React.Fragment key={it.id}>
-                  {head && <div className="px-3 pt-2 pb-1 mono text-[9px] uppercase tracking-[0.22em] text-white/35">{it.group}</div>}
-                  <button type="button" data-active={i === idx ? "1" : "0"} onMouseEnter={() => setIdx(i)} onClick={() => choose(it)} className={"w-full text-left px-3 py-1.5 flex items-baseline gap-2 " + (i === idx ? "bg-accent/15" : "hover:bg-white/5")}>
-                    <span className="text-sm truncate">{it.label}</span>
+                  {head && (
+                    <div className={"cmdk-group" + (i === 0 ? " first" : "")}>
+                      <span>{it.group}</span>
+                      <span className="cmdk-group-line" aria-hidden="true" />
+                      <span className="cmdk-group-count">{filtered.filter((x) => x.group === it.group).length}</span>
+                    </div>
+                  )}
+                  <button type="button" data-active={i === idx ? "1" : "0"} onMouseEnter={() => setIdx(i)} onClick={() => choose(it)} className={"cmdk-row w-full text-left px-3 py-1.5 flex items-center gap-2.5 " + (i === idx ? "bg-accent/15" : "hover:bg-white/5")}>
+                    {(() => { const Icon = it.icon || CircleDot; return <span className={"cmdk-icon" + (i === idx ? " on" : "")} aria-hidden="true"><Icon size={14} strokeWidth={1.75} /></span>; })()}
+                    <span className="text-sm truncate min-w-0">{it.label}</span>
                     {it.hint && <span className="mono text-[10px] text-white/35 truncate ml-auto">{it.hint}</span>}
                   </button>
                 </React.Fragment>

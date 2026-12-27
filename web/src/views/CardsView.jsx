@@ -80,8 +80,8 @@ function AgentCard({ a, state, setSelected }) {
   const paused = a.rawStatus === "paused";
   const projNames = state.projects.filter((p) => a.projectIds.includes(p.id)).map((p) => p.name);
   return (
-    <div className={"glass glass-hover agent-card p-4 flex flex-col gap-3 " + (a.status === "running" ? "glow-running" : "")}>
-      <div className="flex items-start justify-between gap-2">
+    <div className={"glass glass-hover agent-card min-w-0 max-w-full p-4 flex flex-col gap-3 " + (a.status === "running" ? "glow-running" : "")}>
+      <div className="flex items-start justify-between gap-2 min-w-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-md flex items-center justify-center mono font-bold text-sm border" style={{ borderColor: c + "66", background: c + "18", color: c }}>
             {a.name.replace(/^Multimodal\s*/i, "").slice(0, 2).toUpperCase()}
@@ -91,7 +91,7 @@ function AgentCard({ a, state, setSelected }) {
             <div className="mono text-[11px] text-white/45 truncate">{a.title || a.role || "agent"}{projNames.length ? " · " + projNames.join(", ") : ""}</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 shrink min-w-0">
           {a.stuck && <StuckBadge minutes={a.stuckMinutes} />}
           {!a.stuck && a.failed && <FailedBadge />}
           <StatusPill status={a.status} />
@@ -145,19 +145,19 @@ function AgentCard({ a, state, setSelected }) {
 export default function CardsView({ state, setSelected }) {
   const agents = [...state.agents].sort((a, b) => (a.status === "running" ? -1 : 0) - (b.status === "running" ? -1 : 0) || a.name.localeCompare(b.name));
   return (
-    <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-4 lg:p-6 space-y-5">
+    <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-3 sm:p-4 lg:p-6 space-y-5">
       {state.mode === "idle" && (
         <div className="glass px-4 py-2.5 mono text-[11px] text-white/55 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Swarm idle — no active runs right now. Showing live Paperclip state.</div>
       )}
       {agents.length === 0 ? (
         <div className="glass p-10 text-center text-white/40 mono text-sm flex flex-col items-center gap-2"><Users size={18} strokeWidth={1.75} /> No agents for this filter.</div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div className="grid gap-4 grid-cols-[minmax(0,1fr)] sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {agents.map((a) => <AgentCard key={a.id} a={a} state={state} setSelected={setSelected} />)}
         </div>
       )}
-      <div className="grid lg:grid-cols-2 gap-4">
-        <div className="glass p-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-2 gap-4">
+        <div className="glass p-4 min-w-0">
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-2">Projects</div>
           <div className="space-y-2">
             {state.projects.map((p) => {
@@ -175,7 +175,7 @@ export default function CardsView({ state, setSelected }) {
             })}
           </div>
         </div>
-        <div className="glass p-4">
+        <div className="glass p-4 min-w-0">
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-2">Recent activity</div>
           <div className="space-y-1 max-h-72 overflow-y-auto scroll-thin">
             {state.activity.slice(0, 30).map((x) => {
