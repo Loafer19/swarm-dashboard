@@ -24,6 +24,9 @@ const FAIL_WORKER = new Set(["failed", "error", "timed_out", "cancelled"]);
 const ROLES = new Set(["coder", "reviewer", "researcher", "qa"]);
 const AUTONOMY_POLICIES = new Set(["co_pilot", "guardrailed", "full_auto"]);
 const DEFAULT_STUCK_TIMEOUT_SEC = 300;
+const MAX_WATCHDOG_NUDGES = 2;
+const MAX_WORKER_RESPAWNS = 2;
+const RESUMABLE_STATUS = new Set(["stopped", "budget_stopped", "failed", "cancelled"]);
 const BLACKBOARD_KEYS = ["decisions", "contracts", "lockedFiles", "findings"];
 const BLACKBOARD_MAX_ITEMS = 40;
 const SUPERVISOR_PROMPT_CAP = 8000;
@@ -44,11 +47,72 @@ function resolveSupervisorMode(m) {
   return supervisorApiConfigured() ? "api" : "agent";
 }
 
-function runTokens(r) {
+// Billable/active tokens: uncached input + output (excludes cache reads so large prompt caches don't trip maxTokens).
+function runActiveTokens(r) {
   if (!r) return 0;
-  const split = Number(r.inputTokens || 0) + Number(r.cachedInputTokens || 0) + Number(r.outputTokens || 0);
+  const hasSplit = r.inputTokens != null || r.outputTokens != null;
+  if (hasSplit) {
+    const inp = Math.max(0, Number(r.inputTokens || 0));
+    const out = Math.max(0, Number(r.outputTokens || 0));
+    return Math.round(inp + out);
+  }
+  if (r.billableTokens != null && Number.isFinite(Number(r.billableTokens))) {
+    return Math.max(0, Math.round(Number(r.billableTokens)));
+  }
   const direct = r.tokens != null ? Number(r.tokens) : 0;
-  return Math.max(0, Math.round(Math.max(Number.isFinite(direct) ? direct : 0, split)));
+  const cached = runCachedTokens(r);
+  if (Number.isFinite(direct) && direct > 0) {
+    return Math.max(0, Math.round(direct >= cached ? direct - cached : direct));
+  }
+  return 0;
+}
+
+function runCachedTokens(r) {
+  if (!r) return 0;
+  const c = Number(r.cachedInputTokens ?? r.cacheReadTokens ?? r.cachedTokens ?? 0);
+  return Number.isFinite(c) && c > 0 ? Math.round(c) : 0;
+}
+
+function runTokens(r) {
+  return runActiveTokens(r);
+}
+
+const PR_URL_RE = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/i;
+function extractPrUrl(...texts) {
+  for (const t of texts) {
+    if (!t) continue;
+    const m = String(t).match(PR_URL_RE);
+    if (m) return m[0];
+  }
+  return null;
+}
+
+function normFilePath(p) {
+  return String(p || "").trim().replace(/^\.\//, "").replace(/^\/+/, "").replace(/\\/g, "/").toLowerCase();
+}
+
+function parseLockEntry(entry) {
+  const raw = bbItemText(entry);
+  if (!raw) return null;
+  // Formats: "path/to/file.js (owner)", "path/to/file.js — owner", "owner: path/to/file.js", or plain "path/to/file.js"
+  let file = raw;
+  let owner = null;
+  const paren = raw.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+  const dash = !paren && raw.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+  const colon = !paren && !dash && raw.match(/^([^/:\s][^:]{0,40}):\s+(\S.+)$/);
+  if (paren) {
+    file = paren[1].trim();
+    owner = paren[2].trim().replace(/^(?:worker|owner|locked\s+by)\s*[:=]?\s*/i, "").trim();
+  } else if (dash) {
+    file = dash[1].trim();
+    owner = dash[2].trim().replace(/^(?:worker|owner|locked\s+by)\s*[:=]?\s*/i, "").trim();
+  } else if (colon) {
+    owner = colon[1].trim();
+    file = colon[2].trim();
+  }
+  const norm = normFilePath(file);
+  if (!norm) return null;
+  return { raw, file, norm, owner };
 }
 
 function runCostUsd(r) {
@@ -334,12 +398,15 @@ function decorateMission(m) {
     parentWorkerId: w.parentWorkerId || null,
     costUsd: Math.round(Number(w.costUsd || 0) * 10000) / 10000,
     tokens: Math.round(Number(w.tokens || 0)),
+    cachedTokens: Math.round(Number(w.cachedTokens || 0)),
     output: w.output || "",
     error: w.error || null,
     startedAt: w.startedAt || null,
     finishedAt: w.finishedAt || null,
     elapsedSec: workerElapsedSec(w),
     steeredCount: w.steeredCount || 0,
+    nudgeCount: w.nudgeCount || 0,
+    respawnCount: w.respawnCount || 0,
     lastActivityAt: w.lastActivityAt || w.startedAt || null,
     heartbeatAgeSec: heartbeatAgeSec(w),
     stuckCount: w.stuckCount || 0,
@@ -348,6 +415,14 @@ function decorateMission(m) {
     model: w.model || null,
     branch: w.branch || null,
     worktreePath: w.worktreePath || null,
+    prUrl: w.prUrl || extractPrUrl(w.output) || null,
+    diffSummary: w.diffSummary ? {
+      changedFiles: Array.isArray(w.diffSummary.changedFiles) ? w.diffSummary.changedFiles.slice(0, 50) : [],
+      insertions: Number(w.diffSummary.insertions || 0),
+      deletions: Number(w.diffSummary.deletions || 0),
+      branch: w.diffSummary.branch || w.branch || null,
+    } : null,
+    lockConflicts: Array.isArray(w.lockConflicts) ? w.lockConflicts.slice(-20) : [],
   }));
   return {
     id: m.id,
@@ -380,6 +455,13 @@ function decorateMission(m) {
     cycle: m.cycle || 0,
     costUsd: Math.round(Number(m.costUsd || 0) * 10000) / 10000,
     tokens: Math.round(Number(m.tokens || 0)),
+    cachedTokens: Math.round(Number(m.cachedTokens || 0)),
+    totalTokens: Math.round(Number(m.tokens || 0) + Number(m.cachedTokens || 0)),
+    prUrl: m.prUrl || workers.map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || extractPrUrl(m.summary, m.lastSupervisorOutput) || null,
+    fileLockConflicts: Array.isArray(m.fileLockConflicts) ? m.fileLockConflicts.slice(-40) : [],
+    resumedCount: m.resumedCount || 0,
+    resumedAt: m.resumedAt || null,
+    baseRef: m.integrationGate?.baseRef || m.baseRef || null,
     createdAt: m.createdAt,
     startedAt: m.startedAt,
     finishedAt: m.finishedAt || null,
@@ -612,17 +694,30 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       label: w.title,
       nodeId: w.topologyNodeId || null,
     });
+    const bb = ensureBlackboard(m);
+    const bbBlock = blackboardText(m);
+    const hasBbInInjected = injected && injected.includes("BLACKBOARD");
+    const lockedFiles = Array.isArray(bb.lockedFiles) ? bb.lockedFiles : [];
+    const lockDirective = lockedFiles.length
+      ? [
+          "FILE LOCKS (STRICT — DO NOT EDIT files locked by another active worker):",
+          ...lockedFiles.map((f) => "  - " + f),
+          "If you must touch a locked file, stop and report a blocker instead of editing it directly.",
+        ].join("\n")
+      : "";
     const mailBlock = deliverMailboxForWorker(m, w);
     const tierLine = "Model tier: " + (w.modelTier || "balanced") + (w.model ? " (" + w.model + ")" : "");
     return [
       "Mission: " + m.title,
       "Goal: " + m.goal,
+      ...(m.repoPath ? ["Repository: " + m.repoPath + (m.integrationGate?.baseRef ? " (baseRef: " + m.integrationGate.baseRef + ")" : "")] : []),
       "Worker role: " + w.role + " (iteration #" + w.iteration + ") · " + tierLine,
       "",
       w.prompt,
       ...(mailBlock ? ["", mailBlock] : []),
+      ...(lockDirective ? ["", lockDirective] : []),
       "",
-      injected || blackboardText(m),
+      injected ? (hasBbInInjected ? injected : injected + "\n\n" + bbBlock) : bbBlock,
       "",
       ...(m.adapterMode === "local" && w.role === "coder" ? [
         "",
@@ -631,6 +726,68 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "---",
       "Mission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.",
     ].join("\n").slice(0, 8000);
+  }
+
+  function workerMatchesOwner(w, owner) {
+    if (!owner) return false;
+    const o = normStr(owner);
+    return o === normStr(w.id) || o === normStr(w.title) || o === normStr(w.role) || o === normStr(w.agentName)
+      || (normStr(w.title) && (normStr(w.title).includes(o) || o.includes(normStr(w.title))));
+  }
+
+  function detectFileLockConflicts(m, worker, changedFiles = []) {
+    const bb = ensureBlackboard(m);
+    const files = Array.isArray(changedFiles) ? changedFiles.filter(Boolean) : [];
+    if (!files.length || !Array.isArray(bb.lockedFiles) || !bb.lockedFiles.length) return [];
+    const locks = bb.lockedFiles.map(parseLockEntry).filter(Boolean);
+    if (!locks.length) return [];
+    const otherActive = (m.workers || []).some((x) => x.id !== worker.id && (ACTIVE_WORKER.has(x.status) || x.status === "stuck"));
+    m.fileLockConflicts = Array.isArray(m.fileLockConflicts) ? m.fileLockConflicts : [];
+    worker.lockConflicts = Array.isArray(worker.lockConflicts) ? worker.lockConflicts : [];
+    const added = [];
+    for (const f of files) {
+      const nf = normFilePath(f);
+      if (!nf) continue;
+      for (const lock of locks) {
+        const match = nf === lock.norm || nf.endsWith("/" + lock.norm) || lock.norm.endsWith("/" + nf);
+        if (!match) continue;
+        // Skip if explicitly owned by this worker
+        if (lock.owner && workerMatchesOwner(worker, lock.owner)) continue;
+        // If no explicit owner, only flag when another worker is active or another worker already locked/owns it
+        if (!lock.owner && !otherActive && (m.workers || []).length <= 1) continue;
+        const already = m.fileLockConflicts.some((c) => c.workerId === worker.id && normFilePath(c.file) === nf);
+        if (already) continue;
+        const conflict = {
+          file: f,
+          lockEntry: lock.raw,
+          workerId: worker.id,
+          workerTitle: worker.title,
+          lockedBy: lock.owner || "another active worker",
+          at: nowIso(),
+        };
+        m.fileLockConflicts.push(conflict);
+        if (m.fileLockConflicts.length > 40) m.fileLockConflicts = m.fileLockConflicts.slice(-40);
+        worker.lockConflicts.push(conflict);
+        added.push(conflict);
+        recordDecision(m, {
+          action: "file_lock_conflict",
+          targetWorkerId: worker.id,
+          summary: "File lock conflict: " + worker.title + " touched " + f + " (locked by " + conflict.lockedBy + ")",
+          reason: "Locked file edited by another worker",
+        });
+      }
+    }
+    if (added.length) m._needsDecision = true;
+    return added;
+  }
+
+  function scanAllWorkerLockConflicts(m) {
+    let total = 0;
+    for (const w of m.workers || []) {
+      const files = w.diffSummary?.changedFiles || [];
+      if (files.length) total += detectFileLockConflicts(m, w, files).length;
+    }
+    return total;
   }
 
   function broadcast(m) {
@@ -696,12 +853,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const seen = new Set();
     const supIssues = supervisorIssueSet(m);
     let supTokens = Number(m._supervisorApiTokens || 0);
+    let supCached = Number(m._supervisorApiCachedTokens || 0);
     let supCost = Number(m._supervisorApiCostUsd || 0);
     const supRunIds = new Set([m.supervisorRun?.runId].filter(Boolean));
     for (const r of runs) {
       if ((r.issueId && supIssues.has(r.issueId)) || (!r.issueId && supRunIds.has(r.id))) {
         seen.add(r.id);
-        supTokens += runTokens(r);
+        supTokens += runActiveTokens(r);
+        supCached += runCachedTokens(r);
         supCost += runCostUsd(r);
       }
     }
@@ -710,19 +869,22 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       const ids = workerIssueSet(w);
       if (w.agentId) workerAgents.add(w.agentId);
       let tok = 0;
+      let cached = 0;
       let cost = 0;
       let matched = 0;
       for (const r of runs) {
         if (seen.has(r.id)) continue;
         if ((r.issueId && ids.has(r.issueId)) || (!ids.size && w.runId && r.id === w.runId) || (w.runId && r.id === w.runId)) {
           seen.add(r.id);
-          tok += runTokens(r);
+          tok += runActiveTokens(r);
+          cached += runCachedTokens(r);
           cost += runCostUsd(r);
           matched += 1;
         }
       }
       if (matched) {
         w.tokens = tok;
+        w.cachedTokens = cached;
         w.costUsd = Math.round(cost * 10000) / 10000;
         w.runCount = matched;
       }
@@ -731,6 +893,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const start = new Date(m.startedAt || m.createdAt || 0).getTime() - 5000;
     const end = (m.finishedAt ? new Date(m.finishedAt).getTime() : Date.now()) + 60000;
     let unTokens = 0;
+    let unCached = 0;
     let unCost = 0;
     let unCount = 0;
     for (const r of runs) {
@@ -738,13 +901,16 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       const t = new Date(r.createdAt || r.startedAt || 0).getTime();
       if (!t || t < start || t > end) continue;
       seen.add(r.id);
-      unTokens += runTokens(r);
+      unTokens += runActiveTokens(r);
+      unCached += runCachedTokens(r);
       unCost += runCostUsd(r);
       unCount += 1;
     }
     m._supervisorTokens = Math.round(supTokens);
+    m._supervisorCachedTokens = Math.round(supCached);
     m._supervisorCostUsd = Math.round(supCost * 10000) / 10000;
     m._unattachedTokens = Math.round(unTokens);
+    m._unattachedCachedTokens = Math.round(unCached);
     m._unattachedCostUsd = Math.round(unCost * 10000) / 10000;
     m._unattachedRuns = unCount;
   }
@@ -752,12 +918,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function recomputeTotals(m) {
     let cost = Number(m._supervisorCostUsd || 0) + Number(m._unattachedCostUsd || 0);
     let tokens = Number(m._supervisorTokens || 0) + Number(m._unattachedTokens || 0);
+    let cachedTokens = Number(m._supervisorCachedTokens || 0) + Number(m._unattachedCachedTokens || 0);
     for (const w of m.workers || []) {
       cost += Number(w.costUsd || 0);
       tokens += Number(w.tokens || 0);
+      cachedTokens += Number(w.cachedTokens || 0);
     }
     m.costUsd = Math.round(cost * 10000) / 10000;
     m.tokens = Math.round(tokens);
+    m.cachedTokens = Math.round(cachedTokens);
   }
 
   function recordCycleMetric(m, { cycle = m.cycle || 1, durationMs = null, actionCount = 0, summary = "" } = {}) {
@@ -1151,7 +1320,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     syncUsage(m);
     recomputeTotals(m);
     if (Number(m.maxTokens) > 0 && Number(m.tokens || 0) > Number(m.maxTokens)) {
-      const msg = "Token budget " + fmtTokensShort(m.maxTokens) + " exceeded (" + fmtTokensShort(m.tokens) + " tokens used)";
+      const cachedNote = m.cachedTokens > 0 ? ", +" + fmtTokensShort(m.cachedTokens) + " cached excluded" : "";
+      const msg = "Token budget " + fmtTokensShort(m.maxTokens) + " exceeded (" + fmtTokensShort(m.tokens) + " uncached tok used" + cachedNote + ")";
       recordDecision(m, {
         action: "budget_stop",
         summary: msg,
@@ -1224,14 +1394,20 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       worktreePath: spec.worktreePath ? String(spec.worktreePath).trim() : null,
       costUsd: 0,
       tokens: 0,
+      cachedTokens: 0,
       output: "",
       error: null,
       startedAt: nowIso(),
       finishedAt: null,
       steeredCount: 0,
+      nudgeCount: 0,
+      respawnCount: 0,
       lastActivityAt: nowIso(),
       lastOutputLen: 0,
       stuckCount: 0,
+      prUrl: null,
+      diffSummary: null,
+      lockConflicts: [],
     };
 
     if (m.adapterMode === "demo") {
@@ -1494,7 +1670,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       budgetCapUsd: m.budgetCapUsd,
       spentUsd: m.costUsd,
       tokensUsed: Math.round(Number(m.tokens || 0)),
+      cachedTokens: Math.round(Number(m.cachedTokens || 0)),
       maxTokens: Number(m.maxTokens || 0) || null,
+      fileLockConflicts: Array.isArray(m.fileLockConflicts) ? m.fileLockConflicts.slice(-15) : [],
       requireHumanApproval: m.requireHumanApproval,
       autonomyPolicy: policyOf(m),
       stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
@@ -1514,9 +1692,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         elapsedSec: workerElapsedSec(w),
         heartbeatAgeSec: heartbeatAgeSec(w),
         stuckCount: w.stuckCount || 0,
+        nudgeCount: w.nudgeCount || 0,
+        respawnCount: w.respawnCount || 0,
         costUsd: w.costUsd,
         tokens: Math.round(Number(w.tokens || 0)),
         branch: w.branch || null,
+        prUrl: w.prUrl || null,
         error: w.error,
         outputTail: String(w.output || "").slice(-700),
       })),
@@ -1543,6 +1724,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       '- Send peer-to-peer messages with { "type": "send_peer_message", "from": "<role|workerId>", "to": "<role|workerId>", "message": "..." } (requires a peer edge in topology).',
       '- Delegate a domain branch to a sub-supervisor with { "type": "spawn_sub_mission", "domain": "backend|frontend|...", "title": "...", "goal": "..." }.',
       ...(m._gateFeedback ? ['- INTEGRATION GATE BLOCKED PREVIOUS COMPLETE: resolve these merge conflicts before completing: ' + JSON.stringify(m._gateFeedback.conflicts || [])] : []),
+      ...((m.fileLockConflicts || []).length ? ['- FILE LOCK CONFLICTS DETECTED: resolve or coordinate these locked-file edits before completing: ' + JSON.stringify(m.fileLockConflicts.slice(-5))] : []),
       ...(injected ? ['- Write scoped memory with { "type": "write_memory", "scopeId": "<scopeId>", "key": "optional", "text": "..." }. Only scopes marked [READ/WRITE] accept writes. [READ-ONLY] or unconnected writes are rejected.'] : []),
       policyOf(m) === "co_pilot"
         ? "- Autonomy: co_pilot. Propose completion with complete; the owner approves before finalizing. Escalate when unsure."
@@ -1617,9 +1799,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     m._supervisorApiInFlight = true;
     try {
       const out = await callSupervisorApi(m, prompt);
-      const tokens = out.promptTokens + out.completionTokens;
+      const uncachedPrompt = Math.max(0, out.promptTokens - (out.cachedTokens || 0));
+      const tokens = uncachedPrompt + out.completionTokens;
       m._supervisorApiTokens = Number(m._supervisorApiTokens || 0) + tokens;
-      m.supervisorRun.usage = { promptTokens: out.promptTokens, completionTokens: out.completionTokens, cachedTokens: out.cachedTokens, totalTokens: tokens };
+      m._supervisorApiCachedTokens = Number(m._supervisorApiCachedTokens || 0) + (out.cachedTokens || 0);
+      m.supervisorRun.usage = { promptTokens: out.promptTokens, completionTokens: out.completionTokens, cachedTokens: out.cachedTokens, billableTokens: tokens, totalTokens: out.promptTokens + out.completionTokens };
       m.supervisorRun.status = "succeeded";
       m.supervisorRun.finishedAt = nowIso();
       if (m.status !== "running") return;
@@ -1717,11 +1901,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   // ---------- Demo Simulation Loop ----------
-  function tickDemoMission(m) {
+  async function tickDemoMission(m) {
     const workers = m.workers || [];
     let changed = false;
 
-    applyStuckWatchdog(m);
+    if (await applyStuckWatchdog(m)) changed = true;
 
     // 1. Advance active demo workers
     for (const w of workers) {
@@ -1732,6 +1916,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       const nextTokens = Math.round((w._simTargetTokens || 14000) * pct);
       if (nextTokens !== w.tokens) w.lastActivityAt = nowIso();
       w.tokens = nextTokens;
+      w.cachedTokens = Math.round(nextTokens * 4.5);
       w.costUsd = Math.round((w._simTargetCost || 0.4) * pct * 1000) / 1000;
 
       // Simulate one worker stalling mid-run so Supervisor visibly steers it
@@ -1748,10 +1933,23 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.status = "succeeded";
         w.finishedAt = nowIso();
         w.tokens = w._simTargetTokens || 14000;
+        w.cachedTokens = Math.round(w.tokens * 4.5);
         w.costUsd = w._simTargetCost || 0.4;
+        if (w.role === "coder") {
+          const prNum = 100 + ((m.workers || []).indexOf(w) + 1);
+          w.prUrl = "https://github.com/Loafer19/swarm-dashboard/pull/" + prNum;
+          if (!m.prUrl) m.prUrl = w.prUrl;
+          w.diffSummary = {
+            changedFiles: ["server/store/missions.js", "web/src/features/MissionsPanel.jsx"],
+            insertions: 142,
+            deletions: 28,
+            branch: w.branch || ("feat/" + w.id),
+          };
+          detectFileLockConflicts(m, w, w.diffSummary.changedFiles);
+        }
         w.output = w.role === "reviewer"
           ? "Review complete: diff verified, edge cases covered, build & smoke tests green."
-          : "Implemented " + w.title + " for mission goal. All unit checks passing.";
+          : "Implemented " + w.title + " for mission goal. Opened " + (w.prUrl || "branch") + ". All unit checks passing.";
         m._needsDecision = true;
         changed = true;
       }
@@ -1923,8 +2121,21 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (!r) continue;
       if (!w.runId) w.runId = r.id;
       const cost = Number(r.costUsd ?? (r.costCents != null ? r.costCents / 100 : w.costUsd) ?? 0);
-      const tokens = Number(r.tokens ?? ((r.inputTokens || 0) + (r.outputTokens || 0)) ?? w.tokens ?? 0);
+      const tokens = runActiveTokens(r);
       const outAt = r.lastOutputAt || null;
+      if (r.diffSummary) {
+        w.diffSummary = r.diffSummary;
+        if (Array.isArray(r.diffSummary.changedFiles) && r.diffSummary.changedFiles.length) {
+          if (detectFileLockConflicts(m, w, r.diffSummary.changedFiles).length) changed = true;
+        }
+      }
+      const foundPr = extractPrUrl(r.result, w.output);
+      if (foundPr && foundPr !== w.prUrl) { w.prUrl = foundPr; m.prUrl = foundPr; changed = true; }
+      if (r.error) {
+        const sig = String(r.error).trim().slice(0, 140);
+        if (sig && sig === w._lastErrorSig) w._errorRepeatCount = (w._errorRepeatCount || 1) + 1;
+        else { w._lastErrorSig = sig; w._errorRepeatCount = 1; }
+      }
       if (!w.lastActivityAt) w.lastActivityAt = w.startedAt || nowIso();
       const heartbeat = cost !== w.costUsd || tokens !== w.tokens || (outAt && outAt !== w._lastOutputAt);
       // Usage itself is summed across all runs of the worker issue by syncUsage() below.
@@ -1949,6 +2160,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.finishedAt = nowIso();
         w.output = await readRunOutput(r, w);
         w.lastOutputLen = String(w.output || "").length;
+        const donePr = extractPrUrl(w.output, r.result);
+        if (donePr) { w.prUrl = donePr; m.prUrl = donePr; }
+        if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function" && !w.diffSummary) {
+          try {
+            const diffRes = await adapter.getRunDiff(w.runId);
+            if (diffRes?.diffSummary) {
+              w.diffSummary = diffRes.diffSummary;
+              if (Array.isArray(diffRes.diffSummary.changedFiles) && diffRes.diffSummary.changedFiles.length) {
+                detectFileLockConflicts(m, w, diffRes.diffSummary.changedFiles);
+              }
+            }
+          } catch {}
+        }
         if (w.issueId && m.adapterMode !== "demo") closeAdapterIssue(m.adapterMode, w.issueId, "done").catch(() => {});
         m._needsDecision = true;
         changed = true;
@@ -1963,7 +2187,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       }
     }
 
-    if (applyStuckWatchdog(m)) changed = true;
+    if (await applyStuckWatchdog(m)) changed = true;
 
     // Check in-flight supervisor turn
     if (m.supervisorRun && m.supervisorRun.mode !== "api" && ACTIVE_WORKER.has(m.supervisorRun.status)) {
@@ -2015,26 +2239,113 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
   }
 
-  // Heartbeat stuck-worker watchdog: flag active workers with no activity for stuckTimeoutSec.
-  function applyStuckWatchdog(m) {
+  async function respawnStuckWorker(m, w, reason) {
+    if (m.adapterMode !== "demo") {
+      if (w.runId) await cancelAdapterRun(m.adapterMode, w.runId).catch(() => {});
+      if (w.issueId) {
+        w.issueIds = pushUnique(w.issueIds, w.issueId);
+        await closeAdapterIssue(m.adapterMode, w.issueId, "cancelled").catch(() => {});
+      }
+    }
+    w.respawnCount = (w.respawnCount || 0) + 1;
+    w.iteration = (w.iteration || 1) + 1;
+    w.nudgeCount = 0;
+    w._errorRepeatCount = 0;
+    w._stuckByWatchdog = false;
+    // Clear worktreePath & branch so dispatchLiveWorker allocates a fresh clean worktree
+    w.worktreePath = null;
+    w.branch = null;
+    w.runId = null;
+    w.status = "running";
+    w.error = null;
+    w.finishedAt = null;
+    w.lastActivityAt = nowIso();
+    const note = "[Watchdog respawn #" + w.respawnCount + " into fresh clean worktree after repeated stalls. Continue from current Blackboard and avoid repeating the stalled step.]";
+    if (!String(w.prompt || "").includes("[Watchdog respawn #")) {
+      w.prompt = (note + "\n\n" + String(w.prompt || m.goal)).slice(0, 4000);
+    }
+    recordDecision(m, {
+      action: "watchdog_respawn",
+      targetWorkerId: w.id,
+      summary: "Watchdog killed & respawned " + w.title + " into fresh worktree (respawn #" + w.respawnCount + "/" + MAX_WORKER_RESPAWNS + ")",
+      reason: reason || "Worker remained stuck after " + MAX_WATCHDOG_NUDGES + " auto-nudges",
+    });
+    if (m.adapterMode === "demo") {
+      w._simStartedAt = Date.now();
+      w._willStall = false;
+      w.output = (w.output ? w.output + "\n" : "") + note;
+    } else {
+      dispatchLiveWorker(m, w).catch((e) => {
+        w.status = "failed";
+        w.error = String(e.message || e).slice(0, 300);
+        w.finishedAt = nowIso();
+        m._needsDecision = true;
+        save();
+        broadcast(m);
+      });
+    }
+    if (memory.telegram && typeof memory.telegram.onMissionWatchdog === "function") {
+      Promise.resolve(memory.telegram.onMissionWatchdog(present(m), { kind: "respawn", worker: w, reason })).catch(() => {});
+    }
+  }
+
+  // Heartbeat stuck-worker watchdog:
+  // Strikes 1-2: auto-nudge/steer the worker and wake Supervisor.
+  // After 2 failed stuck recoveries: kill the stuck run and respawn into a fresh clean worktree (bounded).
+  async function applyStuckWatchdog(m) {
     const timeoutMs = Math.max(5, Number(m.stuckTimeoutSec) || DEFAULT_STUCK_TIMEOUT_SEC) * 1000;
     let flagged = false;
     for (const w of m.workers || []) {
       if (!ACTIVE_WORKER.has(w.status)) continue;
       if (m.adapterMode === "demo" && w._willStall) continue;
       const last = new Date(w.lastActivityAt || w.startedAt || Date.now()).getTime();
-      if (Date.now() - last < timeoutMs) continue;
-      w.status = "stuck";
-      w._stuckByWatchdog = true;
+      const timedOut = Date.now() - last >= timeoutMs;
+      const errorLoop = (w._errorRepeatCount || 0) >= 3;
+      if (!timedOut && !errorLoop) continue;
+
+      const reason = errorLoop
+        ? "Repeated error loop (" + String(w._lastErrorSig || "error").slice(0, 100) + ")"
+        : "No heartbeat for " + heartbeatAgeSec(w) + "s (limit " + Math.round(timeoutMs / 1000) + "s)";
+
       w.stuckCount = (w.stuckCount || 0) + 1;
-      recordDecision(m, {
-        action: "watchdog",
-        targetWorkerId: w.id,
-        summary: "Watchdog: " + w.title + " has no heartbeat for " + heartbeatAgeSec(w) + "s (limit " + Math.round(timeoutMs / 1000) + "s)",
-        reason: "No change in tokens, cost or output; supervisor should steer or retry",
-      });
-      m._needsDecision = true;
-      flagged = true;
+      w.lastWatchdogAt = nowIso();
+      w._errorRepeatCount = 0;
+
+      if ((w.nudgeCount || 0) < MAX_WATCHDOG_NUDGES) {
+        w.nudgeCount = (w.nudgeCount || 0) + 1;
+        w.status = "stuck";
+        w._stuckByWatchdog = true;
+        const nudgeMsg = "Watchdog auto-nudge (" + w.nudgeCount + "/" + MAX_WATCHDOG_NUDGES + "): " + reason
+          + ". Summarize your current state, unblock or change approach, and report progress immediately.";
+        recordDecision(m, {
+          action: "watchdog_nudge",
+          targetWorkerId: w.id,
+          summary: "Watchdog auto-nudged " + w.title + " (strike " + w.nudgeCount + "/" + MAX_WATCHDOG_NUDGES + "): " + reason,
+          reason,
+        });
+        await steerWorker(m, w.id, nudgeMsg, "Watchdog auto-nudge #" + w.nudgeCount);
+        m._needsDecision = true;
+        if (memory.telegram && typeof memory.telegram.onMissionWatchdog === "function") {
+          Promise.resolve(memory.telegram.onMissionWatchdog(present(m), { kind: "nudge", worker: w, reason })).catch(() => {});
+        }
+        flagged = true;
+      } else if ((w.respawnCount || 0) < MAX_WORKER_RESPAWNS) {
+        await respawnStuckWorker(m, w, reason);
+        m._needsDecision = true;
+        flagged = true;
+      } else {
+        w.status = "failed";
+        w.finishedAt = nowIso();
+        w.error = "Watchdog: exceeded max respawns (" + MAX_WORKER_RESPAWNS + ") after repeated stalls";
+        recordDecision(m, {
+          action: "watchdog_failed",
+          targetWorkerId: w.id,
+          summary: "Watchdog stopped " + w.title + " after " + MAX_WORKER_RESPAWNS + " failed respawns",
+          reason,
+        });
+        m._needsDecision = true;
+        flagged = true;
+      }
     }
     return flagged;
   }
@@ -2092,7 +2403,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     for (const m of list) {
       if (m.status !== "running") continue;
       anyRunning = true;
-      if (m.adapterMode === "demo") tickDemoMission(m);
+      if (m.adapterMode === "demo") await tickDemoMission(m);
       else await observeLiveMission(m);
     }
     if (!anyRunning) stopTimerIfIdle();
@@ -2156,6 +2467,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       cycle: 0,
       costUsd: 0,
       tokens: 0,
+      cachedTokens: 0,
+      prUrl: null,
+      fileLockConflicts: [],
+      resumedCount: 0,
+      resumedAt: null,
+      baseRef: payload.baseRef ? String(payload.baseRef).trim().slice(0, 120) : null,
       createdAt: nowIso(),
       startedAt: nowIso(),
       finishedAt: null,
@@ -2328,6 +2645,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         summary: "Blackboard updated by " + via + " (" + added + " new item" + (added === 1 ? "" : "s") + ")",
         reason: "Manual blackboard note",
       });
+      if (patch?.lockedFiles || patch?.locked_files) scanAllWorkerLockConflicts(m);
     }
     save();
     broadcast(m);
@@ -2455,6 +2773,70 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return present(m);
   }
 
+  function resume(id, opts = {}, via = "ui") {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    if (!RESUMABLE_STATUS.has(m.status)) {
+      const e = new Error("mission cannot be resumed from status " + m.status);
+      e.status = 409;
+      throw e;
+    }
+    const prevStatus = m.status;
+    const prevError = m.error || "";
+
+    // Adjust caps if previously budget_stopped so it doesn't immediately stop again
+    if (opts.maxTokens !== undefined) {
+      m.maxTokens = opts.maxTokens === null || opts.maxTokens === "" || Number(opts.maxTokens) <= 0
+        ? null
+        : Math.round(clamp(opts.maxTokens, 1000, 1e9, 0));
+    } else if (prevStatus === "budget_stopped" && Number(m.maxTokens) > 0 && Number(m.tokens || 0) >= Number(m.maxTokens)) {
+      m.maxTokens = null;
+    }
+    if (opts.budgetCapUsd !== undefined && Number(opts.budgetCapUsd) > 0) {
+      m.budgetCapUsd = clamp(opts.budgetCapUsd, 0.1, 10000, m.budgetCapUsd || 15);
+    } else if (prevStatus === "budget_stopped" && m.budgetCapUsd && Number(m.costUsd || 0) >= Number(m.budgetCapUsd)) {
+      m.budgetCapUsd = Math.round(Math.max(Number(m.budgetCapUsd) * 1.5, Number(m.costUsd) + 10) * 100) / 100;
+    }
+    if ((m.cycle || 0) >= (m.maxCycles || 8)) {
+      m.maxCycles = Math.min(50, (m.cycle || 0) + 6);
+    }
+
+    const doneWorkers = (m.workers || []).filter((w) => DONE_WORKER.has(w.status));
+    const doneSummary = doneWorkers.length
+      ? "Already succeeded workers (DO NOT redo their work): " + doneWorkers.map((w) =>
+          w.title + " (" + w.role + (w.branch ? ", branch " + w.branch : "") + (w.prUrl ? ", PR " + w.prUrl : "") + ")"
+        ).join("; ") + "."
+      : "No workers had completed yet.";
+    const prContext = m.prUrl ? " Active PR: " + m.prUrl + "." : "";
+    const repoContext = m.repoPath ? " Repo: " + m.repoPath + (m.integrationGate?.baseRef ? " (baseRef: " + m.integrationGate.baseRef + ")" : "") + "." : "";
+    const extraNote = opts.note ? " User note: " + String(opts.note).trim().slice(0, 400) : "";
+
+    m.status = "running";
+    m.finishedAt = null;
+    m.error = null;
+    m.resumedCount = (m.resumedCount || 0) + 1;
+    m.resumedAt = nowIso();
+    m._needsDecision = true;
+    m.pendingNudges = Array.isArray(m.pendingNudges) ? m.pendingNudges : [];
+    m.pendingNudges.push({
+      at: nowIso(),
+      via,
+      message: ("[RESUMED #" + m.resumedCount + " from " + prevStatus + (prevError ? ": " + prevError.slice(0, 120) : "") + "] "
+        + doneSummary + repoContext + prContext + " Preserve the existing Blackboard and continue remaining work." + extraNote).slice(0, 1200),
+    });
+
+    recordDecision(m, {
+      action: "resume",
+      summary: "Resumed mission from " + prevStatus + " (" + via + ")" + (doneWorkers.length ? " · skipping " + doneWorkers.length + " done worker(s)" : ""),
+      reason: prevError || "User requested resume",
+    });
+    save();
+    broadcast(m);
+    ensureTimer();
+    setTimeout(() => { tick().catch(() => {}); }, 25);
+    return present(m);
+  }
+
   function pendingEscalations() {
     return load()
       .filter((m) => m.status === "waiting_human")
@@ -2486,6 +2868,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     reject,
     nudge,
     stop,
+    resume,
     updateBlackboard,
     findBlackboardEntry,
     notePromotion,

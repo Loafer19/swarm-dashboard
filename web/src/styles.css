@@ -2103,3 +2103,91 @@ button.kpi-tile { cursor: pointer; }
 [data-theme="paper"] .msn-gate-skipped, [data-theme="anime"] .msn-gate-skipped { color: #475569; border-color: rgba(71, 85, 105, 0.45); background: rgba(71, 85, 105, 0.08); }
 [data-theme="paper"] .msn-gate-run.ui-btn-ghost, [data-theme="anime"] .msn-gate-run.ui-btn-ghost { color: #c2410c; border-color: rgba(194, 65, 12, 0.55); background: rgba(255, 85, 0, 0.1); }
 [data-theme="paper"] .msn-gate-run.ui-btn-ghost:hover:not(:disabled), [data-theme="anime"] .msn-gate-run.ui-btn-ghost:hover:not(:disabled) { color: #9a3412; border-color: rgba(154, 52, 18, 0.8); background: rgba(255, 85, 0, 0.18); }
+
+/* Mission Presets, Resume bar, Worker PR/Diff/Lock chips */
+.msn-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.msn-preset-chip {
+  font-size: 10.5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.8);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.msn-preset-chip:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+.msn-preset-chip.on {
+  background: rgba(249, 115, 22, 0.18);
+  border-color: rgba(249, 115, 22, 0.6);
+  color: #fdba74;
+}
+.msn-resume-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(249, 115, 22, 0.35);
+  background: rgba(249, 115, 22, 0.1);
+}
+.msn-worker-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+.msn-pr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(96, 165, 250, 0.4);
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  text-decoration: none;
+}
+.msn-pr-chip:hover {
+  background: rgba(59, 130, 246, 0.28);
+  color: #dbeafe;
+}
+.msn-diff-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  background: rgba(16, 185, 129, 0.12);
+  color: #6ee7b7;
+}
+.msn-lock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+.msn-lock-alert {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  background: rgba(245, 158, 11, 0.1);
+}
