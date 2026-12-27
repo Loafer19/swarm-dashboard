@@ -1,12 +1,21 @@
 {
   "name": "swarm-dashboard",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Real-time control room for Paperclip agent swarms",
+  "bin": {
+    "swarm-dashboard": "bin/swarm-dashboard.js"
+  },
+  "files": [
+    "server",
+    "bin",
+    "web/dist",
+    "LICENSE",
+    "README.md"
+  ],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "build": "npm --prefix web run build",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "prepare": "node bin/prepare.js"
   },
   "keywords": [],
   "author": "",

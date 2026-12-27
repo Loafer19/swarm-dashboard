@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { STATUS_COLORS, fmtCost, fmtDur, fmtNum, timeKyiv } from "../App.jsx";
+import { StuckBadge } from "./CardsView.jsx";
 
 const WINDOWS = [
   { id: "1h", ms: 3600000, label: "1h" },
@@ -70,7 +71,7 @@ export default function TimelineView({ state, setSelected, loadLogs }) {
         <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Run timeline</div>
         <div className="glass p-0.5 flex">
           {WINDOWS.map((w) => (
-            <button key={w.id} onClick={() => setWindowId(w.id)} className={"px-2.5 py-1 rounded-md mono text-[11px] " + (windowId === w.id ? "bg-accent text-black font-bold" : "text-white/60")}>{w.label}</button>
+            <button key={w.id} type="button" onClick={() => setWindowId(w.id)} className={"h-7 px-2.5 rounded-md mono text-[11px] " + (windowId === w.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{w.label}</button>
           ))}
         </div>
         <div className="mono text-[10px] text-white/35 ml-auto">{lanes.reduce((s, l) => s + l.placed.length, 0)} bars</div>
@@ -90,8 +91,8 @@ export default function TimelineView({ state, setSelected, loadLogs }) {
           </div>
           {lanes.map(({ agent, placed, tracks }) => (
             <div key={agent.id} className="flex border-b border-white/5" style={{ minHeight: Math.max(40, tracks * 22 + 10) }}>
-              <button onClick={() => setSelected({ kind: "agent", id: agent.id })} className={labelCol + " shrink-0 sticky left-0 z-10 px-2 py-2 text-left hover:text-accent"} style={{ background: "#0b0d12" }}>
-                <div className="text-xs truncate">{agent.name}</div>
+              <button type="button" onClick={() => setSelected({ kind: "agent", id: agent.id })} className={labelCol + " shrink-0 sticky left-0 z-10 px-2 py-2 text-left hover:text-accent min-w-0"} style={{ background: "#0b0d12" }}>
+                <div className="text-xs truncate flex items-center gap-1">{agent.name}{agent.stuck && <StuckBadge minutes={agent.stuckMinutes} />}</div>
                 <div className="mono text-[9px] text-white/35 truncate">{agent.status}</div>
               </button>
               <div className="relative flex-1 my-1">
@@ -103,11 +104,13 @@ export default function TimelineView({ state, setSelected, loadLogs }) {
                   return (
                     <button
                       key={b.run.id}
+                      type="button"
+                      title={(b.run.issueIdentifier || "") + " " + (b.run.issueTitle || b.run.status)}
                       onClick={() => openRun(b.run)}
                       onMouseEnter={(e) => setTip({ run: b.run, x: e.clientX, y: e.clientY })}
                       onMouseMove={(e) => setTip({ run: b.run, x: e.clientX, y: e.clientY })}
                       onMouseLeave={() => setTip(null)}
-                      className="absolute rounded-md border border-white/10 hover:brightness-125"
+                      className={"absolute rounded-md border hover:brightness-125 " + (b.run.stuck ? "stuck-stripe border-amber-300/70" : "border-white/10")}
                       style={{ left: left + "%", width: width + "%", top: 4 + b.track * 22, height: 16, background: color + "cc" }}
                     />
                   );
@@ -119,10 +122,10 @@ export default function TimelineView({ state, setSelected, loadLogs }) {
         </div>
       </div>
       {tip && (
-        <div className="fixed z-50 glass px-3 py-2 mono text-[11px] pointer-events-none max-w-[260px] space-y-0.5" style={{ left: Math.min(tip.x + 12, (typeof window !== "undefined" ? window.innerWidth : 800) - 270), top: Math.max(8, tip.y - 78) }}>
+        <div className="fixed z-[70] px-3 py-2 mono text-[11px] pointer-events-none max-w-[260px] space-y-0.5 panel-solid" style={{ left: Math.min(tip.x + 12, (typeof window !== "undefined" ? window.innerWidth : 800) - 270), top: Math.max(8, tip.y - 78) }}>
           <div className="text-white/90">{state.agents.find((a) => a.id === tip.run.agentId)?.name}</div>
           <div className="text-accent/90">{tip.run.issueIdentifier} <span className="text-white/70">{tip.run.issueTitle}</span></div>
-          <div style={{ color: STATUS_COLORS[tip.run.status] }}>{tip.run.status} · {fmtDur(tip.run.startedAt || tip.run.createdAt, tip.run.finishedAt)}</div>
+          <div style={{ color: STATUS_COLORS[tip.run.status] }}>{tip.run.status}{tip.run.stuck ? " · STUCK" + (tip.run.stuckMinutes ? " " + tip.run.stuckMinutes + "m" : "") : ""} · {fmtDur(tip.run.startedAt || tip.run.createdAt, tip.run.finishedAt)}</div>
           <div className="text-white/50">{fmtNum((tip.run.inputTokens || 0) + (tip.run.outputTokens || 0))} tok · {fmtCost(tip.run.costCents)}{tip.run.model ? " · " + tip.run.model : ""}</div>
         </div>
       )}

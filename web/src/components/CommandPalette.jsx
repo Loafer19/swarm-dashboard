@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../App.jsx";
 
-export default function CommandPalette({ state, modes, mode, sceneMode, showLabels, selected, onClose, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox }) {
+export default function CommandPalette({ state, modes, mode, sceneMode, showLabels, heatmap, selected, onClose, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap }) {
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const [error, setError] = useState("");
@@ -15,6 +15,8 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
     act("scene", sceneMode === "3d" ? "Switch to 2D" : "Switch to 3D", "Toggle 2D/3D", () => onScene(sceneMode === "3d" ? "2d" : "3d"));
     act("labels", showLabels ? "Hide labels" : "Show labels", "Toggle labels", () => onLabels(!showLabels));
     act("inbox", "Open Attention Inbox", "Approvals, failures, blocks", () => onInbox());
+    act("settings", "Open settings", "Telegram bridge", () => onSettings?.());
+    act("heatmap", heatmap ? "Heatmap off" : "Heatmap on", "Load coloring on the swarm", () => onHeatmap?.(!heatmap));
     const order = modes.map((m) => m.id);
     const next = modes[(order.indexOf(mode) + 1) % modes.length];
     act("cycle-view", "Switch View", "Next: " + (next?.label || ""), () => onMode(next.id));
@@ -41,7 +43,7 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
     for (const a of state?.agents || []) out.push({ id: "agent-" + a.id, group: "Agents", label: a.name, hint: (a.status || "") + (a.title ? " · " + a.title : ""), run: () => onSelect({ kind: "agent", id: a.id }) });
     for (const i of state?.issues || []) out.push({ id: "issue-" + i.id, group: "Issues", label: (i.identifier || "") + " " + i.title, hint: (i.status || "") + " · " + (i.priority || ""), run: () => onSelect({ kind: "issue", id: i.id }) });
     return out;
-  }, [state, modes, mode, sceneMode, showLabels, selected, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox]);
+  }, [state, modes, mode, sceneMode, showLabels, heatmap, selected, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap]);
 
   const filtered = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -77,12 +79,12 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
 
   let lastGroup = "";
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-start justify-center p-3 pt-[10vh]" onMouseDown={onClose}>
-      <div onMouseDown={(e) => e.stopPropagation()} className="glass w-full max-w-xl overflow-hidden shadow-2xl" style={{ background: "rgba(10,11,16,0.96)" }}>
+    <div className="fixed inset-0 z-[50] bg-black/70 flex items-start justify-center p-3 pt-[10vh]" onMouseDown={onClose}>
+      <div onMouseDown={(e) => e.stopPropagation()} className="panel-solid w-full max-w-xl overflow-hidden" role="dialog" aria-label="Command palette">
         <div className="flex items-center gap-2 px-3 border-b border-white/10">
           <span className="mono text-[10px] text-accent">⌘K</span>
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Agents, issues, views, actions…" className="flex-1 bg-transparent py-3 text-sm outline-none" />
-          <button type="button" onClick={onClose} className="mono text-[10px] text-white/40">esc</button>
+          <button type="button" onClick={onClose} className="mono text-[10px] text-white/40 hover:text-white px-1.5 py-1 rounded" aria-label="Close command palette">esc</button>
         </div>
         <div ref={listRef} className="max-h-[50vh] overflow-y-auto scroll-thin py-1">
           {filtered.length === 0 && <div className="px-3 py-6 text-sm text-white/35 text-center">No matches</div>}

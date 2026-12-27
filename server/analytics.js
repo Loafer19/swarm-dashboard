@@ -111,6 +111,8 @@ export function eventsFromCostRows(rows) {
   }));
 }
 
+const ACTIVE_RUN = new Set(["running", "queued", "starting"]);
+
 export function buildAttention({ approvals, runs, issues, agents }) {
   const dayAgo = Date.now() - DAY;
   const latestFailed = new Map();
@@ -125,16 +127,26 @@ export function buildAttention({ approvals, runs, issues, agents }) {
     if (t >= prevT) latestFailed.set(r.agentId, r);
   }
   const failedRuns = [...latestFailed.values()].sort((a, b) => new Date(b.finishedAt || b.createdAt) - new Date(a.finishedAt || a.createdAt));
+  const stuckRuns = (runs || []).filter((r) => r.stuck && ACTIVE_RUN.has(r.status))
+    .sort((a, b) => (b.stuckMinutes || 0) - (a.stuckMinutes || 0));
   const pending = (approvals || []).filter((a) => !a.status || a.status === "pending");
   const blockedIssues = (issues || []).filter((i) => i.status === "blocked");
   const errorAgents = (agents || []).filter((a) => a.status === "error" || a.rawStatus === "error").map((a) => ({
     id: a.id, name: a.name, status: a.status || a.rawStatus, errorReason: a.errorReason || null,
   }));
+  const budgetAlerts = (agents || []).filter((a) => a.budget && (a.budget.level === "warn" || a.budget.level === "over")).map((a) => ({
+    id: a.id, name: a.name, level: a.budget.level, pct: a.budget.pct,
+    dailyPct: a.budget.dailyPct, monthlyPct: a.budget.monthlyPct,
+    spentTodayCents: a.budget.spentTodayCents, spentMonthCents: a.budget.spentMonthCents,
+    dailyUsd: a.budget.dailyUsd, monthlyUsd: a.budget.monthlyUsd,
+  }));
   return {
     approvals: pending,
     failedRuns,
+    stuckRuns,
     blockedIssues,
     errorAgents,
-    count: pending.length + failedRuns.length + blockedIssues.length + errorAgents.length,
+    budgetAlerts,
+    count: pending.length + failedRuns.length + stuckRuns.length + blockedIssues.length + errorAgents.length + budgetAlerts.length,
   };
 }

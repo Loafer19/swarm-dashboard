@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { statusColor } from "../App.jsx";
+import { statusColor, timeKyiv } from "../App.jsx";
+import { heatColor, pickHandoffs, HANDOFF_COLORS, scoreAgents } from "../heatmap.js";
 import SceneSwitch from "./SceneSwitch.jsx";
 
-function layout(state) {
+function layout(state, { heatmap } = {}) {
   const W = 960;
   const H = 640;
   const cx = W / 2;
@@ -33,6 +34,7 @@ function layout(state) {
     if (!byHub.has(hp)) byHub.set(hp, []);
     byHub.get(hp).push(a);
   });
+  const scored = heatmap && !state._heatDecorated ? scoreAgents(state) : null;
   const agentPos = new Map();
   const edges = [];
   for (const [hp, list] of byHub) {
@@ -45,8 +47,10 @@ function layout(state) {
       const x = cx + Math.cos(t) * rad;
       const y = cy + Math.sin(t) * rad * 0.86;
       agentPos.set(a.id, { x, y });
-      nodes.push({ kind: "agent", id: a.id, x, y, label: a.name, sub: a.status + (a.currentIssue ? " · " + a.currentIssue.identifier : ""), color: statusColor(a.status), r: 11, pulse: a.status === "running" });
-      edges.push({ from: hub, to: { x, y }, color: statusColor(a.status), active: a.status === "running" });
+      const heatT = heatmap ? (a.heatT ?? scored?.get(a.id)?.heatT ?? 0) : null;
+      const color = heatmap ? heatColor(heatT) : statusColor(a.status);
+      nodes.push({ kind: "agent", id: a.id, x, y, label: a.name, sub: a.status + (a.currentIssue ? " · " + a.currentIssue.identifier : ""), color, r: 11, pulse: a.status === "running", heat: heatT });
+      edges.push({ from: hub, to: { x, y }, color, active: a.status === "running" });
     });
   }
   state.agents.forEach((a) => {
@@ -76,11 +80,109 @@ function layout(state) {
       edges.push({ from: issuePos.get(r.issueId), to: issuePos.get(r.relatedIssueId), color: "#f5c542", dash: true, thin: true });
     }
   });
-  return { W, H, nodes, edges };
+  const names = new Map(state.agents.map((a) => [a.id, a.name]));
+  const handoffs = [];
+  for (const h of pickHandoffs(state)) {
+    const from = agentPos.get(h.fromAgentId);
+    const to = agentPos.get(h.toAgentId);
+    if (!from || !to) continue;
+    const mx = (from.x + to.x) / 2;
+    const my = Math.min(from.y, to.y) - 42;
+    const age = Date.now() - new Date(h.at || 0).getTime();
+    const fade = state.replayAt ? 0.95 : Math.max(0.28, 1 - Math.max(0, age) / (6 * 3600000));
+    handoffs.push({
+      ...h,
+      d: `M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}`,
+      color: HANDOFF_COLORS[h.kind] || HANDOFF_COLORS.handoff,
+      fade,
+      fromName: names.get(h.fromAgentId) || "agent",
+      toName: names.get(h.toAgentId) || "agent",
+    });
+  }
+  placeGraphLabels(nodes, cx, cy, W, H);
+  return { W, H, nodes, edges, handoffs };
 }
 
-export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels }) {
-  const geom = useMemo(() => layout(state), [state]);
+function visualRadius(o) {
+  if (o.kind === "project") return 30;
+  if (o.kind === "issue") return o.r * 1.6 + 4;
+  if (o.heat != null) return 18 + o.heat * 12;
+  return (o.pulse ? 20 : 16);
+}
+
+function placeGraphLabels(nodes, cx, cy, W, H) {
+  const padL = 8, padR = 8, padT = 40, padB = 20;
+  const rank = { project: 0, agent: 1, issue: 2 };
+  const visible = nodes.filter((n) => n.kind !== "issue" || n.running);
+  const order = [...visible].sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9));
+  const placed = [];
+  const hitsNode = (box) => nodes.some((o) => {
+    const rad = visualRadius(o);
+    const nx = Math.max(box.left, Math.min(o.x, box.right));
+    const ny = Math.max(box.top, Math.min(o.y, box.bottom));
+    return (nx - o.x) ** 2 + (ny - o.y) ** 2 < rad * rad;
+  });
+  const hitsLabel = (box) => placed.some((p) => box.left < p.right + 4 && box.right > p.left - 4 && box.top < p.bottom + 3 && box.bottom > p.top - 3);
+  const inside = (box) => box.left >= padL && box.right <= W - padR && box.top >= padT && box.bottom <= H - padB;
+
+  for (const n of order) {
+    const lines = [n.label || ""];
+    if (n.kind === "agent" && n.sub) lines.push(n.sub);
+    const textW = Math.min(160, Math.max(42, ...lines.map((s) => s.length * 6.2)));
+    const h = lines.length > 1 ? 26 : 14;
+    const boxAt = (x, y, anchor) => {
+      const left = anchor === "start" ? x : anchor === "end" ? x - textW : x - textW / 2;
+      const top = y - 10;
+      return { left, top, right: left + textW, bottom: top + h };
+    };
+    let chosen;
+    if (n.kind === "project") {
+      chosen = { x: n.x, y: n.y + 44, anchor: "middle", box: boxAt(n.x, n.y + 44, "middle") };
+    } else {
+      const dx = n.x - cx;
+      const dy = n.y - cy;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const vr = visualRadius(n);
+      const specs = [
+        { x: n.x + ux * (vr + 20), y: n.y + uy * (vr + 20) + 2, anchor: ux > 0.3 ? "start" : ux < -0.3 ? "end" : "middle" },
+        { x: n.x + (ux >= 0 ? vr + 12 : -(vr + 12)), y: n.y + 4, anchor: ux >= 0 ? "start" : "end" },
+        { x: n.x, y: n.y - vr - 8, anchor: "middle" },
+        { x: n.x, y: n.y + vr + 20, anchor: "middle" },
+        { x: n.x - ux * (vr + 18), y: n.y - uy * (vr + 18), anchor: ux > 0.3 ? "end" : ux < -0.3 ? "start" : "middle" },
+      ];
+      let best = null;
+      let bestScore = 1e9;
+      for (const spec of specs) {
+        let { x, y, anchor } = spec;
+        for (let pass = 0; pass < 5; pass++) {
+          const box = boxAt(x, y, anchor);
+          const badNode = hitsNode(box);
+          const badLabel = hitsLabel(box);
+          const badEdge = !inside(box);
+          const score = (badNode ? 200 : 0) + (badLabel ? 80 : 0) + (badEdge ? 120 : 0);
+          if (score < bestScore) { bestScore = score; best = { x, y, anchor, box }; }
+          if (score === 0) break;
+          if (box.left < padL) x += 14;
+          if (box.right > W - padR) x -= 14;
+          if (box.top < padT) y += 14;
+          if (box.bottom > H - padB) y -= 14;
+          if (!badEdge && (badNode || badLabel)) { x += ux * 12; y += uy * 10; }
+        }
+        if (bestScore === 0) break;
+      }
+      chosen = best;
+    }
+    n.lx = chosen.x;
+    n.ly = chosen.y;
+    n.anchor = chosen.anchor;
+    placed.push(chosen.box);
+  }
+}
+
+export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap }) {
+  const geom = useMemo(() => layout(state, { heatmap }), [state, heatmap]);
   const [cam, setCam] = useState({ x: 0, y: 0, k: 1 });
   const drag = useRef(null);
   const wrap = useRef(null);
@@ -110,18 +212,25 @@ export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, s
 
   return (
     <div className="h-full relative swarm3d-bg overflow-hidden">
-      <div className="absolute top-3 left-3 right-3 flex flex-wrap gap-1.5 z-10">
-        <SceneSwitch sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} />
-        <button onClick={() => setCam({ x: 0, y: 0, k: 1 })} className="mono text-[11px] px-2.5 py-1 rounded-md glass text-white/60 hover:text-white">reset</button>
+      <div className="graph-toolbar select-none">
+        <SceneSwitch sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
+        <button type="button" onClick={() => setCam({ x: 0, y: 0, k: 1 })} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">reset</button>
       </div>
-      <div ref={wrap} className="absolute inset-0 touch-none" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}>
+      <div ref={wrap} className="graph-stage touch-none cursor-grab active:cursor-grabbing" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}>
         <svg viewBox={`0 0 ${geom.W} ${geom.H}`} className="w-full h-full" role="img" aria-label="Swarm graph">
           <g transform={`translate(${geom.W / 2 + cam.x} ${geom.H / 2 + cam.y}) scale(${cam.k}) translate(${-geom.W / 2} ${-geom.H / 2})`}>
             {geom.edges.map((e, i) => (
               <line key={i} x1={e.from.x} y1={e.from.y} x2={e.to.x} y2={e.to.y} stroke={e.color} strokeWidth={e.thin ? 1 : 1.4} strokeOpacity={e.active ? 0.85 : 0.35} strokeDasharray={e.dash ? "4 3" : undefined} />
             ))}
+            {geom.handoffs.map((h) => (
+              <g key={h.id} data-node="1" className="pick-node" onClick={(ev) => { ev.stopPropagation(); if (h.issueId) setSelected({ kind: "issue", id: h.issueId }); }} onMouseEnter={() => setHover({ kind: "handoff", ...h })} onMouseLeave={() => setHover(null)}>
+                <path d={h.d} fill="none" stroke={h.color} strokeWidth="8" strokeOpacity="0" />
+                <path d={h.d} fill="none" stroke={h.color} strokeWidth="1.7" strokeOpacity={0.85 * h.fade} />
+                <path d={h.d} fill="none" stroke={h.color} strokeWidth="2.4" strokeOpacity={h.fade} className="handoff-flow" />
+              </g>
+            ))}
             {geom.nodes.map((n) => (
-              <g key={n.kind + n.id} data-node="1" className={n.kind === "project" ? "" : "cursor-pointer"} onClick={(ev) => { if (n.kind === "project") return; ev.stopPropagation(); setSelected({ kind: n.kind, id: n.id }); }} onMouseEnter={() => setHover(n)} onMouseLeave={() => setHover(null)}>
+              <g key={n.kind + n.id} data-node="1" className={n.kind === "project" ? "" : "pick-node"} onClick={(ev) => { if (n.kind === "project") return; ev.stopPropagation(); setSelected({ kind: n.kind, id: n.id }); }} onMouseEnter={() => setHover(n)} onMouseLeave={() => setHover(null)}>
                 {n.diamond ? (
                   <rect x={n.x - n.r} y={n.y - n.r} width={n.r * 2} height={n.r * 2} transform={`rotate(45 ${n.x} ${n.y})`} fill={n.color} fillOpacity="0.9" />
                 ) : n.kind === "project" ? (
@@ -132,27 +241,40 @@ export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, s
                   </>
                 ) : (
                   <>
-                    <circle cx={n.x} cy={n.y} r={n.pulse ? 18 : 15} fill={n.color} fillOpacity={n.pulse ? 0.22 : 0.1} />
+                    <circle cx={n.x} cy={n.y} r={n.heat != null ? 16 + n.heat * 10 : (n.pulse ? 18 : 15)} fill={n.color} fillOpacity={n.heat != null ? 0.12 + n.heat * 0.28 : (n.pulse ? 0.22 : 0.1)} />
+                    {n.heat != null && <circle cx={n.x} cy={n.y} r={n.r + 7 + n.heat * 7} fill="none" stroke={n.color} strokeWidth={1 + n.heat * 2.2} strokeOpacity={0.35 + n.heat * 0.5} />}
                     <circle cx={n.x} cy={n.y} r={n.r} fill={n.color} />
                   </>
                 )}
-                {showLabels && (n.kind !== "issue" || n.running) && (
-                  <text x={n.x} y={n.y + n.r + 12} textAnchor="middle" fill="#e6e8ee" fontSize={n.kind === "project" ? 12 : 10} fontFamily="JetBrains Mono, monospace">
-                    {n.label}
-                    {n.sub && n.kind === "agent" && <tspan x={n.x} dy="12" fill="#8b90a0" fontSize="9">{n.sub}</tspan>}
-                  </text>
-                )}
               </g>
+            ))}
+            {showLabels && geom.nodes.filter((n) => n.lx != null).map((n) => (
+              <text key={"l" + n.kind + n.id} x={n.lx} y={n.ly} textAnchor={n.anchor || "middle"} fill={n.kind === "project" ? "#ff7a33" : "#e6e8ee"} fontSize={n.kind === "project" ? 11 : n.kind === "issue" ? 9 : 10} fontFamily="JetBrains Mono, monospace" fontWeight={n.kind === "project" ? 700 : 400} stroke="#07080b" strokeWidth="3" paintOrder="stroke" style={{ pointerEvents: "none" }}>
+                {n.label}
+                {n.sub && n.kind === "agent" && <tspan x={n.lx} dy="12" fill="#9aa0b0" stroke="#07080b" fontSize="9" fontWeight="400">{n.sub}</tspan>}
+              </text>
             ))}
           </g>
         </svg>
       </div>
-      <div className="absolute bottom-3 left-3 right-3 sm:right-auto glass px-3 py-2 mono text-[10px] text-white/50 z-10 max-w-full">
-        2D · no WebGL · drag to pan · scroll to zoom · click a node
-        {state.projects.length === 1 && <span> · {state.projects[0].name}</span>}
+      <div className="graph-hint">
+        {state.mode === "idle" && <div className="glass px-3 py-1.5 mono text-[10px] text-white/70" style={{ background: "rgba(12,14,19,0.94)" }}>swarm idle — live Paperclip topology</div>}
+        <div className="glass px-3 py-2 mono text-[10px] text-white/60" style={{ background: "rgba(12,14,19,0.94)" }} title={"2D · no WebGL · drag to pan · scroll to zoom · click a node" + (heatmap ? " · heatmap on" : "") + (state.projects.length === 1 ? " · " + state.projects[0].name : "")}>
+          2D · no WebGL · drag to pan · scroll to zoom · click a node
+          {heatmap ? " · heatmap on" : ""}
+          {state.projects.length === 1 && <span> · {state.projects[0].name}</span>}
+        </div>
       </div>
-      {hover && hover.kind !== "project" && (
-        <div className="absolute top-14 right-3 glass px-3 py-1.5 mono text-[11px] z-10 max-w-[calc(100%-1.5rem)] truncate">{hover.kind}: {hover.label}</div>
+      {hover?.kind === "handoff" && (
+        <div className="graph-hover glass px-3 py-2 mono text-[11px] space-y-0.5">
+          <div>{hover.fromName} → {hover.toName}</div>
+          <div className="text-accent">{hover.kind} · {hover.issueIdentifier}</div>
+          <div className="text-white/80 truncate" title={hover.title}>{hover.title}</div>
+          <div className="text-white/40">{timeKyiv(hover.at)}</div>
+        </div>
+      )}
+      {hover && hover.kind !== "project" && hover.kind !== "handoff" && (
+        <div className="graph-hover glass px-3 py-1.5 mono text-[11px] truncate">{hover.kind}: {hover.label}</div>
       )}
     </div>
   );

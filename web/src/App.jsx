@@ -8,6 +8,12 @@ import Inspector from "./components/Inspector.jsx";
 import NewTaskModal from "./components/NewTaskModal.jsx";
 import CommandPalette from "./components/CommandPalette.jsx";
 import AttentionInbox from "./components/AttentionInbox.jsx";
+import SettingsDrawer from "./components/SettingsDrawer.jsx";
+import SandboxMenu from "./components/SandboxMenu.jsx";
+import { api } from "./api.js";
+import { subscribeToast } from "./toast.js";
+
+export { api };
 
 export const STATUS_COLORS = {
   running: "#ff5500",
@@ -58,11 +64,21 @@ export function timeKyiv(t) {
   return new Date(t).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false });
 }
 
-export async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
-  return data;
+function Toasts() {
+  const [items, setItems] = useState([]);
+  useEffect(() => subscribeToast((msg) => {
+    const id = Date.now() + Math.random();
+    setItems((xs) => [...xs.slice(-3), { ...msg, id }]);
+    setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), 3200);
+  }), []);
+  if (!items.length) return null;
+  return (
+    <div className="fixed bottom-4 right-4 z-[60] space-y-2 pointer-events-none">
+      {items.map((t) => (
+        <div key={t.id} className={"toast px-3 py-2 mono text-[11px] " + (t.ok ? "text-green-300" : "text-red-300")}>{t.text}</div>
+      ))}
+    </div>
+  );
 }
 
 function Login({ onOk }) {
@@ -80,7 +96,7 @@ function Login({ onOk }) {
         <h1 className="text-xl font-semibold">Enter dashboard password</h1>
         <input autoFocus type="password" value={pw} onChange={(e) => setPw(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 mono outline-none focus:border-accent" />
         {err && <div className="text-sm text-red-400">{err}</div>}
-        <button className="w-full bg-accent hover:bg-orange-500 transition rounded-md py-2 font-semibold text-black">Unlock</button>
+        <button type="submit" className="w-full bg-accent hover:bg-orange-500 rounded-md py-2 font-semibold text-black">Unlock</button>
       </form>
     </div>
   );
@@ -118,9 +134,14 @@ export default function App() {
   const [showLabels, setShowLabels] = useState(() => localStorage.getItem("swarm.labels") !== "0");
   const [notifyOn, setNotifyOn] = useState(() => localStorage.getItem("swarm.notify") === "1");
   const [notifyErr, setNotifyErr] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [heatmap, setHeatmap] = useState(() => localStorage.getItem("swarm.heatmap") === "1");
   const [, tick] = useState(0);
   const wsRef = useRef(null);
   const seenRef = useRef(null);
+  const subRef = useRef(null);
+  const stateRef = useRef(null);
+  const overlayRef = useRef({});
 
   useEffect(() => { api("/api/session").then(setSession).catch(() => setSession({ authRequired: false, authed: true })); }, []);
   useEffect(() => { localStorage.setItem("swarm.mode", mode); }, [mode]);
@@ -128,14 +149,25 @@ export default function App() {
   useEffect(() => { localStorage.setItem("swarm.scene", sceneMode); }, [sceneMode]);
   useEffect(() => { localStorage.setItem("swarm.labels", showLabels ? "1" : "0"); }, [showLabels]);
   useEffect(() => { localStorage.setItem("swarm.notify", notifyOn ? "1" : "0"); }, [notifyOn]);
+  useEffect(() => { localStorage.setItem("swarm.heatmap", heatmap ? "1" : "0"); }, [heatmap]);
+  useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
+  overlayRef.current = { palette, taskOpen, settingsOpen, inboxOpen, selected };
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((v) => !v);
+        return;
       }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const o = overlayRef.current;
+      if (o.palette) { setPalette(false); return; }
+      if (o.taskOpen) { setTaskOpen(false); return; }
+      if (o.settingsOpen) { setSettingsOpen(false); return; }
+      if (o.inboxOpen) { setInboxOpen(false); return; }
+      if (o.selected) setSelected(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -162,7 +194,13 @@ export default function App() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(proto + "://" + location.host + "/ws");
       wsRef.current = ws;
-      ws.onopen = () => { setWsState("live"); retry = 0; };
+      ws.onopen = () => {
+        setWsState("live");
+        retry = 0;
+        if (subRef.current) {
+          try { ws.send(JSON.stringify({ type: "subscribe", agentId: subRef.current })); } catch {}
+        }
+      };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data);
         if (m.type === "state") setState(m.state);
@@ -187,6 +225,17 @@ export default function App() {
     return () => { closed = true; clearInterval(poll); wsRef.current?.close(); };
   }, [session?.authed, loadLogs]);
 
+  useEffect(() => {
+    let agentId = null;
+    if (selected?.kind === "agent") agentId = selected.id;
+    else if (selected?.kind === "run") agentId = stateRef.current?.runs?.find((r) => r.id === selected.id)?.agentId || null;
+    subRef.current = agentId;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === 1) {
+      try { ws.send(JSON.stringify({ type: "subscribe", agentId })); } catch {}
+    }
+  }, [selected?.kind, selected?.id]);
+
   const view = useMemo(() => {
     if (!state) return null;
     if (project === "all") return state;
@@ -206,6 +255,7 @@ export default function App() {
       projects: state.projects.filter((p) => p.id === project),
       issues, runs, agents,
       relations: state.relations.filter((r) => issueIds.has(r.issueId) || issueIds.has(r.relatedIssueId)),
+      handoffs: (state.handoffs || []).filter((h) => agentIds.has(h.fromAgentId) && agentIds.has(h.toAgentId)),
       activity: state.activity.filter((a) => a.agentId && agentIds.has(a.agentId)),
       agentIds: [...agentIds],
       kpis: {
@@ -272,69 +322,111 @@ export default function App() {
 
   const props = { state: view, logs, selected, setSelected, loadLogs };
 
-  const sceneProps = { sceneMode, setSceneMode, showLabels, setShowLabels };
+  const sceneProps = { sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap };
+
+  const companyTitle = (state?.company?.name || "Paperclip") + " · Grok CLI";
+  const openSettings = () => { setInboxOpen(false); setSettingsOpen(true); };
+  const toggleInbox = () => { setSettingsOpen(false); setInboxOpen((v) => !v); };
 
   return (
-    <div className="h-full min-w-0 flex flex-col overflow-hidden">
-      <header className="shrink-0 min-w-0 px-3 lg:px-6 pt-3 pb-2 border-b border-white/5">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="flex items-center gap-3 mr-1 shrink-0">
-            <div className="relative w-8 h-8 rounded-md bg-accent/10 border border-accent/40 flex items-center justify-center">
+    <div className="h-full min-w-0 flex flex-col overflow-hidden relative">
+      <header className="relative z-[45] shrink-0 min-w-0 px-3 lg:px-5 pt-2.5 pb-2 border-b border-white/[0.06] bg-[#07080b]/95">
+        <div className="flex items-center gap-2 min-w-0 select-none">
+          <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+            <div className="relative w-8 h-8 rounded-md bg-accent/10 border border-accent/40 flex items-center justify-center shrink-0">
               <span className={"w-2.5 h-2.5 rounded-full bg-accent " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} />
             </div>
             <div className="min-w-0">
-              <div className="mono text-[11px] tracking-[0.32em] text-accent leading-none">SWARM</div>
-              <div className="text-sm font-semibold leading-tight truncate max-w-[40vw] sm:max-w-none">{state?.company?.name || "Paperclip"} · Grok CLI</div>
+              <div className="mono text-[11px] tracking-[0.28em] text-accent leading-none">SWARM</div>
+              <div className="hidden sm:block text-[13px] font-semibold leading-tight truncate max-w-[180px] lg:max-w-[240px]" title={companyTitle}>{companyTitle}</div>
             </div>
           </div>
 
-          <select value={project} onChange={(e) => setProject(e.target.value)} className="glass mono text-xs px-3 py-2 bg-transparent outline-none max-w-[46vw] sm:max-w-[220px]">
+          <select aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)} className="hidden sm:inline-flex h-control glass mono text-xs bg-transparent max-w-[200px]">
             <option value="all" className="bg-[#0d0f14]">All projects</option>
             {state?.projects?.map((p) => <option key={p.id} value={p.id} className="bg-[#0d0f14]">{p.name}</option>)}
           </select>
 
-          <div className="glass p-1 flex gap-1 max-w-full overflow-x-auto scroll-thin">
-            {MODES.map((m) => (
-              <button key={m.id} onClick={() => setMode(m.id)} className={"px-2.5 sm:px-3 py-1.5 rounded-md text-xs mono transition whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{m.label}</button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
-            <button onClick={() => setTaskOpen(true)} className="mono text-[11px] px-2.5 py-1.5 rounded-md bg-accent text-black font-bold">+ New Task</button>
-            <button onClick={() => setPalette(true)} className="glass mono text-[11px] px-2.5 py-1.5 text-white/70 hover:text-white" title="Command palette">⌘K</button>
-            <button onClick={() => setInboxOpen((v) => !v)} className="glass mono text-[11px] px-2.5 py-1.5 flex items-center gap-1.5 text-white/80">
-              Inbox
+          <div className="ml-auto flex items-center gap-1.5 min-w-0 overflow-x-auto scroll-thin">
+            {(state?.mode === "demo" || state?.demo) && <SandboxMenu />}
+            <button type="button" onClick={() => setTaskOpen(true)} className="inline-flex h-control mono text-[11px] bg-accent text-black font-bold hover:bg-orange-500">+ <span className="hidden min-[420px]:inline">New </span>Task</button>
+            <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control w-8 px-0 glass mono text-[11px] text-white/70 hover:text-white" title="Command palette" aria-label="Command palette">⌘K</button>
+            <button type="button" onClick={openSettings} className={"inline-flex h-control w-8 px-0 glass mono text-[11px] hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} title="Settings" aria-label="Settings" aria-expanded={settingsOpen}>⚙</button>
+            <button type="button" onClick={toggleInbox} className={"inline-flex h-control glass mono text-[11px] hover:text-white " + (inboxOpen ? "text-white border-accent/40" : "text-white/80")} title="Attention inbox" aria-expanded={inboxOpen}>
+              <span className="hidden sm:inline">Inbox</span>
               <span className={"min-w-4 text-center rounded px-1 font-bold " + (attention.count ? "bg-accent text-black" : "bg-white/10 text-white/50")}>{attention.count || 0}</span>
             </button>
+          </div>
+        </div>
+
+        <div className="mt-2 flex flex-col gap-1.5 min-w-0 select-none sm:flex-row sm:items-center">
+          <div className="flex items-center gap-1.5 min-w-0 sm:hidden">
+            <select aria-label="Project" value={project} onChange={(e) => setProject(e.target.value)} className="h-control glass mono text-xs bg-transparent min-w-0 flex-1">
+              <option value="all" className="bg-[#0d0f14]">All projects</option>
+              {state?.projects?.map((p) => <option key={p.id} value={p.id} className="bg-[#0d0f14]">{p.name}</option>)}
+            </select>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => { if (notifyOn) { setNotifyOn(false); setNotifyErr(""); } else enableNotify(); }}
+                title={notifyErr || (notifyOn ? "Browser alerts on" : "Enable browser alerts")}
+                aria-pressed={notifyOn}
+                aria-label={notifyOn ? "Alerts on" : "Alerts"}
+                className={"inline-flex h-control w-8 px-0 glass mono text-[11px] " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
+              >
+                <span className={"w-1.5 h-1.5 rounded-full " + (notifyOn ? "bg-accent" : "bg-white/30")} />
+              </button>
+              <span className="inline-flex h-control glass mono text-[11px]" title="Paperclip data mode">
+                <span className={"w-1.5 h-1.5 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
+                {modeLabel}
+              </span>
+              <span className="inline-flex h-control glass mono text-[11px]" title="WebSocket">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ background: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
+                {wsState}
+              </span>
+            </div>
+          </div>
+          <div className="glass p-0.5 flex gap-0.5 min-w-0 flex-1 overflow-x-auto scroll-thin" role="tablist" aria-label="Views">
+            {MODES.map((m) => (
+              <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} onClick={() => setMode(m.id)} className={"h-7 px-2.5 rounded-[4px] text-[11px] mono whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{m.label}</button>
+            ))}
+          </div>
+          <div className="ml-auto hidden sm:flex items-center gap-1.5 shrink-0">
             <button
+              type="button"
               onClick={() => { if (notifyOn) { setNotifyOn(false); setNotifyErr(""); } else enableNotify(); }}
               title={notifyErr || (notifyOn ? "Browser alerts on" : "Enable browser alerts")}
-              className={"glass mono text-[11px] px-2.5 py-1.5 " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55")}
-            >{notifyOn ? "Alerts on" : "Alerts"}</button>
-            <span className="glass px-2.5 py-1.5 flex items-center gap-2 mono text-[11px]" title="Paperclip data mode">
-              <span className={"w-2 h-2 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
+              aria-pressed={notifyOn}
+              aria-label={notifyOn ? "Alerts on" : "Alerts"}
+              className={"inline-flex h-control glass mono text-[11px] " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
+            >
+              <span className={"w-1.5 h-1.5 rounded-full " + (notifyOn ? "bg-accent" : "bg-white/30")} />
+              <span className="hidden lg:inline">{notifyOn ? "Alerts on" : "Alerts"}</span>
+            </button>
+            <span className="inline-flex h-control glass mono text-[11px]" title="Paperclip data mode">
+              <span className={"w-1.5 h-1.5 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
               {modeLabel}
             </span>
-            <span className="glass px-2.5 py-1.5 flex items-center gap-2 mono text-[11px]" title="WebSocket">
-              <span className="w-2 h-2 rounded-full" style={{ background: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
-              WS {wsState}
+            <span className="inline-flex h-control glass mono text-[11px]" title="WebSocket">
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
+              <span className="hidden min-[420px]:inline">WS </span>{wsState}
             </span>
-            {state?.paperclipUrl && <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="glass px-2.5 py-1.5 mono text-[11px] text-white/60 hover:text-accent">Paperclip ↗</a>}
+            {state?.paperclipUrl && <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="inline-flex h-control glass mono text-[11px] text-white/60 hover:text-accent">Paperclip ↗</a>}
           </div>
         </div>
         {notifyErr && <div className="mt-1 mono text-[10px] text-yellow-300">{notifyErr}</div>}
-        <div className="mt-2 flex gap-2 overflow-x-auto scroll-thin pb-1 max-w-full">
+        <div className="mt-2 flex gap-1.5 overflow-x-auto scroll-thin pb-0.5 max-w-full">
           {kpis.map(([label, val]) => (
-            <div key={label} className="glass px-3 py-1.5 flex items-baseline gap-2 shrink-0">
+            <div key={label} className="glass px-2.5 py-1 flex items-baseline gap-2 shrink-0">
               <span className="mono text-[10px] uppercase tracking-widest text-white/40">{label}</span>
               <span className="mono text-sm font-bold">{val}</span>
             </div>
           ))}
-          {state?.dbError && <div className="glass px-3 py-1.5 mono text-[11px] text-yellow-300">DB: {state.dbError}</div>}
+          {state?.dbError && <div className="glass px-2.5 py-1 mono text-[11px] text-yellow-300 truncate max-w-[240px]" title={state.dbError}>DB: {state.dbError}</div>}
         </div>
       </header>
 
-      <main className="flex-1 min-h-0 min-w-0 relative overflow-hidden">
+      <main className={"flex-1 min-h-0 min-w-0 relative overflow-hidden " + (selected ? "has-inspector " : "") + ((inboxOpen || settingsOpen) ? "has-side" : "")}>
         {!view ? (
           <div className="h-full flex items-center justify-center mono text-white/40">connecting to Paperclip…</div>
         ) : mode === "cards" ? <CardsView {...props} />
@@ -344,6 +436,7 @@ export default function App() {
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} />}
       </main>
       {palette && (
         <CommandPalette
@@ -359,11 +452,15 @@ export default function App() {
           onProject={(id) => setProject(id)}
           onSelect={(sel) => setSelected(sel)}
           onScene={(next) => setSceneMode(next)}
+          heatmap={heatmap}
           onLabels={(next) => setShowLabels(next)}
-          onInbox={() => setInboxOpen(true)}
+          onInbox={() => { setSettingsOpen(false); setInboxOpen(true); }}
+          onSettings={() => { setInboxOpen(false); setSettingsOpen(true); }}
+          onHeatmap={(next) => setHeatmap(next)}
         />
       )}
       {taskOpen && state && <NewTaskModal state={state} onClose={() => setTaskOpen(false)} />}
+      <Toasts />
     </div>
   );
 }

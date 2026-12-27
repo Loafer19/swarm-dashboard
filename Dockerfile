@@ -9,16 +9,19 @@ RUN npm run build
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+COPY bin/prepare.js bin/prepare.js
+RUN SWARM_SKIP_PREPARE=1 npm ci --omit=dev --no-audit --no-fund
 
 FROM node:22-alpine
-ENV NODE_ENV=production PORT=3000
+ENV NODE_ENV=production PORT=3000 SWARM_DATA_DIR=/data
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY server ./server
+COPY bin ./bin
 COPY --from=web /app/web/dist ./web/dist
-USER node
+RUN mkdir -p /data
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
+ENTRYPOINT ["node", "bin/docker-entrypoint.js"]
 CMD ["node", "server/index.js"]

@@ -1,0 +1,33 @@
+services:
+  swarm-dashboard:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      PAPERCLIP_API_URL: ${PAPERCLIP_API_URL:-}
+      PAPERCLIP_API_KEY: ${PAPERCLIP_API_KEY:-}
+      PAPERCLIP_API_KEY_FILE: ${PAPERCLIP_API_KEY_FILE:-}
+      PAPERCLIP_COMPANY_ID: ${PAPERCLIP_COMPANY_ID:-}
+      PAPERCLIP_PUBLIC_URL: ${PAPERCLIP_PUBLIC_URL:-}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-}
+      STUCK_AFTER_MIN: ${STUCK_AFTER_MIN:-15}
+      SWARM_DATA_DIR: /data
+      SWARM_PUBLIC_URL: ${SWARM_PUBLIC_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_POLLING: ${TELEGRAM_POLLING:-}
+    volumes:
+      - swarm-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  swarm-data:

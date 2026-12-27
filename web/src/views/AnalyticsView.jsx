@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { fmtCost, fmtNum, timeKyiv } from "../App.jsx";
+import { BudgetEditor } from "../components/BudgetBars.jsx";
 
 function initialBudget(server) {
   try {
@@ -63,7 +64,7 @@ function ShareTable({ rows, nameOf, total }) {
             const share = total > 0 ? (r.costCents / total) * 100 : 0;
             return (
               <tr key={r.key} className="border-t border-white/5 text-sm">
-                <td className="py-1.5 pr-2 truncate max-w-[180px]">{nameOf(r)}</td>
+                <td className="py-1.5 pr-2 truncate max-w-[180px]" title={nameOf(r)}>{nameOf(r)}</td>
                 <td className="py-1.5 pr-2 mono text-xs">{fmtCost(r.costCents)}</td>
                 <td className="py-1.5 pr-2 mono text-xs text-white/70">{fmtNum(r.tokens)}</td>
                 <td className="py-1.5">
@@ -133,8 +134,8 @@ export default function AnalyticsView({ state }) {
         <div className="flex flex-wrap items-center gap-2 mb-2">
           <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Burn rate</div>
           <div className="glass p-0.5 flex">
-            <button onClick={() => setMode("hourly")} className={"px-2.5 py-1 rounded mono text-[11px] " + (mode === "hourly" ? "bg-accent text-black font-bold" : "text-white/60")}>Hourly</button>
-            <button onClick={() => setMode("daily")} className={"px-2.5 py-1 rounded mono text-[11px] " + (mode === "daily" ? "bg-accent text-black font-bold" : "text-white/60")}>Daily</button>
+            <button type="button" onClick={() => setMode("hourly")} className={"h-7 px-2.5 rounded mono text-[11px] " + (mode === "hourly" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Hourly</button>
+            <button type="button" onClick={() => setMode("daily")} className={"h-7 px-2.5 rounded mono text-[11px] " + (mode === "daily" ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>Daily</button>
           </div>
           <div className="mono text-[10px] text-white/30 ml-auto">{mode === "hourly" ? "last 24 hours" : "last 30 days"}</div>
         </div>
@@ -156,6 +157,21 @@ export default function AnalyticsView({ state }) {
         </div>
         <div className="mt-1 mono text-[10px] text-white/40">
           {!budgetValid ? "Set a daily budget. The server default comes from DAILY_BUDGET_USD." : pct >= 100 ? "Over budget" : pct >= 80 ? "Warning — 80% of today's budget" : pct.toFixed(0) + "% of today's budget"}
+        </div>
+      </section>
+
+      <section className="glass p-3 sm:p-4">
+        <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-3">Agent budgets</div>
+        <div className="grid md:grid-cols-2 gap-3">
+          {(state.agents || []).map((agent) => (
+            <div key={agent.id} className={"rounded-md border p-3 " + (agent.budget?.level === "over" ? "border-red-500/50 bg-red-500/10" : agent.budget?.level === "warn" ? "border-yellow-400/40 bg-yellow-400/10" : "border-white/10")}>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="text-sm font-medium truncate">{agent.name}</div>
+                <div className="mono text-[10px] uppercase text-white/40">{agent.budget?.level || "ok"}</div>
+              </div>
+              <BudgetEditor agent={agent} />
+            </div>
+          ))}
         </div>
       </section>
 

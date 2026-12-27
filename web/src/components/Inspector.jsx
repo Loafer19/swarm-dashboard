@@ -1,17 +1,23 @@
 import React, { useEffect, useState } from "react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
-import { StatusPill, Btn, useAction } from "../views/CardsView.jsx";
+import { StatusPill, Btn, useAction, StuckBadge } from "../views/CardsView.jsx";
 import LogTerminal from "./LogTerminal.jsx";
+import LiveConsole from "./LiveConsole.jsx";
+import { BudgetEditor } from "./BudgetBars.jsx";
 
 export default function Inspector({ state, logs, selected, setSelected, onClose, loadLogs }) {
   const { busy, msg, run } = useAction();
   const [steer, setSteer] = useState("");
   const [comments, setComments] = useState([]);
+  const [tab, setTab] = useState(selected.tab === "console" ? "console" : "overview");
   const focusRun = selected.kind === "run" ? state.runs.find((r) => r.id === selected.id) : null;
   const agent = selected.kind === "agent" ? state.agents.find((a) => a.id === selected.id) : null;
   const issue = selected.kind === "issue" ? state.issues.find((i) => i.id === selected.id) : focusRun?.issueId ? state.issues.find((i) => i.id === focusRun.issueId) : null;
 
   const issueId = selected.kind === "run" ? null : (issue?.id || agent?.currentIssue?.id || null);
+  useEffect(() => {
+    setTab(selected.tab === "console" ? "console" : "overview");
+  }, [selected.kind, selected.id, selected.tab]);
   useEffect(() => {
     if (!issueId) { setComments([]); return; }
     api("/api/issues/" + issueId + "/comments").then(setComments).catch(() => setComments([]));
@@ -35,26 +41,43 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
   };
 
   return (
-    <aside className="absolute top-0 right-0 h-full w-full sm:w-[440px] z-20 glass !rounded-none border-l border-white/10 flex flex-col shadow-2xl" style={{ background: "rgba(9,10,14,0.94)" }}>
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/5">
-        <div className="mono text-[10px] uppercase tracking-[0.25em] text-accent">{selected.kind} inspector</div>
-        <button onClick={onClose} className="text-white/50 hover:text-white text-lg leading-none">×</button>
+    <aside className="layer-inspector" aria-label={selected.kind + " inspector"}>
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.06] select-none">
+        <div className="mono text-[10px] uppercase tracking-[0.25em] text-accent truncate">{selected.kind} inspector</div>
+        <button type="button" onClick={onClose} className="close-x" aria-label="Close inspector">×</button>
       </div>
-      <div className="flex-1 overflow-y-auto scroll-thin p-4 space-y-4">
+      {(agent || focusRun) && (
+        <div className="px-4 pt-2 flex gap-1 select-none">
+          <button type="button" onClick={() => setTab("overview")} className={"mono text-[11px] px-2.5 py-1 rounded-md " + (tab === "overview" ? "bg-accent text-black font-bold" : "text-white/55 hover:text-white")}>Overview</button>
+          <button type="button" onClick={() => setTab("console")} className={"mono text-[11px] px-2.5 py-1 rounded-md " + (tab === "console" ? "bg-accent text-black font-bold" : "text-white/55 hover:text-white")}>Live console</button>
+        </div>
+      )}
+      <div className={"flex-1 min-h-0 p-4 " + (tab === "console" && (agent || focusRun) ? "flex flex-col" : "overflow-y-auto scroll-thin space-y-4")}>
+        {tab === "console" && (agent || focusRun) ? (
+          <LiveConsole
+            tall
+            logs={agentLogs}
+            agents={state.agents}
+            runs={state.runs}
+            focus={{ run: focusRun || agentRuns.find((r) => r.id === agent?.activeRunId) || agentRuns[0] || null }}
+          />
+        ) : (
+        <>
         {focusRun && (
           <>
             <div>
               <div className="mono text-accent text-xs">{focusRun.issueIdentifier || focusRun.id} · {focusRun.model || "run"}</div>
-              <div className="text-lg font-semibold">{focusRun.issueTitle || "Run"}</div>
+              <div className="text-lg font-semibold leading-snug break-words" title={focusRun.issueTitle || "Run"}>{focusRun.issueTitle || "Run"}</div>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <StatusPill status={focusRun.status} />
+                {focusRun.stuck && <StuckBadge minutes={focusRun.stuckMinutes} />}
                 <span className="mono text-[11px] text-white/45">{fmtDur(focusRun.startedAt || focusRun.createdAt, focusRun.finishedAt)} · {fmtNum((focusRun.inputTokens || 0) + (focusRun.outputTokens || 0))} tok · {fmtCost(focusRun.costCents)}</span>
               </div>
               {focusRun.error && <div className="text-red-300 text-xs mt-2">{focusRun.error}</div>}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <Btn tone="accent" disabled={busy} onClick={() => run("retry", "/api/control/runs/" + focusRun.id + "/retry")}>Retry</Btn>
-              {["running", "queued"].includes(focusRun.status) && <Btn tone="danger" disabled={busy} onClick={() => run("stop", "/api/control/runs/" + focusRun.id + "/stop")}>Stop run</Btn>}
+              <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(focusRun.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>
+              {["running", "queued", "starting"].includes(focusRun.status) && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(focusRun.id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
               {focusRun.agentId && <Btn disabled={busy} onClick={() => setSelected({ kind: "agent", id: focusRun.agentId })}>Agent</Btn>}
               {focusRun.issueId && <Btn disabled={busy} onClick={() => setSelected({ kind: "issue", id: focusRun.issueId })}>Issue</Btn>}
               {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
@@ -68,28 +91,37 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
                 <div className="text-lg font-semibold">{agent.name}</div>
                 <div className="mono text-[11px] text-white/45">{agent.title || agent.role} · {agent.adapterType} · {agent.model || "default model"}</div>
               </div>
-              <StatusPill status={agent.status} />
+              <div className="flex flex-col items-end gap-1">
+                <StatusPill status={agent.status} />
+                {agent.stuck && <StuckBadge minutes={agent.stuckMinutes} />}
+              </div>
             </div>
             <div className="grid grid-cols-3 gap-2 mono text-[11px]">
               <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Tokens</div>{fmtNum(agent.tokens.input + agent.tokens.output)}</div>
               <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Cost</div>{fmtCost(agent.costCents)}</div>
               <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Runtime</div>{agent.activeRunId ? fmtDur(agent.activeRunStartedAt) : "idle"}</div>
             </div>
-            {agent.cwd && <div className="mono text-[10.5px] text-white/40 truncate">cwd: {agent.cwd}</div>}
+            {agent.cwd && <div className="mono text-[10.5px] text-white/40 truncate min-w-0" title={agent.cwd}>cwd: {agent.cwd}</div>}
             <div className="flex flex-wrap gap-1.5">
               <Btn tone="accent" disabled={busy} onClick={() => run("wake", "/api/control/agents/" + agent.id + "/wake")}>Wake</Btn>
               {agent.rawStatus === "paused"
                 ? <Btn disabled={busy} onClick={() => run("resume", "/api/control/agents/" + agent.id + "/resume")}>Resume</Btn>
                 : <Btn disabled={busy} onClick={() => run("pause", "/api/control/agents/" + agent.id + "/pause")}>Pause</Btn>}
-              {agent.activeRunId && <Btn tone="danger" disabled={busy} onClick={() => run("stop", "/api/control/runs/" + agent.activeRunId + "/stop")}>Stop run</Btn>}
+              {agent.activeRunId && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(agent.activeRunId) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
+              {(agent.stuck || agent.lastRunStatus === "failed") && (agent.stuckRunId || agent.lastRunId) && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(agent.stuckRunId || agent.lastRunId) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
+              <Btn onClick={() => setTab("console")}>Live console</Btn>
               {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
+            </div>
+            <div>
+              <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Cost caps</div>
+              <BudgetEditor agent={agent} />
             </div>
             <div>
               <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Assigned issues</div>
               {agentIssues.map((i) => (
-                <button key={i.id} onClick={() => setSelected({ kind: "issue", id: i.id })} className="w-full text-left flex items-center gap-2 py-1 text-xs hover:text-accent">
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: statusColor(i.status) }} />
-                  <span className="mono text-white/50">{i.identifier}</span><span className="truncate">{i.title}</span>
+                <button key={i.id} type="button" title={i.identifier + " " + i.title} onClick={() => setSelected({ kind: "issue", id: i.id })} className="w-full text-left flex items-center gap-2 py-1 text-xs hover:text-accent min-w-0">
+                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: statusColor(i.status) }} />
+                  <span className="mono text-white/50 shrink-0">{i.identifier}</span><span className="truncate min-w-0">{i.title}</span>
                 </button>
               ))}
               {agentIssues.length === 0 && <div className="text-xs text-white/30">none</div>}
@@ -100,13 +132,14 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
           <>
             <div>
               <div className="mono text-accent text-xs">{issue.identifier} · {issue.priority}</div>
-              <div className="text-lg font-semibold">{issue.title}</div>
+              <div className="text-lg font-semibold leading-snug break-words" title={issue.title}>{issue.title}</div>
               {issue.description && <div className="text-sm text-white/65 mt-1 whitespace-pre-wrap">{issue.description}</div>}
               <div className="flex items-center gap-2 mt-1"><StatusPill status={issue.status} />{assignee && <button className="mono text-[11px] text-white/50 hover:text-accent" onClick={() => setSelected({ kind: "agent", id: assignee.id })}>→ {assignee.name}</button>}</div>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {issue.status === "in_review" && <Btn tone="accent" disabled={busy} onClick={() => run("approve", "/api/control/issues/" + issue.id + "/approve")}>Approve → done</Btn>}
-              {agentRuns.find((r) => ["running", "queued"].includes(r.status)) && <Btn tone="danger" disabled={busy} onClick={() => run("stop", "/api/control/runs/" + agentRuns.find((r) => ["running", "queued"].includes(r.status)).id + "/stop")}>Stop run</Btn>}
+              {agentRuns.find((r) => ["running", "queued", "starting"].includes(r.status)) && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(issue.id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
+              {(issue.status === "blocked" || agentRuns.some((r) => r.stuck || r.status === "failed")) && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(issue.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
             </div>
           </>
         )}
@@ -114,10 +147,10 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
         <div>
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Runs</div>
           {agentRuns.slice(0, 8).map((r) => (
-            <div key={r.id} className="mono text-[10.5px] flex justify-between gap-2 py-0.5 text-white/55">
-              <span style={{ color: statusColor(r.status) }}>{r.status}</span>
-              <span className="truncate flex-1">{r.issueIdentifier || ""} {r.issueTitle || ""}</span>
-              <span>{fmtDur(r.startedAt || r.createdAt, r.finishedAt)}</span>
+            <div key={r.id} className="mono text-[10.5px] flex justify-between gap-2 py-0.5 text-white/55 min-w-0">
+              <span className="shrink-0" style={{ color: statusColor(r.status) }}>{r.status}{r.stuck ? " · STUCK" : ""}</span>
+              <span className="truncate flex-1 min-w-0" title={(r.issueIdentifier || "") + " " + (r.issueTitle || "")}>{r.issueIdentifier || ""} {r.issueTitle || ""}</span>
+              <span className="shrink-0">{fmtDur(r.startedAt || r.createdAt, r.finishedAt)}</span>
             </div>
           ))}
           {agentRuns.length === 0 && <div className="text-xs text-white/30">no runs yet</div>}
@@ -136,6 +169,8 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               {comments.length === 0 && <div className="text-xs text-white/30">no comments</div>}
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
       {issueId && (

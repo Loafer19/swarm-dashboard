@@ -8,7 +8,12 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import { buildAnalytics, buildAttention, eventsFromCostRows, hourKey, dayKey } from "./analytics.js";
-import { createDemoStore, tickDemo, materializeDemo, applyDemoControl, createDemoIssue, demoLogs, demoComments } from "./demo.js";
+import { createDemoStore, tickDemo, materializeDemo, applyDemoControl, createDemoIssue, demoLogs, demoComments, triggerDemoHandoff, triggerDemoStuck, demoHistory } from "./demo.js";
+import { annotateStuck } from "./stuck.js";
+import { attachBudgets, getBudgets, putBudget } from "./budgets.js";
+import { deriveHandoffs } from "./handoffs.js";
+import { resolveTask } from "./tasks.js";
+import { createTelegram, safeTelegramError } from "./telegram.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -23,15 +28,19 @@ const DAILY_BUDGET_USD = process.env.DAILY_BUDGET_USD != null && process.env.DAI
   : null;
 
 const demoStore = createDemoStore();
+const FORCE_DEMO = process.env.SWARM_FORCE_DEMO === "1";
 
-const pool = process.env.DATABASE_URL
+const pool = !FORCE_DEMO && process.env.DATABASE_URL
   ? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4, statement_timeout: 8000, application_name: "swarm-dashboard" })
   : null;
 
 let state = null;
 let stateHash = "";
 let lastError = null;
+let wss = null;
+let telegram = null;
 const logCursors = new Map();
+let historyCache = { key: "", at: 0, body: null };
 
 async function q(sql, params = []) {
   const c = await pool.connect();
@@ -222,6 +231,11 @@ async function loadState() {
     id: i.id, identifier: i.identifier, title: i.title, status: i.status, priority: i.priority, projectId: i.project_id, parentId: i.parent_id,
     assigneeAgentId: i.assignee_agent_id, startedAt: iso(i.started_at), completedAt: iso(i.completed_at), createdAt: iso(i.created_at), updatedAt: iso(i.updated_at),
   }));
+  const activityOut = activity.map((a) => ({ id: a.id, actorType: a.actor_type, actorId: a.actor_id, action: a.action, entityType: a.entity_type, entityId: a.entity_id, agentId: a.agent_id, runId: a.run_id, details: a.details, createdAt: iso(a.created_at) }));
+  const relationsOut = relations.map((r) => ({ issueId: r.issue_id, relatedIssueId: r.related_issue_id, type: r.type }));
+  annotateStuck(runsOut, agentsOut);
+  try { attachBudgets(agentsOut, eventsFromCostRows(costs)); } catch (e) { console.warn("budgets: " + (e.message || e)); }
+  const handoffs = deriveHandoffs({ activity: activityOut, issues: issuesOut, agents: agentsOut, relations: relationsOut });
 
   const analytics = await loadAnalytics(cid, costs, agentsOut);
   const approvalsOut = approvals.map((a) => ({ id: a.id, type: a.type, status: a.status, agentId: a.requested_by_agent_id, payload: a.payload, createdAt: iso(a.created_at) }));
@@ -259,9 +273,10 @@ async function loadState() {
     })),
     agents: agentsOut,
     issues: issuesOut,
-    relations: relations.map((r) => ({ issueId: r.issue_id, relatedIssueId: r.related_issue_id, type: r.type })),
+    relations: relationsOut,
+    handoffs,
     runs: runsOut,
-    activity: activity.map((a) => ({ id: a.id, actorType: a.actor_type, actorId: a.actor_id, action: a.action, entityType: a.entity_type, entityId: a.entity_id, agentId: a.agent_id, runId: a.run_id, details: a.details, createdAt: iso(a.created_at) })),
+    activity: activityOut,
     approvals: approvalsOut,
     attention,
     analytics,
@@ -273,7 +288,7 @@ function demoState(reason) {
   return {
     mode: reason === "error" ? "error" : "demo", demo: false, source: reason, generatedAt: new Date().toISOString(), paperclipUrl: null, controlEnabled: false, authRequired: Boolean(DASHBOARD_PASSWORD),
     dailyBudgetUsd: DAILY_BUDGET_USD,
-    company: { id: "demo", name: "Demo", prefix: "DEMO" }, projects: [], agents: [], issues: [], relations: [], runs: [], activity: [], approvals: [],
+    company: { id: "demo", name: "Demo", prefix: "DEMO" }, projects: [], agents: [], issues: [], relations: [], handoffs: [], runs: [], activity: [], approvals: [],
     attention: { approvals: [], failedRuns: [], blockedIssues: [], errorAgents: [], count: 0 },
     analytics: buildAnalytics([], { dailyBudgetUsd: DAILY_BUDGET_USD }),
     kpis: { agents: 0, running: 0, paused: 0, errors: 0, activeRuns: 0, runs24h: 0, issuesOpen: 0, issuesDone: 0, tokens: 0, costCents: 0, pendingApprovals: 0 },
@@ -289,6 +304,7 @@ async function refresh(broadcast = true) {
     state = s; stateHash = h;
     if (broadcast && changed) sendAll({ type: "state", state });
     if (broadcast) await pushLogs();
+    if (broadcast && changed && telegram) telegram.onState(state).catch(() => {});
   } catch (e) {
     lastError = String(e.message || e);
     if (state && state.source === "paperclip") state = { ...state, dbError: lastError };
@@ -311,9 +327,17 @@ async function fetchLogs(runIds, sinceSeqByRun = {}) {
 
 function watchedRunIds() {
   if (!state?.runs) return [];
-  const active = state.runs.filter((r) => ACTIVE.has(r.status)).map((r) => r.id);
-  const recent = state.runs.slice(0, 6).map((r) => r.id);
-  return [...new Set([...active, ...recent])].slice(0, 12);
+  const ids = [];
+  ids.push(...state.runs.filter((r) => ACTIVE.has(r.status)).map((r) => r.id));
+  ids.push(...state.runs.slice(0, 6).map((r) => r.id));
+  if (wss) {
+    for (const client of wss.clients) {
+      const agentId = client.sub?.agentId;
+      if (!agentId) continue;
+      ids.push(...state.runs.filter((r) => r.agentId === agentId).slice(0, 6).map((r) => r.id));
+    }
+  }
+  return [...new Set(ids)].slice(0, 24);
 }
 
 function pushDemoLogs() {
@@ -323,7 +347,13 @@ function pushDemoLogs() {
   const max = new Map();
   for (const l of logs) max.set(l.runId, Math.max(max.get(l.runId) ?? -1, l.seq));
   const fresh = [];
-  for (const id of ids) if (!logCursors.has(id)) logCursors.set(id, max.get(id) ?? -1);
+  for (const id of ids) {
+    if (!logCursors.has(id)) {
+      const recent = logs.filter((l) => l.runId === id && Date.now() - new Date(l.at).getTime() < 4000);
+      const floor = recent.length ? Math.min(...recent.map((l) => l.seq)) - 1 : (max.get(id) ?? -1);
+      logCursors.set(id, floor);
+    }
+  }
   for (const l of logs) {
     const cur = logCursors.get(l.runId);
     if (cur != null && l.seq > cur) fresh.push(l);
@@ -378,6 +408,15 @@ app.post("/api/login", (req, res) => {
 });
 app.post("/api/logout", (_req, res) => { res.setHeader("Set-Cookie", "swarm_session=; HttpOnly; Secure; Path=/; Max-Age=0"); res.json({ ok: true }); });
 app.get("/api/session", (req, res) => res.json({ authRequired: Boolean(DASHBOARD_PASSWORD), authed: authed(req) }));
+
+app.post("/api/telegram/webhook", async (req, res) => {
+  try {
+    if (!telegram) return res.status(503).json({ ok: false, error: "telegram unavailable" });
+    res.json(await telegram.handleWebhook(req));
+  } catch (e) {
+    res.status(e.status || 500).json({ ok: false, error: safeTelegramError(e) });
+  }
+});
 
 app.use("/api", (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: "auth_required" })));
 
@@ -505,6 +544,196 @@ app.post("/api/control/issues/:id/approve", ctl(async (req) => {
   await pc("POST", "/issues/" + req.params.id + "/comments", { body: "✅ " + note });
   return pc("PATCH", "/issues/" + req.params.id, { status: "done" });
 }));
+async function executeTask(action, rawId) {
+  if (!state) await refresh(false);
+  const live = pool ? state : materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD });
+  const resolved = resolveTask(live, rawId);
+  if (resolved.error) {
+    const e = new Error(resolved.error);
+    e.status = resolved.status || 400;
+    throw e;
+  }
+  const run = resolved.run;
+  if (action === "stop") {
+    if (!ACTIVE.has(run.status)) {
+      const e = new Error("no active run to stop");
+      e.status = 409;
+      throw e;
+    }
+    if (!pool) return applyDemoControl(demoStore, { route: "/api/control/runs/" + run.id + "/stop", id: run.id, body: {} });
+    if (!uuid(run.id)) { const e = new Error("bad id"); e.status = 400; throw e; }
+    return pc("POST", "/heartbeat-runs/" + run.id + "/cancel", {});
+  }
+  if (action === "retry") {
+    if (!run.agentId) { const e = new Error("run has no agent"); e.status = 404; throw e; }
+    if (!pool) return applyDemoControl(demoStore, { route: "/api/control/runs/" + run.id + "/retry", id: run.id, body: {} });
+    if (!uuid(run.agentId)) { const e = new Error("bad agent id"); e.status = 400; throw e; }
+    return pc("POST", "/agents/" + run.agentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: retry" });
+  }
+  const e = new Error("unknown action");
+  e.status = 400;
+  throw e;
+}
+
+function taskRoute(action) {
+  return async (req, res) => {
+    try {
+      const out = await executeTask(action, req.params.id);
+      res.json({ ok: true, result: out });
+      setTimeout(() => refresh(true), pool ? 400 : 40);
+    } catch (e) {
+      res.status(e.status || 500).json({ ok: false, error: e.message });
+    }
+  };
+}
+
+app.post("/api/tasks/:id/stop", taskRoute("stop"));
+app.post("/api/tasks/:id/retry", taskRoute("retry"));
+
+app.get("/api/budgets", (_req, res) => {
+  const computed = {};
+  for (const agent of state?.agents || []) if (agent.budget) computed[agent.id] = agent.budget;
+  res.json({ agents: getBudgets(), computed });
+});
+
+app.put("/api/budgets/:agentId", (req, res) => {
+  try {
+    const known = (state?.agents || []).some((a) => a.id === req.params.agentId);
+    if (state?.agents?.length && !known) return res.status(404).json({ error: "agent not found" });
+    const saved = putBudget(req.params.agentId, { dailyUsd: req.body?.dailyUsd, monthlyUsd: req.body?.monthlyUsd });
+    res.json({ ok: true, agentId: req.params.agentId, budget: saved });
+    setTimeout(() => refresh(true), 30);
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+app.get("/api/history", async (req, res) => {
+  try {
+    const hours = Math.min(168, Math.max(1, Number(req.query.hours || 24) || 24));
+    const key = (pool ? "live:" : "demo:") + hours + ":" + stateHash;
+    if (historyCache.key === key && Date.now() - historyCache.at < 4000) return res.json(historyCache.body);
+    const body = pool ? await liveHistory(hours) : demoHistory(demoStore, hours);
+    historyCache = { key, at: Date.now(), body };
+    res.json(body);
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+async function liveHistory(hours) {
+  const cid = state?.company?.id;
+  const now = Date.now();
+  const from = new Date(now - hours * 3600000).toISOString();
+  const to = new Date(now).toISOString();
+  if (!cid) return { hours, from, to, generatedAt: to, runs: [], handoffs: [], costs: [] };
+  const [runRows, costRows, activityRows] = await Promise.all([
+    q(`select h.id, h.agent_id, h.issue_id, h.status, h.started_at, h.finished_at, h.last_output_at, i.identifier as issue_identifier
+       from heartbeat_runs h left join issues i on i.id = h.issue_id
+       where h.company_id = $1 and (
+         coalesce(h.started_at, h.created_at) > now() - make_interval(hours => $2::int)
+         or h.finished_at > now() - make_interval(hours => $2::int)
+         or h.status in ('running','queued','starting')
+       )
+       order by h.created_at desc limit 800`, [cid, hours]),
+    q(`select agent_id, occurred_at, cost_cents, coalesce(input_tokens,0) + coalesce(output_tokens,0) as tokens
+       from cost_events
+       where company_id = $1 and occurred_at > now() - make_interval(hours => $2::int)
+       order by occurred_at desc limit 3000`, [cid, hours]),
+    q(`select id, actor_type, actor_id, action, entity_type, entity_id, agent_id, run_id, details, created_at
+       from activity_log
+       where company_id = $1 and created_at > now() - make_interval(hours => $2::int)
+       order by created_at desc limit 500`, [cid, hours]),
+  ]);
+  const activityOut = activityRows.map((a) => ({
+    id: a.id, actorType: a.actor_type, actorId: a.actor_id, action: a.action, entityType: a.entity_type,
+    entityId: a.entity_id, agentId: a.agent_id, runId: a.run_id, details: a.details, createdAt: iso(a.created_at),
+  }));
+  const handoffs = deriveHandoffs({
+    activity: activityOut,
+    issues: state?.issues || [],
+    agents: state?.agents || [],
+    relations: state?.relations || [],
+  }).filter((h) => {
+    const at = new Date(h.at || 0).getTime();
+    return Number.isFinite(at) && at >= now - hours * 3600000;
+  });
+  return {
+    hours, from, to, generatedAt: to,
+    runs: runRows.map((h) => ({
+      id: h.id, agentId: h.agent_id, issueId: h.issue_id, issueIdentifier: h.issue_identifier,
+      status: h.status, startedAt: iso(h.started_at), finishedAt: iso(h.finished_at), lastOutputAt: iso(h.last_output_at),
+    })),
+    handoffs,
+    costs: costRows.map((c) => ({ agentId: c.agent_id, at: iso(c.occurred_at), costCents: Number(c.cost_cents || 0), tokens: Number(c.tokens || 0) })),
+  };
+}
+
+app.post("/api/demo/handoff", (req, res) => {
+  if (pool) return res.status(404).json({ error: "not_found" });
+  const row = triggerDemoHandoff(demoStore);
+  res.json({ ok: true, result: row });
+  setTimeout(() => refresh(true), 30);
+});
+
+app.post("/api/demo/stuck", (req, res) => {
+  if (pool) return res.status(404).json({ error: "not_found" });
+  const row = triggerDemoStuck(demoStore);
+  res.json({ ok: true, result: row });
+  setTimeout(() => refresh(true), 30);
+});
+
+app.get("/api/telegram/status", (_req, res) => res.json(telegram ? telegram.status() : { configured: false }));
+app.get("/api/telegram/config", (_req, res) => res.json(telegram ? telegram.status() : { configured: false }));
+app.put("/api/telegram/config", (req, res) => {
+  try {
+    if (!telegram) return res.status(503).json({ error: "telegram unavailable" });
+    res.json(telegram.updateConfig(req.body || {}));
+  } catch (e) {
+    res.status(e.status || 500).json({ error: safeTelegramError(e) });
+  }
+});
+app.post("/api/telegram/test", async (_req, res) => {
+  try {
+    if (!telegram) return res.status(503).json({ error: "telegram unavailable" });
+    res.json(await telegram.sendTest());
+  } catch (e) {
+    res.status(e.status || 500).json({ error: safeTelegramError(e) });
+  }
+});
+
+async function executeExternal(action, arg) {
+  if (!state) await refresh(false);
+  if (action === "new") {
+    const title = String(arg || "").trim();
+    if (!title) { const e = new Error("title required"); e.status = 400; throw e; }
+    if (!pool) {
+      const issue = createDemoIssue(demoStore, { title, description: "", priority: "medium", status: "todo" });
+      setTimeout(() => refresh(true), 40);
+      return { summary: (issue.identifier || issue.id) + " " + title };
+    }
+    const companyId = state?.company?.id;
+    if (!companyId || !uuid(companyId)) { const e = new Error("company unknown"); e.status = 503; throw e; }
+    const created = await pc("POST", "/companies/" + companyId + "/issues", { title, description: "", priority: "medium", status: "todo" });
+    setTimeout(() => refresh(true), 400);
+    return { summary: (created.identifier || created.id || "issue") + " " + title };
+  }
+  if (action === "approve") {
+    if (!pool) {
+      applyDemoControl(demoStore, { route: "/api/control/approvals/" + arg + "/approve", id: String(arg), body: {} });
+      setTimeout(() => refresh(true), 40);
+      return { summary: "approved " + arg };
+    }
+    if (!uuid(arg)) { const e = new Error("bad id"); e.status = 400; throw e; }
+    await pc("POST", "/approvals/" + arg + "/approve", { decisionNote: "Approved from Telegram" });
+    setTimeout(() => refresh(true), 400);
+    return { summary: "approved " + arg };
+  }
+  const out = await executeTask(action, arg);
+  setTimeout(() => refresh(true), pool ? 400 : 40);
+  return { summary: (out?.issueIdentifier || out?.runId || out?.agentId || action) + " " + (out?.status || "ok") };
+}
+
 app.post("/api/control/issues/:id/steer", ctl(async (req) => {
   const body = String(req.body?.body || "").trim();
   if (!body) { const e = new Error("Empty steer message"); e.status = 400; throw e; }
@@ -521,7 +750,7 @@ app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
 app.get(/^(?!\/(api|ws|healthz)).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ noServer: true });
+wss = new WebSocketServer({ noServer: true });
 server.on("upgrade", (req, socket, head) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname !== "/ws") return socket.destroy();
@@ -533,10 +762,19 @@ wss.on("connection", async (ws) => {
   if (!state) await refresh(false);
   ws.send(JSON.stringify({ type: "state", state }));
   ws.isAlive = true;
+  ws.sub = null;
   ws.on("pong", () => { ws.isAlive = true; });
+  ws.on("message", (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw.toString()); } catch { return; }
+    if (msg && msg.type === "subscribe") ws.sub = { agentId: msg.agentId ? String(msg.agentId) : null };
+  });
 });
 setInterval(() => { for (const c of wss.clients) { if (!c.isAlive) { c.terminate(); continue; } c.isAlive = false; c.ping(); } }, 30000).unref();
 setInterval(() => refresh(true), POLL_MS);
 
-server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ")"));
+telegram = createTelegram({ getState: () => state, exec: (action, arg) => executeExternal(action, arg) });
+telegram.start();
+
+server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", demo=" + !pool + ")"));
 refresh(false);

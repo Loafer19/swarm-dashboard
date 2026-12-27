@@ -41,14 +41,14 @@ export default function NewTaskModal({ state, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-start sm:items-center justify-center p-3 overflow-y-auto" onMouseDown={onClose}>
-      <form onMouseDown={(e) => e.stopPropagation()} onSubmit={submit} className="glass w-full max-w-lg p-4 sm:p-5 space-y-3 my-2">
-        <div className="flex items-center justify-between">
-          <div>
+    <div className="fixed inset-0 z-[50] bg-black/70 flex items-start sm:items-center justify-center p-3 overflow-y-auto" onMouseDown={onClose}>
+      <form onMouseDown={(e) => e.stopPropagation()} onSubmit={submit} className="panel-solid w-full max-w-lg p-4 sm:p-5 space-y-3 my-2" role="dialog" aria-label="New task">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <div className="mono text-[10px] tracking-[0.28em] text-accent">DISPATCH</div>
             <h2 className="text-lg font-semibold">New task</h2>
           </div>
-          <button type="button" onClick={onClose} className="text-white/50 hover:text-white text-lg leading-none">×</button>
+          <button type="button" onClick={onClose} className="close-x" aria-label="Close">×</button>
         </div>
         <label className="block text-xs text-white/50">Title
           <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/10 rounded-md px-3 py-2 text-sm text-white outline-none focus:border-accent" />

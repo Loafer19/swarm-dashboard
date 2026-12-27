@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago } from "../App.jsx";
+import { pushToast } from "../toast.js";
 
 export function StatusPill({ status }) {
   const c = statusColor(status);
@@ -11,14 +12,35 @@ export function StatusPill({ status }) {
   );
 }
 
+export function StuckBadge({ minutes }) {
+  return (
+    <span className="mono text-[10px] tracking-wider px-1.5 py-0.5 rounded-md border border-amber-400/70 text-amber-200 bg-amber-400/10" title={minutes ? "silent " + minutes + "m" : "stuck"}>
+      STUCK{minutes ? " " + minutes + "m" : ""}
+    </span>
+  );
+}
+
 export function useAction() {
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState(null);
+  const lock = useRef(false);
   const run = async (key, path, body) => {
+    if (lock.current) return;
+    lock.current = true;
     setBusy(key); setMsg(null);
-    try { await api(path, { method: "POST", body: JSON.stringify(body || {}) }); setMsg({ ok: true, text: key + " ✓" }); }
-    catch (e) { setMsg({ ok: false, text: e.message }); }
-    finally { setBusy(null); setTimeout(() => setMsg(null), 4000); }
+    try {
+      await api(path, { method: "POST", body: JSON.stringify(body || {}) });
+      const text = key + " ✓";
+      setMsg({ ok: true, text });
+      pushToast({ ok: true, text });
+    } catch (e) {
+      setMsg({ ok: false, text: e.message });
+      pushToast({ ok: false, text: e.message });
+    } finally {
+      lock.current = false;
+      setBusy(null);
+      setTimeout(() => setMsg(null), 4000);
+    }
   };
   return { busy, msg, run };
 }
@@ -27,7 +49,7 @@ export function Btn({ children, onClick, tone = "default", disabled, title }) {
   const cls = tone === "accent" ? "bg-accent/15 border-accent/40 text-orange-300 hover:bg-accent/25"
     : tone === "danger" ? "bg-red-500/10 border-red-500/40 text-red-300 hover:bg-red-500/20"
     : "bg-white/5 border-white/10 text-white/75 hover:bg-white/10";
-  return <button title={title} disabled={disabled} onClick={onClick} className={"mono text-[11px] px-2.5 py-1 rounded-md border transition disabled:opacity-40 " + cls}>{children}</button>;
+  return <button type="button" title={title} disabled={disabled} onClick={onClick} className={"mono text-[11px] px-2.5 py-1 rounded-md border disabled:opacity-40 " + cls}>{children}</button>;
 }
 
 function AgentCard({ a, state, setSelected }) {
@@ -49,7 +71,10 @@ function AgentCard({ a, state, setSelected }) {
             <div className="mono text-[11px] text-white/45 truncate">{a.title || a.role || "agent"}{projNames.length ? " · " + projNames.join(", ") : ""}</div>
           </div>
         </div>
-        <StatusPill status={a.status} />
+        <div className="flex items-center gap-1.5 shrink-0">
+          {a.stuck && <StuckBadge minutes={a.stuckMinutes} />}
+          <StatusPill status={a.status} />
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-2 mono text-[11px]">
@@ -62,7 +87,7 @@ function AgentCard({ a, state, setSelected }) {
       <div className="text-xs">
         <div className="mono text-[9.5px] uppercase tracking-wider text-white/35 mb-1">Current issue</div>
         {a.currentIssue ? (
-          <button onClick={() => setSelected({ kind: "issue", id: a.currentIssue.id })} className="text-left w-full hover:text-accent transition">
+          <button type="button" title={a.currentIssue.identifier + " " + a.currentIssue.title} onClick={() => setSelected({ kind: "issue", id: a.currentIssue.id })} className="text-left w-full min-w-0 truncate block hover:text-accent">
             <span className="mono text-accent/90">{a.currentIssue.identifier}</span> <span className="text-white/80">{a.currentIssue.title}</span>
           </button>
         ) : <span className="text-white/35">no active issue</span>}
@@ -80,12 +105,14 @@ function AgentCard({ a, state, setSelected }) {
         </div>
       )}
 
-      <div className="mt-auto flex items-center gap-1.5 pt-1">
+      <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
         <Btn tone="accent" disabled={busy || a.status === "running"} onClick={() => run("wake", "/api/control/agents/" + a.id + "/wake")}>{busy === "wake" ? "…" : "Wake"}</Btn>
         {paused
           ? <Btn disabled={busy} onClick={() => run("resume", "/api/control/agents/" + a.id + "/resume")}>Resume</Btn>
           : <Btn disabled={busy} onClick={() => run("pause", "/api/control/agents/" + a.id + "/pause")}>Pause</Btn>}
-        {a.activeRunId && <Btn tone="danger" disabled={busy} onClick={() => run("stop", "/api/control/runs/" + a.activeRunId + "/stop")}>Stop</Btn>}
+        {a.activeRunId && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(a.activeRunId) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
+        {(a.stuck || a.lastRunStatus === "failed") && (a.stuckRunId || a.lastRunId) && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(a.stuckRunId || a.lastRunId) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
+        <Btn onClick={() => setSelected({ kind: "agent", id: a.id, tab: "console" })}>Console</Btn>
         <Btn onClick={() => setSelected({ kind: "agent", id: a.id })}>Inspect</Btn>
         {msg && <span className={"mono text-[10px] ml-auto truncate " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
       </div>

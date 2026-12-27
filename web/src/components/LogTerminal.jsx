@@ -14,22 +14,24 @@ export default function LogTerminal({ logs, agents, runs, height = "h-full", sho
   const nameOf = (agentId) => agents.find((a) => a.id === agentId)?.name || "agent";
   return (
     <div className={"relative bg-black/50 border border-white/5 rounded-md " + height}>
-      <div ref={ref} onScroll={(e) => { const el = e.currentTarget; setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 30); }} className="absolute inset-0 overflow-y-auto scroll-thin p-3 mono text-[11px] leading-[1.55]">
+      <div ref={ref} onScroll={(e) => { const el = e.currentTarget; setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 30); }} className="absolute inset-0 overflow-auto scroll-thin px-2.5 py-2 mono text-[11px] leading-[1.55]">
         {logs.length === 0 && <div className="text-white/30">— no log events yet —</div>}
         {logs.map((l) => {
           const run = runs.find((r) => r.id === l.runId);
           const err = l.stream === "stderr" || l.level === "error";
+          const full = nameOf(l.agentId);
+          const short = full.replace(/^Multimodal\s*/i, "MM ");
           return (
-            <div key={l.runId + ":" + l.seq} className="flex gap-2 whitespace-pre-wrap break-words">
-              <span className="text-white/25 shrink-0">{timeKyiv(l.at)}</span>
-              {showAgent && <span className="shrink-0" style={{ color: colorOf(l.agentId) }}>{nameOf(l.agentId).replace(/^Multimodal\s*/i, "MM ") }</span>}
-              {run?.issueIdentifier && <span className="text-white/30 shrink-0">{run.issueIdentifier}</span>}
-              <span className={err ? "text-red-300" : "text-white/75"}>{l.message}</span>
+            <div key={l.runId + ":" + l.seq} className={showAgent ? "grid grid-cols-[4.7rem_5rem_3.2rem_minmax(0,1fr)] gap-x-2 min-w-0" : "grid grid-cols-[4.7rem_minmax(0,1fr)] gap-x-2 min-w-0"}>
+              <span className="text-white/35 tabular-nums">{timeKyiv(l.at)}</span>
+              {showAgent && <span className="truncate" title={full} style={{ color: colorOf(l.agentId) }}>{short}</span>}
+              {showAgent && <span className="text-white/30 truncate">{run?.issueIdentifier || ""}</span>}
+              <span className={(err ? "text-red-300" : "text-white/75") + " whitespace-pre-wrap break-words min-w-0"}>{l.message}</span>
             </div>
           );
         })}
       </div>
-      {!follow && <button onClick={() => setFollow(true)} className="absolute bottom-2 right-3 mono text-[10px] bg-accent text-black px-2 py-0.5 rounded">follow ↓</button>}
+      {!follow && <button type="button" onClick={() => setFollow(true)} className="absolute bottom-2 right-3 mono text-[10px] bg-accent text-black px-2 py-0.5 rounded">follow ↓</button>}
     </div>
   );
 }

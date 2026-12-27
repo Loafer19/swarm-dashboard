@@ -1,5 +1,8 @@
 // In-memory Paperclip stand-in. Fictional names only. Mutated by control actions and by tickDemo().
 import { buildAnalytics, buildAttention } from "./analytics.js";
+import { annotateStuck } from "./stuck.js";
+import { attachBudgets } from "./budgets.js";
+import { deriveHandoffs, mergeHandoffs } from "./handoffs.js";
 
 const ACTIVE = new Set(["running", "queued", "starting"]);
 const PRIOS = ["low", "medium", "high", "critical", "urgent"];
@@ -29,6 +32,161 @@ function must(list, id, label) {
 }
 
 function iso(ms) { return new Date(ms).toISOString(); }
+
+const TOOLS = [
+  ["read_file", "src/relay/digest.md"],
+  ["search", "stakeholder questions"],
+  ["read_file", "notes/harbor-citations.md"],
+  ["edit", "src/export.ts"],
+  ["bash", "npm test -- --run exporter"],
+  ["grep", "TODO|FIXME"],
+  ["write_file", "fixtures/tokens.json"],
+  ["bash", "git diff --stat"],
+];
+
+function lineFor(run, seq, last) {
+  const step = (seq % 7) + 1;
+  const tool = TOOLS[seq % TOOLS.length];
+  if (last && run.status === "failed") {
+    return { type: "log", level: "error", stream: "stderr", message: run.error || "run failed" };
+  }
+  if (seq % 6 === 0) {
+    return { type: "step", level: "info", stream: "stdout", message: "step " + step + "/7 · " + (run.issueIdentifier || "task") + (run.issueTitle ? " " + run.issueTitle : "") };
+  }
+  if (seq % 11 === 0) {
+    return { type: "tool", level: "warn", stream: "stderr", message: "warn · " + tool[0] + " slow · " + tool[1] };
+  }
+  return { type: "tool", level: "info", stream: "stdout", message: tool[0] + " " + tool[1] };
+}
+
+function pushLog(store, run, spec, at) {
+  const list = store.liveLogs[run.id] || (store.liveLogs[run.id] = []);
+  list.push({
+    runId: run.id,
+    agentId: run.agentId,
+    seq: list.length,
+    type: spec.type,
+    stream: spec.stream,
+    level: spec.level,
+    message: spec.message,
+    at,
+  });
+  if (list.length > 200) list.splice(0, list.length - 160);
+}
+
+function seedDemoLogs(store) {
+  store.liveLogs = {};
+  for (const run of store.runs) {
+    const n = run.status === "failed" ? 8 : 6;
+    const t0 = new Date(run.startedAt || run.createdAt).getTime();
+    const t1 = new Date(run._stuck ? (run.lastOutputAt || run.startedAt) : (run.finishedAt || run.lastOutputAt || Date.now())).getTime();
+    for (let i = 0; i < n; i++) pushLog(store, run, lineFor(run, i, i === n - 1), new Date(t0 + ((Math.max(t0, t1) - t0) * i) / Math.max(1, n - 1)).toISOString());
+    run._logAt = run._stuck ? 0 : Date.now();
+  }
+}
+
+function appendDemoLog(store, run) {
+  const list = store.liveLogs[run.id] || [];
+  pushLog(store, run, lineFor(run, list.length, false), new Date().toISOString());
+}
+
+const HANDOFF_SCRIPT = [
+  { from: "agt-nova", to: "agt-quill", issue: "iss-103", kind: "delegation" },
+  { from: "agt-quill", to: "agt-bramble", issue: "iss-104", kind: "subtask" },
+  { from: "agt-juniper", to: "agt-kip", issue: "iss-111", kind: "subtask" },
+  { from: "agt-kip", to: "agt-sable", issue: "iss-114", kind: "review" },
+  { from: "agt-sable", to: "agt-juniper", issue: "iss-113", kind: "review" },
+  { from: "agt-moss", to: "agt-tide", issue: "iss-120", kind: "handoff" },
+  { from: "agt-nova", to: "agt-juniper", issue: "iss-125", kind: "delegation" },
+  { from: "agt-bramble", to: "agt-quill", issue: "iss-107", kind: "handoff" },
+];
+
+function handoffFromSpec(store, spec, at) {
+  const issue = store.issues.find((i) => i.id === spec.issue) || store.issues[0];
+  return {
+    id: "hof-" + String(++store.handoffSeq).padStart(4, "0"),
+    fromAgentId: spec.from,
+    toAgentId: spec.to,
+    issueId: issue?.id || null,
+    issueIdentifier: issue?.identifier || null,
+    title: issue?.title || "",
+    kind: spec.kind,
+    at,
+  };
+}
+
+function seedHandoffs(store) {
+  const ages = [200, 130, 70, 45, 28, 16, 8];
+  store.handoffs = HANDOFF_SCRIPT.slice(0, ages.length).map((spec, i) => handoffFromSpec(store, spec, new Date(Date.now() - ages[i] * 60000).toISOString()));
+  store.handoffs.forEach((h, i) => {
+    store.activity.push({
+      id: "act-hof-" + String(i + 1).padStart(3, "0"),
+      actorType: "agent",
+      actorId: h.fromAgentId,
+      action: h.kind === "review" ? "issue.review_requested" : h.kind === "subtask" ? "issue.subtask_created" : "issue.delegated",
+      entityType: "issue",
+      entityId: h.issueId,
+      agentId: h.toAgentId,
+      runId: null,
+      details: { fromAgentId: h.fromAgentId, toAgentId: h.toAgentId, issueId: h.issueId, kind: h.kind, identifier: h.issueIdentifier, title: h.title },
+      createdAt: h.at,
+    });
+  });
+}
+
+export function currentDemoHandoffs(store) {
+  const derived = deriveHandoffs({
+    activity: store.activity,
+    issues: store.issues,
+    agents: store.agents,
+    relations: store.relations,
+  });
+  return mergeHandoffs(store.handoffs || [], derived);
+}
+
+export function triggerDemoHandoff(store) {
+  const spec = HANDOFF_SCRIPT[store.handoffSeq % HANDOFF_SCRIPT.length];
+  const row = handoffFromSpec(store, spec, new Date().toISOString());
+  store.handoffs.unshift(row);
+  if (store.handoffs.length > 40) store.handoffs.length = 40;
+  pushActivity(store, {
+    actorType: "agent",
+    actorId: row.fromAgentId,
+    action: "issue.delegated",
+    entityType: "issue",
+    entityId: row.issueId,
+    agentId: row.toAgentId,
+    runId: null,
+    details: { fromAgentId: row.fromAgentId, toAgentId: row.toAgentId, issueId: row.issueId, kind: row.kind, identifier: row.issueIdentifier, title: row.title },
+  });
+  return row;
+}
+
+export function triggerDemoStuck(store) {
+  let run = store.runs.find((r) => ACTIVE.has(r.status) && !r._stuck);
+  if (!run) {
+    const agent = store.agents.find((a) => a.id === "agt-bramble") || store.agents[0];
+    const issue = store.issues.find((i) => i.assigneeAgentId === agent.id && !["done", "cancelled"].includes(i.status)) || null;
+    run = makeRun(store, agent, issue);
+    store.runs.unshift(run);
+    seedOneLog(store, run);
+  }
+  run._stuck = true;
+  run.liveness = "stuck";
+  run.status = "running";
+  run.finishedAt = null;
+  run.lastOutputAt = new Date(Date.now() - 42 * 60000).toISOString();
+  if (run.startedAt && new Date(run.startedAt).getTime() > Date.now() - 48 * 60000) {
+    run.startedAt = new Date(Date.now() - 48 * 60000).toISOString();
+  }
+  pushActivity(store, { action: "run.stuck", entityType: "heartbeat_run", entityId: run.id, agentId: run.agentId, runId: run.id, details: { reason: "no output" } });
+  return publicRun(run);
+}
+
+function seedOneLog(store, run) {
+  pushLog(store, run, lineFor(run, 0, false), new Date().toISOString());
+  run._logAt = Date.now();
+}
 
 const LOG_LINES = {
   running: [
@@ -229,6 +387,7 @@ export function createDemoStore() {
     { id: "run-0038", agentId: "agt-tide", issueId: "iss-120", status: "failed", ageMin: 28, durMin: 9, error: "shard 14 checksum mismatch", model: "grok-4.1-fast" },
     { id: "run-0039", agentId: "agt-kip", issueId: "iss-111", status: "running", ageMin: 6, durMin: 0, error: null, model: "grok-4.6" },
     { id: "run-0040", agentId: "agt-bramble", issueId: "iss-123", status: "running", ageMin: 3, durMin: 0, error: null, model: "grok-4.6" },
+    { id: "run-0041", agentId: "agt-moss", issueId: "iss-119", status: "running", ageMin: 48, durMin: 0, error: null, model: "grok-4.1-fast", stuck: true, silentMin: 42 },
   ];
   for (const s of special) {
     const issue = issues.find((i) => i.id === s.issueId);
@@ -247,8 +406,10 @@ export function createDemoStore() {
       startedAt: iso(start),
       finishedAt: running ? null : iso(start + s.durMin * 60000),
       createdAt: iso(start - 800),
-      lastOutputAt: iso(running ? now - 4000 : start + s.durMin * 60000),
+      lastOutputAt: iso(running ? now - (s.stuck ? (s.silentMin || 42) * 60000 : 4000) : start + s.durMin * 60000),
       error: s.error,
+      liveness: s.stuck ? "stuck" : (running ? "running" : "finished"),
+      _stuck: Boolean(s.stuck),
       inputTokens: input,
       outputTokens: output,
       costCents: running ? 8 : Math.round(input * 0.0004 + output * 0.0016),
@@ -303,17 +464,23 @@ export function createDemoStore() {
     comments,
     historyEvents: buildHistory(agents, now),
     issueSeq: 125,
-    runSeq: 40,
+    runSeq: 41,
     actSeq: activity.length,
     commentSeq: 10,
+    liveLogs: {},
+    handoffs: [],
+    handoffSeq: 0,
+    _nextHandoffAt: Date.now() + 22000,
   };
+  seedHandoffs(store);
+  seedDemoLogs(store);
   return store;
 }
 
 export function tickDemo(store) {
   const now = Date.now();
   for (const run of store.runs) {
-    if (!ACTIVE.has(run.status)) continue;
+    if (!ACTIVE.has(run.status) || run._stuck) continue;
     const last = run._tickAt || now;
     const dt = Math.min(5, (now - last) / 1000);
     run._tickAt = now;
@@ -324,6 +491,14 @@ export function tickDemo(store) {
     run.lastOutputAt = iso(now);
     const agent = store.agents.find((a) => a.id === run.agentId);
     if (agent) agent.lastHeartbeatAt = run.lastOutputAt;
+    if (now - (run._logAt || 0) > 2500) {
+      run._logAt = now;
+      appendDemoLog(store, run);
+    }
+  }
+  if (now >= (store._nextHandoffAt || Infinity)) {
+    store._nextHandoffAt = now + 22000;
+    triggerDemoHandoff(store);
   }
 }
 
@@ -392,6 +567,7 @@ function wakeAgent(store, id, { forceNew = false, issue = null } = {}) {
     }
     run = makeRun(store, agent, iss);
     store.runs.unshift(run);
+    seedOneLog(store, run);
   }
   pushActivity(store, { action: "agent.woke", entityType: "agent", entityId: id, agentId: id, runId: run.id });
   return { agentId: id, runId: run.id, status: "running" };
@@ -602,6 +778,15 @@ export function materializeDemo(store, { authRequired = false, dailyBudgetUsd = 
   for (const row of analytics.byAgent) {
     row.name = agents.find((a) => a.id === row.agentId)?.name || row.name || row.agentId;
   }
+  attachBudgets(agents, events, {
+    hints: {
+      // Tight sandbox caps so the inbox shows a warning without credentials.
+      "agt-kip": { dailyUsd: 0.05 },
+      "agt-sable": { monthlyUsd: 8 },
+    },
+  });
+  annotateStuck(runs, agents);
+  const handoffs = currentDemoHandoffs(store);
   const approvals = store.approvals.filter((a) => a.status === "pending").map((a) => ({
     id: a.id, type: a.type, status: a.status, agentId: a.agentId, payload: a.payload, createdAt: a.createdAt,
   }));
@@ -626,6 +811,7 @@ export function materializeDemo(store, { authRequired = false, dailyBudgetUsd = 
     agents,
     issues,
     relations: store.relations.map((r) => ({ issueId: r.issueId, relatedIssueId: r.relatedIssueId, type: r.type })),
+    handoffs,
     runs,
     activity: store.activity.map((a) => ({
       id: a.id, actorType: a.actorType, actorId: a.actorId, action: a.action, entityType: a.entityType,
@@ -655,28 +841,60 @@ export function demoLogs(store, runIds) {
   const out = [];
   for (const run of store.runs) {
     if (want.size && !want.has(run.id)) continue;
+    const live = store.liveLogs?.[run.id];
+    if (live?.length) {
+      out.push(...live);
+      continue;
+    }
     const lines = LOG_LINES[run.status] || LOG_LINES.succeeded;
-    let n = lines.length;
-    if (run.status === "running") n = Math.max(3, Math.min(lines.length, 3 + Math.floor((run.outputTokens || 0) / 1800)));
     const t0 = new Date(run.startedAt || run.createdAt).getTime();
     const t1 = new Date(run.finishedAt || run.lastOutputAt || Date.now()).getTime();
     const span = Math.max(1, t1 - t0);
-    for (let i = 0; i < n; i++) {
-      const err = (run.status === "failed" && i >= n - 2) || (lines[i] || "").includes("non-zero") || (lines[i] || "").includes("failed");
+    lines.forEach((message, i) => {
+      const err = /fail|non-zero|warn/i.test(message);
       out.push({
-        runId: run.id,
-        agentId: run.agentId,
-        seq: i,
-        type: "log",
-        stream: err ? "stderr" : "stdout",
-        level: err ? "error" : "info",
-        message: lines[i] + (run.issueIdentifier ? " · " + run.issueIdentifier : "") + (run.issueTitle && i === 1 ? " — " + run.issueTitle : ""),
-        at: new Date(t0 + (span * i) / Math.max(1, n - 1)).toISOString(),
+        runId: run.id, agentId: run.agentId, seq: i, type: /step/.test(message) ? "step" : "log",
+        stream: err ? "stderr" : "stdout", level: /fail|non-zero/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "info",
+        message, at: new Date(t0 + (span * i) / Math.max(1, lines.length - 1)).toISOString(),
       });
-    }
+    });
   }
   out.sort((a, b) => new Date(a.at) - new Date(b.at) || a.seq - b.seq);
   return out;
+}
+
+export function demoHistory(store, hours = 24) {
+  const now = Date.now();
+  const from = now - hours * 3600000;
+  const runs = store.runs.map(publicRun).filter((r) => {
+    const start = new Date(r.startedAt || r.createdAt || 0).getTime();
+    const end = new Date(r.finishedAt || r.lastOutputAt || now).getTime();
+    return end >= from && start <= now + 1000;
+  }).map((r) => ({
+    id: r.id, agentId: r.agentId, issueId: r.issueId, issueIdentifier: r.issueIdentifier,
+    status: r.status, startedAt: r.startedAt, finishedAt: r.finishedAt, lastOutputAt: r.lastOutputAt,
+  }));
+  const handoffs = currentDemoHandoffs(store).filter((h) => new Date(h.at || 0).getTime() >= from);
+  const costs = [];
+  for (const run of store.runs) {
+    const at = run.finishedAt || run.lastOutputAt || run.startedAt;
+    if (!at || new Date(at).getTime() < from) continue;
+    costs.push({
+      agentId: run.agentId,
+      at,
+      costCents: run.costCents || 0,
+      tokens: Math.round((run.inputTokens || 0) + (run.outputTokens || 0)),
+    });
+  }
+  return {
+    hours,
+    from: new Date(from).toISOString(),
+    to: new Date(now).toISOString(),
+    generatedAt: new Date(now).toISOString(),
+    runs,
+    handoffs,
+    costs,
+  };
 }
 
 export function demoComments(store, issueId) {
