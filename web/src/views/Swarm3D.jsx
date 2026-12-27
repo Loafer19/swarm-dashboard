@@ -491,7 +491,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         <button type="button" onClick={() => preset("iso")} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">reset</button>
       </div>
       <div className="graph-hint">
-        {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">swarm idle — live Paperclip topology</div>}
+        {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">{state.adapter?.id === "local" ? "swarm idle — local CLI runner" : state.adapter?.id === "demo" ? "swarm idle — demo sandbox" : "swarm idle — live Paperclip topology"}</div>}
         <div className="glass graph-chip px-3 py-2 mono text-[10px] text-white/60 space-y-0.5" title="Hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom">
           {!heatmap && <div><span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("running") }} />running · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("idle") }} />idle · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("paused") }} />paused · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("error") }} />error</div>}
           <div>hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom</div>

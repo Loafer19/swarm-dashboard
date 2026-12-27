@@ -1,0 +1,1312 @@
+// Local CLI adapter: agents defined in DATA_DIR/local-agents.json run grok, claude,
+// codex, or a custom argv in an isolated git worktree. Runs, issues, and approvals
+// persist in DATA_DIR/local-state.json. Log bytes go to DATA_DIR/local-logs/<runId>.log.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile, spawn } from "node:child_process";
+import { buildAnalytics, buildAttention } from "../store/analytics.js";
+import { annotateStuck, ACTIVE } from "../store/stuck.js";
+import { attachBudgets } from "../store/budgets.js";
+import { deriveHandoffs } from "../store/handoffs.js";
+import { dataDir, readJson, writeJson } from "../store/data-dir.js";
+import { DAILY_BUDGET_USD, DASHBOARD_PASSWORD, SWARM_LOCAL_ENABLED } from "../config.js";
+import { createAdapter } from "./base.js";
+
+const AGENTS_FILE = "local-agents.json";
+const STATE_FILE = "local-state.json";
+const CLIS = ["grok", "claude", "codex"];
+const CLI_SET = new Set([...CLIS, "custom"]);
+const PRIOS = ["low", "medium", "high", "critical", "urgent"];
+const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"];
+const LOG_RING = 800;
+const SAVE_MS = 250;
+const KILL_MS = 5000;
+
+const nowIso = () => new Date().toISOString();
+
+function fail(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  throw e;
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function slug(value) {
+  const out = String(value || "agent").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  return out || "agent";
+}
+
+function nid(prefix) {
+  return prefix + crypto.randomBytes(6).toString("hex");
+}
+
+function safeRef(value) {
+  const s = String(value || "").trim();
+  if (!s) return null;
+  if (s.startsWith("-") || s.includes("..") || !/^[A-Za-z0-9._/-]{1,120}$/.test(s)) fail(400, "bad base branch");
+  return s;
+}
+
+function parseBudget(value, name) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > 1000000) fail(400, "bad " + name);
+  return Math.round(n * 100) / 100;
+}
+
+function tokenize(input) {
+  const s = String(input || "").trim();
+  const out = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) {
+      if (c === quote) { quote = null; continue; }
+      if (c === "\\" && i + 1 < s.length) { cur += s[++i]; continue; }
+      cur += c;
+      continue;
+    }
+    if (c === "'" || c === '"') { quote = c; continue; }
+    if (/\s/.test(c)) {
+      if (cur) { out.push(cur); cur = ""; }
+      continue;
+    }
+    cur += c;
+  }
+  if (quote) fail(400, "unclosed quote in custom command");
+  if (cur) out.push(cur);
+  return out;
+}
+
+function execFileAsync(file, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { timeout: 4000, maxBuffer: 1024 * 1024, ...opts }, (err, stdout, stderr) => {
+      if (err) {
+        const e = new Error(String(stderr || err.message || file + " failed").trim().slice(0, 400));
+        e.stderr = String(stderr || "");
+        e.code = err.code;
+        reject(e);
+        return;
+      }
+      resolve({ stdout: String(stdout || ""), stderr: String(stderr || "") });
+    });
+  });
+}
+
+function git(cwd, args) {
+  return execFileAsync("git", args, {
+    cwd,
+    timeout: 20000,
+    maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+}
+
+function emptyState() {
+  return {
+    version: 1,
+    issues: [],
+    runs: [],
+    approvals: [],
+    activity: [],
+    comments: {},
+    seq: { issue: 0, approval: 0, activity: 0, comment: 0 },
+  };
+}
+
+export function createLocalCliAdapter({ memory } = {}) {
+  const mem = memory || { sendAll() {}, logCursors: new Map() };
+  let agents = [];
+  let state = emptyState();
+  let saveTimer = null;
+  const children = new Map();
+  const buffers = new Map();
+  const fileQueues = new Map();
+  let detected = null;
+  let detectedAt = 0;
+
+  function logsDir() {
+    const dir = path.join(dataDir(), "local-logs");
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  function logPath(runId) {
+    const safe = String(runId || "").replace(/[^a-z0-9_-]/gi, "");
+    if (!safe) fail(400, "bad run id");
+    return path.join(logsDir(), safe + ".log");
+  }
+
+  function persistableRun(run) {
+    const out = {};
+    for (const [key, value] of Object.entries(run)) {
+      if (!key.startsWith("_")) out[key] = value;
+    }
+    return out;
+  }
+
+  function snapshotState() {
+    return {
+      version: 1,
+      issues: state.issues,
+      runs: state.runs.map(persistableRun),
+      approvals: state.approvals,
+      activity: state.activity,
+      comments: state.comments,
+      seq: state.seq,
+    };
+  }
+
+  function flush() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    try { writeJson(STATE_FILE, snapshotState()); }
+    catch (e) { console.warn("local state: " + (e.message || e)); }
+  }
+
+  function scheduleSave() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => { saveTimer = null; flush(); }, SAVE_MS);
+    saveTimer.unref?.();
+  }
+
+  function saveAgents() {
+    writeJson(AGENTS_FILE, { version: 1, agents });
+  }
+
+  function loadAgents() {
+    const raw = readJson(AGENTS_FILE, null);
+    if (Array.isArray(raw)) agents = raw;
+    else if (raw && Array.isArray(raw.agents)) agents = raw.agents;
+    else agents = [];
+  }
+
+  function loadState() {
+    const raw = readJson(STATE_FILE, null);
+    state = raw && typeof raw === "object" ? { ...emptyState(), ...raw } : emptyState();
+    state.issues = Array.isArray(state.issues) ? state.issues : [];
+    state.runs = Array.isArray(state.runs) ? state.runs : [];
+    state.approvals = Array.isArray(state.approvals) ? state.approvals : [];
+    state.activity = Array.isArray(state.activity) ? state.activity : [];
+    state.comments = state.comments && typeof state.comments === "object" ? state.comments : {};
+    state.seq = { issue: 0, approval: 0, activity: 0, comment: 0, ...(state.seq || {}) };
+    let changed = false;
+    for (const run of state.runs) {
+      if (!run || !ACTIVE.has(run.status)) continue;
+      run.status = "failed";
+      run.error = "interrupted by server restart";
+      run.finishedAt = run.finishedAt || nowIso();
+      run.liveness = "finished";
+      run.exitCode = run.exitCode == null ? null : run.exitCode;
+      if (run.startedAt) run.elapsedMs = Math.max(0, new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime());
+      changed = true;
+    }
+    if (changed) {
+      state.activity.unshift({
+        id: "act-boot",
+        actorType: "system",
+        actorId: "local",
+        action: "run.interrupted",
+        entityType: "heartbeat_run",
+        entityId: null,
+        agentId: null,
+        runId: null,
+        details: { reason: "interrupted by server restart" },
+        createdAt: nowIso(),
+      });
+      flush();
+    }
+  }
+
+  function mustAgent(id) {
+    const agent = agents.find((a) => a.id === id);
+    if (!agent) fail(404, "agent not found");
+    return agent;
+  }
+
+  function mustIssue(id) {
+    const issue = state.issues.find((i) => i.id === id);
+    if (!issue) fail(404, "issue not found");
+    return issue;
+  }
+
+  function mustRun(id) {
+    const run = state.runs.find((r) => r.id === id);
+    if (!run) fail(404, "run not found");
+    return run;
+  }
+
+  function newestRun(agentId) {
+    return state.runs.filter((r) => r.agentId === agentId)
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] || null;
+  }
+
+  function pushActivity(row) {
+    state.seq.activity = (state.seq.activity || 0) + 1;
+    state.activity.unshift({
+      id: "act-" + String(state.seq.activity).padStart(4, "0"),
+      actorType: row.actorType || "user",
+      actorId: row.actorId || "board",
+      action: row.action,
+      entityType: row.entityType || null,
+      entityId: row.entityId || null,
+      agentId: row.agentId || null,
+      runId: row.runId || null,
+      details: row.details == null ? null : row.details,
+      createdAt: nowIso(),
+    });
+    if (state.activity.length > 120) state.activity.length = 120;
+  }
+
+  function addComment(issueId, body, author) {
+    const list = state.comments[issueId] || (state.comments[issueId] = []);
+    state.seq.comment = (state.seq.comment || 0) + 1;
+    const row = {
+      id: "c-" + state.seq.comment,
+      body: String(body || "").slice(0, 8000),
+      author: author || "Board",
+      authorType: author && author !== "Board" ? "agent" : "user",
+      createdAt: nowIso(),
+    };
+    list.push(row);
+    const issue = state.issues.find((i) => i.id === issueId);
+    if (issue) issue.updatedAt = row.createdAt;
+    return row;
+  }
+
+  function cleanAgent(input, prev) {
+    const name = String(input?.name != null ? input.name : (prev?.name || "")).trim().slice(0, 80);
+    if (!name) fail(400, "name is required");
+    const cli = String(input?.cli != null ? input.cli : (prev?.cli || "")).trim();
+    if (!CLI_SET.has(cli)) fail(400, "cli must be grok, claude, codex, or custom");
+    const customCommand = String(input?.customCommand != null ? input.customCommand : (prev?.customCommand || "")).slice(0, 1000);
+    if (cli === "custom") {
+      if (!customCommand.trim()) fail(400, "custom command is required");
+      tokenize(customCommand);
+    }
+    const repoPath = String(input?.repoPath != null ? input.repoPath : (prev?.repoPath || "")).trim().slice(0, 500);
+    if (!repoPath) fail(400, "repoPath is required");
+    const role = String(input?.role != null ? input.role : (prev?.role || "")).trim().slice(0, 60);
+    const model = String(input?.model != null ? input.model : (prev?.model || "")).trim().slice(0, 80);
+    const systemPrompt = String(input?.systemPrompt != null ? input.systemPrompt : (prev?.systemPrompt || "")).slice(0, 8000);
+    const baseBranch = input?.baseBranch != null || !prev ? safeRef(input?.baseBranch) : (prev.baseBranch || null);
+    const enabled = input?.enabled != null ? Boolean(input.enabled) : (prev ? prev.enabled !== false : true);
+    return {
+      name, role, cli, customCommand, repoPath, baseBranch, model, systemPrompt, enabled,
+      dailyBudgetUsd: input?.dailyBudgetUsd !== undefined || !prev ? parseBudget(input?.dailyBudgetUsd, "dailyBudgetUsd") : (prev.dailyBudgetUsd ?? null),
+      monthlyBudgetUsd: input?.monthlyBudgetUsd !== undefined || !prev ? parseBudget(input?.monthlyBudgetUsd, "monthlyBudgetUsd") : (prev.monthlyBudgetUsd ?? null),
+    };
+  }
+
+  function publicAgentRecord(agent) {
+    return clone(agent);
+  }
+
+  function candidateBins(name) {
+    const home = os.homedir();
+    return [
+      path.join(home, ".local", "bin", name),
+      path.join(home, ".local", "share", "mise", "shims", name),
+      path.join(home, ".grok", "bin", name),
+      path.join(home, ".claude", "local", name),
+      path.join(home, ".claude", "bin", name),
+      path.join(home, ".codex", "bin", name),
+    ];
+  }
+
+  async function detectOne(name) {
+    let binPath = null;
+    try {
+      const found = await execFileAsync("which", [name], { timeout: 2000 });
+      binPath = found.stdout.split("\n").map((s) => s.trim()).find(Boolean) || null;
+    } catch { binPath = null; }
+    if (!binPath) {
+      for (const candidate of candidateBins(name)) {
+        try {
+          fs.accessSync(candidate, fs.constants.X_OK);
+          binPath = candidate;
+          break;
+        } catch { /* next */ }
+      }
+    }
+    if (!binPath) return { id: name, available: false, path: null, version: null, outputFormat: null };
+    let version = null;
+    try {
+      const v = await execFileAsync(binPath, ["--version"], { timeout: 2500 });
+      version = (v.stdout || v.stderr).trim().split("\n")[0].slice(0, 160) || null;
+    } catch { version = null; }
+    let outputFormat = null;
+    if (name === "grok") {
+      outputFormat = "stream-json";
+      try {
+        const help = await execFileAsync(binPath, ["--help"], { timeout: 2500, maxBuffer: 512 * 1024 });
+        const text = help.stdout + "\n" + help.stderr;
+        if (!/stream-json/.test(text) && /plain/.test(text)) outputFormat = "plain";
+      } catch { /* keep stream-json */ }
+    }
+    return { id: name, available: true, path: binPath, version, outputFormat };
+  }
+
+  async function detectClis(force = false) {
+    if (!force && detected && Date.now() - detectedAt < 30000) return detected;
+    const out = {};
+    for (const name of CLIS) out[name] = await detectOne(name);
+    detected = out;
+    detectedAt = Date.now();
+    return out;
+  }
+
+  function binFor(agent, clis) {
+    if (agent.cli === "custom") return null;
+    return clis?.[agent.cli]?.path || agent.cli;
+  }
+
+  function buildInvocation(agent, prompt, cwd, clis) {
+    const model = String(agent.model || "").trim();
+    if (model.startsWith("-")) fail(400, "bad model");
+    if (agent.cli === "grok") {
+      const format = clis?.grok?.outputFormat || "stream-json";
+      const args = ["-p", prompt, "--always-approve", "--output-format", format];
+      if (model) args.push("-m", model);
+      return { bin: binFor(agent, clis), args };
+    }
+    if (agent.cli === "claude") {
+      const args = ["-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions"];
+      if (model) args.push("--model", model);
+      return { bin: binFor(agent, clis), args };
+    }
+    if (agent.cli === "codex") {
+      const args = ["exec"];
+      if (model) args.push("-m", model);
+      args.push(prompt);
+      return { bin: binFor(agent, clis), args };
+    }
+    const raw = String(agent.customCommand || "");
+    const hasPrompt = raw.includes("{{prompt}}");
+    const tokens = tokenize(raw).map((token) => token
+      .replaceAll("{{prompt}}", prompt)
+      .replaceAll("{{cwd}}", cwd)
+      .replaceAll("{{model}}", model));
+    if (!tokens.length) fail(400, "custom command is empty");
+    if (!hasPrompt) tokens.push(prompt);
+    const bin = tokens[0];
+    if (!bin || bin.startsWith("-")) fail(400, "custom command must start with a program");
+    return { bin, args: tokens.slice(1) };
+  }
+
+  function buildPrompt(agent, issue, explicit) {
+    const parts = [];
+    if (agent.systemPrompt && String(agent.systemPrompt).trim()) parts.push(String(agent.systemPrompt).trim());
+    if (issue) parts.push("Task " + (issue.identifier || issue.id) + ": " + (issue.title || ""));
+    if (explicit && String(explicit).trim()) parts.push(String(explicit).trim());
+    else if (issue?.description) parts.push(String(issue.description));
+    const text = parts.filter(Boolean).join("\n\n").trim();
+    return (text || "Inspect the repository and continue the assigned work.").slice(0, 100000);
+  }
+
+  function readLogFile(runId) {
+    try {
+      const text = fs.readFileSync(logPath(runId), "utf8");
+      const lines = text.split("\n").filter(Boolean).slice(-LOG_RING);
+      const rows = [];
+      for (const line of lines) {
+        try { rows.push(JSON.parse(line)); } catch { /* skip a torn line */ }
+      }
+      return rows;
+    } catch {
+      return [];
+    }
+  }
+
+  function bufferFor(runId) {
+    if (buffers.has(runId)) return buffers.get(runId);
+    const rows = readLogFile(runId);
+    buffers.set(runId, rows);
+    return rows;
+  }
+
+  function appendLogFile(runId, row) {
+    const file = logPath(runId);
+    const line = JSON.stringify(row) + "\n";
+    const prev = fileQueues.get(runId) || Promise.resolve();
+    const next = prev.then(() => fs.promises.appendFile(file, line)).catch(() => {});
+    fileQueues.set(runId, next);
+  }
+
+  function noteUsage(run, obj) {
+    const usage = obj && (obj.usage || (obj.message && obj.message.usage));
+    if (!usage || typeof usage !== "object") return;
+    const input = Number(usage.input_tokens ?? usage.inputTokens ?? 0);
+    const output = Number(usage.output_tokens ?? usage.outputTokens ?? 0);
+    if (Number.isFinite(input) && input > (run.inputTokens || 0)) run.inputTokens = input;
+    if (Number.isFinite(output) && output > (run.outputTokens || 0)) run.outputTokens = output;
+    const usd = usage.cost_usd ?? usage.costUsd;
+    if (usd != null && Number.isFinite(Number(usd))) {
+      run.costCents = Math.max(run.costCents || 0, Math.round(Number(usd) * 100));
+    }
+  }
+
+  function emit(run, stream, message) {
+    const text = String(message ?? "");
+    if (!text.trim()) return;
+    run._seq = (run._seq || 0) + 1;
+    const row = {
+      runId: run.id,
+      agentId: run.agentId,
+      seq: run._seq,
+      type: stream === "stderr" ? "stderr" : "stdout",
+      stream,
+      level: stream === "stderr" ? "error" : "info",
+      message: text.length > 8000 ? text.slice(0, 8000) : text,
+      at: nowIso(),
+    };
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj && typeof obj === "object") {
+          if (typeof obj.type === "string" && obj.type) row.type = obj.type.slice(0, 80);
+          if (typeof obj.message === "string" && obj.message) row.message = obj.message.slice(0, 8000);
+          const encoded = JSON.stringify(obj);
+          if (encoded.length <= 8000) row.payload = obj;
+          noteUsage(run, obj);
+        }
+      } catch { /* raw text is enough */ }
+    }
+    const list = bufferFor(run.id);
+    list.push(row);
+    if (list.length > LOG_RING) list.splice(0, list.length - LOG_RING);
+    appendLogFile(run.id, row);
+    run.lastOutputAt = row.at;
+    if (mem.logCursors) mem.logCursors.set(run.id, Math.max(mem.logCursors.get(run.id) ?? -1, row.seq));
+    try { mem.sendAll?.({ type: "logs", logs: [row] }); } catch { /* fan-out is best-effort */ }
+    scheduleSave();
+  }
+
+  function makeSplitter(run, stream) {
+    let carry = "";
+    let timer = null;
+    const flushCarry = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (!carry) return;
+      const text = carry;
+      carry = "";
+      emit(run, stream, text);
+    };
+    return {
+      push(chunk) {
+        carry += chunk;
+        const parts = carry.split("\n");
+        carry = parts.pop() || "";
+        for (const line of parts) emit(run, stream, line);
+        if (carry.length >= 512) flushCarry();
+        else if (carry && !timer) {
+          timer = setTimeout(flushCarry, 120);
+          timer.unref?.();
+        }
+      },
+      end: flushCarry,
+    };
+  }
+
+  function statusPaths(text) {
+    const out = [];
+    for (const line of String(text || "").split("\n")) {
+      if (!line.trim()) continue;
+      let file = line.length > 3 ? line.slice(3).trim() : line.trim();
+      const arrow = file.lastIndexOf(" -> ");
+      if (arrow >= 0) file = file.slice(arrow + 4).trim();
+      if (file) out.push(file);
+    }
+    return out;
+  }
+
+  async function captureDiff(run) {
+    const summary = {
+      branch: run.branch || null,
+      worktreePath: run.worktreePath || null,
+      changedFiles: [],
+      diffStat: "",
+      insertions: 0,
+      deletions: 0,
+      note: run.note || null,
+    };
+    if (run.worktreePath && fs.existsSync(run.worktreePath)) {
+      try {
+        const [status, stat, numstat] = await Promise.all([
+          git(run.worktreePath, ["status", "--short"]),
+          git(run.worktreePath, ["diff", "--stat", "HEAD"]),
+          git(run.worktreePath, ["diff", "--numstat", "HEAD"]),
+        ]);
+        summary.changedFiles = statusPaths(status.stdout);
+        summary.diffStat = stat.stdout.trim();
+        for (const line of numstat.stdout.split("\n")) {
+          if (!line.trim()) continue;
+          const [added, deleted] = line.split("\t");
+          if (added === "-" || deleted === "-") continue;
+          summary.insertions += Number(added) || 0;
+          summary.deletions += Number(deleted) || 0;
+        }
+      } catch (e) {
+        summary.note = [summary.note, "diff failed: " + String(e.message || e).slice(0, 180)].filter(Boolean).join(" · ");
+      }
+    }
+    run.diffSummary = summary;
+    return summary;
+  }
+
+  async function isGitRepo(repoPath) {
+    try {
+      const found = await git(repoPath, ["rev-parse", "--is-inside-work-tree"]);
+      return found.stdout.trim() === "true";
+    } catch {
+      return false;
+    }
+  }
+
+  async function prepareWorkspace(agent, runId) {
+    const repoPath = path.resolve(String(agent.repoPath || ""));
+    if (!fs.existsSync(repoPath)) fail(400, "repo path does not exist: " + agent.repoPath);
+    let isDir = false;
+    try { isDir = fs.statSync(repoPath).isDirectory(); } catch { isDir = false; }
+    if (!isDir) fail(400, "repo path is not a directory");
+    if (!(await isGitRepo(repoPath))) {
+      return { cwd: repoPath, worktreePath: null, branch: null, note: "repoPath is not a git repository; running in place" };
+    }
+    const short = String(runId).replace(/[^a-z0-9]/gi, "").slice(-8).toLowerCase() || "run";
+    const branch = "swarm/" + slug(agent.name || agent.id) + "-" + short;
+    const worktreePath = path.join(repoPath, ".swarm-worktrees", String(runId).replace(/[^a-z0-9_-]/gi, ""));
+    fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
+    const base = safeRef(agent.baseBranch) || "HEAD";
+    try {
+      await git(repoPath, ["worktree", "add", "-b", branch, worktreePath, base]);
+    } catch (e) {
+      if (!fs.existsSync(worktreePath)) {
+        try { await git(repoPath, ["worktree", "add", worktreePath, branch]); }
+        catch (e2) { fail(500, "git worktree failed: " + String(e2.message || e.message || e).slice(0, 300)); }
+      }
+    }
+    return { cwd: worktreePath, worktreePath, branch, note: null };
+  }
+
+  function settle(run, status, error, code) {
+    if (run._settled) return;
+    run._settled = true;
+    children.delete(run.id);
+    if (run.status !== "cancelled") {
+      run.status = status;
+      run.error = error || null;
+    }
+    run.exitCode = code == null ? run.exitCode ?? null : code;
+    run.finishedAt = run.finishedAt || nowIso();
+    run.liveness = "finished";
+    if (run.startedAt) run.elapsedMs = Math.max(0, Date.now() - new Date(run.startedAt).getTime());
+    pushActivity({
+      actorType: "agent",
+      actorId: run.agentId,
+      action: "heartbeat." + run.status,
+      entityType: "heartbeat_run",
+      entityId: run.id,
+      agentId: run.agentId,
+      runId: run.id,
+      details: { issue: run.issueIdentifier || null, exitCode: run.exitCode, error: run.error },
+    });
+    captureDiff(run).finally(flush);
+  }
+
+  function waitExit(child, ms) {
+    if (!child || child.exitCode != null || child.signalCode != null) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), ms);
+      child.once("exit", () => { clearTimeout(timer); resolve(true); });
+    });
+  }
+
+  async function killGroup(child) {
+    if (!child?.pid) return;
+    const pid = child.pid;
+    try { process.kill(-pid, "SIGTERM"); }
+    catch { try { child.kill("SIGTERM"); } catch { /* already gone */ } }
+    const exited = await waitExit(child, KILL_MS);
+    if (!exited) {
+      try { process.kill(-pid, "SIGKILL"); }
+      catch { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
+      await waitExit(child, 2000);
+    }
+  }
+
+  async function spawnRun(run, agent, cwd) {
+    const clis = await detectClis();
+    const invocation = buildInvocation(agent, run.prompt, cwd, clis);
+    let child;
+    try {
+      child = spawn(invocation.bin, invocation.args, {
+        cwd,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: process.env,
+      });
+    } catch (e) {
+      settle(run, "failed", e.message || "failed to spawn", null);
+      throw e;
+    }
+    children.set(run.id, child);
+    const out = makeSplitter(run, "stdout");
+    const err = makeSplitter(run, "stderr");
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => out.push(chunk));
+    child.stderr.on("data", (chunk) => err.push(chunk));
+    child.on("error", (e) => {
+      out.end();
+      err.end();
+      settle(run, "failed", e.message || "spawn error", null);
+    });
+    child.on("exit", (code, signal) => {
+      out.end();
+      err.end();
+      if (run._cancel || run.status === "cancelled") settle(run, "cancelled", run.error || "cancelled", code);
+      else if (code === 0 && !signal) settle(run, "succeeded", null, code);
+      else settle(run, "failed", signal ? "exited on " + signal : "exit " + code, code);
+    });
+    if (run._cancel || run.status === "cancelled") {
+      await killGroup(child);
+      return;
+    }
+    // A fast CLI can exit before this line. Leave the settled status alone.
+    if (run._settled) return;
+    run.status = "running";
+    run.liveness = "running";
+    run.startedAt = run.startedAt || nowIso();
+    run.lastOutputAt = run.startedAt;
+    flush();
+  }
+
+  async function startRun(agent, { issue = null, issueId = null, prompt = null, source = "on_demand", reuse = null } = {}) {
+    if (!agent.enabled) fail(409, "agent is disabled");
+    if (agent.paused) fail(409, "agent is paused");
+    const linked = issue || (issueId ? state.issues.find((i) => i.id === issueId) || null : null);
+    const run = {
+      id: nid("run_"),
+      agentId: agent.id,
+      issueId: linked?.id || null,
+      projectId: linked?.projectId || "proj-local",
+      issueIdentifier: linked?.identifier || null,
+      issueTitle: linked?.title || null,
+      status: "starting",
+      source,
+      startedAt: nowIso(),
+      finishedAt: null,
+      createdAt: nowIso(),
+      lastOutputAt: null,
+      error: null,
+      exitCode: null,
+      liveness: "starting",
+      inputTokens: 0,
+      outputTokens: 0,
+      costCents: 0,
+      model: agent.model || null,
+      cli: agent.cli,
+      branch: null,
+      worktreePath: null,
+      cwd: null,
+      note: null,
+      prompt: null,
+      diffSummary: null,
+      elapsedMs: null,
+      _seq: 0,
+      _settled: false,
+      _cancel: false,
+    };
+    state.runs.unshift(run);
+    if (state.runs.length > 500) {
+      const keep = [];
+      let finished = 0;
+      for (const row of state.runs) {
+        if (ACTIVE.has(row.status) || row === run) keep.push(row);
+        else if (finished < 400) { keep.push(row); finished++; }
+      }
+      state.runs = keep;
+    }
+    flush();
+    let workspace;
+    try {
+      if (reuse?.worktreePath && fs.existsSync(reuse.worktreePath)) {
+        workspace = { cwd: reuse.worktreePath, worktreePath: reuse.worktreePath, branch: reuse.branch || null, note: reuse.note || null };
+      } else workspace = await prepareWorkspace(agent, run.id);
+    } catch (e) {
+      settle(run, "failed", e.message || "workspace failed", null);
+      throw e;
+    }
+    run.worktreePath = workspace.worktreePath;
+    run.branch = workspace.branch;
+    run.cwd = workspace.cwd;
+    run.note = workspace.note;
+    // instruction is the user text only. prompt is what the CLI receives, rebuilt on retry.
+    run.instruction = prompt ? String(prompt).slice(0, 100000) : null;
+    run.prompt = buildPrompt(agent, linked, run.instruction);
+    if (linked && ["todo", "backlog", "blocked"].includes(linked.status)) {
+      linked.status = "in_progress";
+      linked.startedAt = linked.startedAt || nowIso();
+      linked.updatedAt = nowIso();
+    }
+    pushActivity({
+      action: source === "steer" ? "issue.steered" : "agent.woke",
+      entityType: "agent",
+      entityId: agent.id,
+      agentId: agent.id,
+      runId: run.id,
+      details: { branch: run.branch, worktreePath: run.worktreePath, note: run.note, issue: run.issueIdentifier },
+    });
+    if (run._cancel) {
+      settle(run, "cancelled", "cancelled", null);
+      return controlResult(run);
+    }
+    try { await spawnRun(run, agent, workspace.cwd); }
+    catch (e) {
+      if (!run._settled) settle(run, "failed", e.message || "spawn failed", null);
+      throw e;
+    }
+    return controlResult(run);
+  }
+
+  function controlResult(run) {
+    return {
+      agentId: run.agentId,
+      runId: run.id,
+      status: run.status,
+      worktreePath: run.worktreePath || null,
+      branch: run.branch || null,
+      note: run.note || null,
+    };
+  }
+
+  function publicIssue(issue) {
+    return {
+      id: issue.id,
+      identifier: issue.identifier,
+      title: issue.title,
+      description: issue.description || "",
+      status: issue.status,
+      priority: issue.priority,
+      projectId: issue.projectId,
+      parentId: issue.parentId || null,
+      assigneeAgentId: issue.assigneeAgentId || null,
+      startedAt: issue.startedAt || null,
+      completedAt: issue.completedAt || null,
+      createdAt: issue.createdAt,
+      updatedAt: issue.updatedAt,
+    };
+  }
+
+  function publicRun(run) {
+    const elapsed = run.elapsedMs != null
+      ? run.elapsedMs
+      : (run.startedAt ? Math.max(0, (run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now()) - new Date(run.startedAt).getTime()) : null);
+    return {
+      id: run.id,
+      agentId: run.agentId,
+      issueId: run.issueId,
+      projectId: run.projectId,
+      issueIdentifier: run.issueIdentifier,
+      issueTitle: run.issueTitle,
+      status: run.status,
+      source: run.source,
+      startedAt: run.startedAt,
+      finishedAt: run.finishedAt,
+      createdAt: run.createdAt,
+      lastOutputAt: run.lastOutputAt,
+      error: run.error,
+      exitCode: run.exitCode,
+      liveness: run.liveness,
+      inputTokens: Math.round(run.inputTokens || 0),
+      outputTokens: Math.round(run.outputTokens || 0),
+      costCents: Math.round((run.costCents || 0) * 100) / 100,
+      model: run.model || null,
+      cli: run.cli || null,
+      branch: run.branch || null,
+      worktreePath: run.worktreePath || null,
+      note: run.note || null,
+      diffSummary: run.diffSummary || null,
+      elapsedMs: elapsed,
+    };
+  }
+
+  async function wakeAgent(agentId, opts = {}) {
+    const agent = mustAgent(agentId);
+    const active = state.runs.find((r) => r.agentId === agentId && ACTIVE.has(r.status));
+    if (active && !opts.forceNew) return controlResult(active);
+    let issue = null;
+    if (opts.issueId) issue = mustIssue(opts.issueId);
+    else issue = state.issues.find((i) => i.assigneeAgentId === agentId && !["done", "cancelled"].includes(i.status)) || null;
+    return startRun(agent, { issue, prompt: opts.prompt || null, source: opts.source || "on_demand" });
+  }
+
+  async function pauseAgent(agentId) {
+    const agent = mustAgent(agentId);
+    agent.paused = true;
+    agent.pauseReason = "Paused from Swarm dashboard";
+    agent.pausedAt = nowIso();
+    agent.updatedAt = agent.pausedAt;
+    saveAgents();
+    const active = state.runs.filter((r) => r.agentId === agentId && ACTIVE.has(r.status));
+    for (const run of active) await stopRun(run.id);
+    pushActivity({ action: "agent.paused", entityType: "agent", entityId: agentId, agentId });
+    flush();
+    return { agentId, status: "paused" };
+  }
+
+  async function resumeAgent(agentId) {
+    const agent = mustAgent(agentId);
+    agent.paused = false;
+    agent.pauseReason = null;
+    agent.pausedAt = null;
+    agent.updatedAt = nowIso();
+    saveAgents();
+    pushActivity({ action: "agent.resumed", entityType: "agent", entityId: agentId, agentId });
+    flush();
+    return { agentId, status: "idle" };
+  }
+
+  async function stopRun(runId) {
+    const run = mustRun(runId);
+    if (!ACTIVE.has(run.status)) return { runId, status: run.status };
+    run._cancel = true;
+    run.status = "cancelled";
+    run.error = run.error || "cancelled";
+    run.finishedAt = nowIso();
+    run.liveness = "finished";
+    const child = children.get(runId);
+    if (child) await killGroup(child);
+    else settle(run, "cancelled", "cancelled", null);
+    pushActivity({ action: "run.cancelled", entityType: "heartbeat_run", entityId: runId, agentId: run.agentId, runId });
+    flush();
+    return { runId, status: "cancelled" };
+  }
+
+  async function retryRun(runId) {
+    const prev = mustRun(runId);
+    if (ACTIVE.has(prev.status)) fail(409, "run is still active");
+    const agent = mustAgent(prev.agentId);
+    const issue = prev.issueId ? state.issues.find((i) => i.id === prev.issueId) || null : null;
+    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry" });
+    pushActivity({ action: "run.retried", entityType: "heartbeat_run", entityId: woke.runId, agentId: agent.id, runId: woke.runId });
+    flush();
+    return woke;
+  }
+
+  async function steerAgent(agentId, message, opts = {}) {
+    const text = String(message || "").trim();
+    if (!text) fail(400, "Empty steer message");
+    if (text.length > 8000) fail(400, "steer message is too long");
+    let id = agentId || null;
+    let issue = null;
+    if (opts.issueId) {
+      issue = mustIssue(opts.issueId);
+      addComment(issue.id, text, "Board");
+      if (!id) id = issue.assigneeAgentId || null;
+    }
+    if (!id) fail(400, "no agent to steer");
+    const agent = mustAgent(id);
+    const latest = newestRun(id);
+    let prompt = text;
+    let reuse = null;
+    if (latest && ACTIVE.has(latest.status)) {
+      prompt = (latest.instruction ? latest.instruction + "\n\nFollow-up instruction:\n" : "") + text;
+      if (latest.worktreePath && fs.existsSync(latest.worktreePath)) reuse = latest;
+      await stopRun(latest.id);
+    } else if (latest?.worktreePath && fs.existsSync(latest.worktreePath)) {
+      reuse = latest;
+    }
+    const woke = await startRun(agent, {
+      issue: issue || (latest?.issueId ? state.issues.find((i) => i.id === latest.issueId) || null : null),
+      prompt,
+      source: "steer",
+      reuse,
+    });
+    flush();
+    return woke;
+  }
+
+  async function createTask(payload = {}) {
+    const title = String(payload.title || "").trim();
+    if (!title) fail(400, "title required");
+    if (title.length > 300) fail(400, "title too long");
+    const description = String(payload.description || "").slice(0, 8000);
+    const priority = payload.priority || "medium";
+    const status = payload.status || "todo";
+    if (!PRIOS.includes(priority)) fail(400, "bad priority");
+    if (!STATUSES.includes(status)) fail(400, "bad status");
+    const assigneeAgentId = payload.assigneeAgentId ? String(payload.assigneeAgentId) : null;
+    const assignee = assigneeAgentId ? mustAgent(assigneeAgentId) : null;
+    const wake = Boolean(payload.wake);
+    if (wake && assignee && assignee.enabled === false) fail(409, "agent is disabled");
+    if (wake && assignee && assignee.paused) fail(409, "agent is paused");
+    state.seq.issue = (state.seq.issue || 0) + 1;
+    const n = state.seq.issue;
+    const now = nowIso();
+    const issue = {
+      id: "iss_" + crypto.randomBytes(4).toString("hex"),
+      identifier: "LOCAL-" + n,
+      title,
+      description,
+      status,
+      priority,
+      projectId: payload.projectId || "proj-local",
+      parentId: null,
+      assigneeAgentId,
+      startedAt: status === "in_progress" ? now : null,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.issues.unshift(issue);
+    pushActivity({
+      action: "issue.created",
+      entityType: "issue",
+      entityId: issue.id,
+      agentId: assigneeAgentId,
+      details: { identifier: issue.identifier },
+    });
+    flush();
+    let runId = null;
+    if (wake && assignee) {
+      const woke = await startRun(assignee, { issue, prompt: payload.prompt || null, source: payload.source || "on_demand" });
+      runId = woke.runId;
+    }
+    return { ...publicIssue(issue), runId };
+  }
+
+  async function approve(id, opts = {}) {
+    const approval = state.approvals.find((a) => a.id === id);
+    if (!approval) fail(404, "approval not found");
+    if (approval.status !== "pending") fail(409, "approval is not pending");
+    approval.status = "approved";
+    approval.decisionNote = opts.decisionNote || opts.note || "Approved from Swarm dashboard";
+    pushActivity({ action: "approval.approved", entityType: "approval", entityId: id, agentId: approval.agentId });
+    flush();
+    return { id, status: "approved" };
+  }
+
+  async function reject(id, opts = {}) {
+    const approval = state.approvals.find((a) => a.id === id);
+    if (!approval) fail(404, "approval not found");
+    if (approval.status !== "pending") fail(409, "approval is not pending");
+    approval.status = "rejected";
+    approval.decisionNote = opts.decisionNote || opts.note || "Rejected from Swarm dashboard";
+    pushActivity({ action: "approval.rejected", entityType: "approval", entityId: id, agentId: approval.agentId });
+    flush();
+    return { id, status: "rejected", decisionNote: approval.decisionNote };
+  }
+
+  async function approveIssue(id, body = {}) {
+    const issue = mustIssue(id);
+    const note = body.note || "Approved from Swarm dashboard";
+    issue.status = "done";
+    issue.completedAt = nowIso();
+    issue.updatedAt = issue.completedAt;
+    addComment(issue.id, "✅ " + note, "Board");
+    pushActivity({ action: "issue.approved", entityType: "issue", entityId: id, agentId: issue.assigneeAgentId });
+    flush();
+    return publicIssue(issue);
+  }
+
+  function createAgent(body) {
+    const now = nowIso();
+    const clean = cleanAgent(body, null);
+    const agent = {
+      id: nid("agt_"),
+      ...clean,
+      paused: false,
+      pauseReason: null,
+      pausedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    agents.push(agent);
+    saveAgents();
+    pushActivity({ action: "agent.created", entityType: "agent", entityId: agent.id, agentId: agent.id, details: { name: agent.name, cli: agent.cli } });
+    flush();
+    return publicAgentRecord(agent);
+  }
+
+  function updateAgent(id, patch) {
+    const agent = mustAgent(id);
+    const clean = cleanAgent({ ...agent, ...patch }, agent);
+    Object.assign(agent, clean, { updatedAt: nowIso() });
+    saveAgents();
+    flush();
+    return publicAgentRecord(agent);
+  }
+
+  async function deleteAgent(id) {
+    mustAgent(id);
+    const active = state.runs.filter((r) => r.agentId === id && ACTIVE.has(r.status));
+    for (const run of active) await stopRun(run.id);
+    agents = agents.filter((a) => a.id !== id);
+    saveAgents();
+    pushActivity({ action: "agent.deleted", entityType: "agent", entityId: id, agentId: id });
+    flush();
+    return { id };
+  }
+
+  function listAgents() {
+    return agents.map(publicAgentRecord);
+  }
+
+  async function getRunLog(runId, opts = {}) {
+    const since = opts?.sinceSeq;
+    const rows = bufferFor(runId);
+    if (since == null) return rows.slice();
+    return rows.filter((row) => row.seq > since);
+  }
+
+  async function getRunDiff(runId) {
+    const run = mustRun(runId);
+    if (run.worktreePath && fs.existsSync(run.worktreePath)) await captureDiff(run);
+    else if (!run.diffSummary) await captureDiff(run);
+    scheduleSave();
+    return {
+      runId: run.id,
+      status: run.status,
+      branch: run.branch || run.diffSummary?.branch || null,
+      worktreePath: run.worktreePath || run.diffSummary?.worktreePath || null,
+      note: run.note || run.diffSummary?.note || null,
+      diffSummary: run.diffSummary || null,
+    };
+  }
+
+  function getComments(issueId) {
+    return (state.comments[issueId] || []).map((c) => ({
+      id: c.id, body: c.body, authorType: c.authorType || "user", author: c.author || "Board", createdAt: c.createdAt,
+    }));
+  }
+
+  function peekRuns() {
+    return state.runs.map(publicRun);
+  }
+
+  function history(hours = 24) {
+    const now = Date.now();
+    const from = now - hours * 3600000;
+    const runs = state.runs.map(publicRun).filter((run) => {
+      const start = new Date(run.startedAt || run.createdAt || 0).getTime();
+      const end = new Date(run.finishedAt || run.lastOutputAt || now).getTime();
+      return end >= from && start <= now + 1000;
+    }).map((run) => ({
+      id: run.id, agentId: run.agentId, issueId: run.issueId, issueIdentifier: run.issueIdentifier,
+      status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt, lastOutputAt: run.lastOutputAt,
+    }));
+    const costs = [];
+    for (const run of state.runs) {
+      const at = run.finishedAt || run.lastOutputAt || run.startedAt;
+      if (!at || new Date(at).getTime() < from) continue;
+      costs.push({
+        agentId: run.agentId,
+        at,
+        costCents: run.costCents || 0,
+        tokens: Math.round((run.inputTokens || 0) + (run.outputTokens || 0)),
+      });
+    }
+    return {
+      hours,
+      from: new Date(from).toISOString(),
+      to: new Date(now).toISOString(),
+      generatedAt: new Date(now).toISOString(),
+      runs,
+      handoffs: [],
+      costs,
+    };
+  }
+
+  async function getSnapshot() {
+    const runs = state.runs.map(publicRun).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const issues = state.issues.map(publicIssue);
+    const visible = agents.filter((a) => a.enabled !== false);
+    const events = runs.map((run) => ({
+      agentId: run.agentId,
+      agentName: agents.find((a) => a.id === run.agentId)?.name || null,
+      model: run.model,
+      inputTokens: run.inputTokens || 0,
+      outputTokens: run.outputTokens || 0,
+      tokens: (run.inputTokens || 0) + (run.outputTokens || 0),
+      costCents: run.costCents || 0,
+      at: run.finishedAt || run.lastOutputAt || run.startedAt || run.createdAt,
+      runId: run.id,
+    }));
+    const agentRows = visible.map((agent) => {
+      const mine = runs.filter((run) => run.agentId === agent.id);
+      const activeRun = mine.find((run) => ACTIVE.has(run.status));
+      const lastRun = mine[0] || null;
+      const currentIssue = (activeRun?.issueId && issues.find((i) => i.id === activeRun.issueId))
+        || issues.find((i) => i.assigneeAgentId === agent.id && ["in_progress", "in_review"].includes(i.status))
+        || issues.find((i) => i.assigneeAgentId === agent.id && ["todo", "backlog", "blocked"].includes(i.status))
+        || null;
+      const spend = mine.reduce((sum, run) => ({
+        input: sum.input + (run.inputTokens || 0),
+        output: sum.output + (run.outputTokens || 0),
+        cents: sum.cents + (run.costCents || 0),
+      }), { input: 0, output: 0, cents: 0 });
+      const rawStatus = agent.paused ? "paused" : "idle";
+      return {
+        id: agent.id,
+        name: agent.name,
+        role: agent.role || "agent",
+        title: agent.role || agent.cli,
+        icon: null,
+        status: activeRun && !agent.paused ? "running" : rawStatus,
+        rawStatus,
+        reportsTo: null,
+        capabilities: [agent.cli, agent.role].filter(Boolean).join(", "),
+        adapterType: "local:" + agent.cli,
+        model: agent.model || lastRun?.model || null,
+        cwd: activeRun?.worktreePath || agent.repoPath || null,
+        pauseReason: agent.pauseReason || null,
+        pausedAt: agent.pausedAt || null,
+        errorReason: !activeRun && lastRun?.status === "failed" ? lastRun.error : null,
+        lastHeartbeatAt: activeRun?.lastOutputAt || lastRun?.finishedAt || agent.updatedAt || null,
+        tokens: { input: Math.round(spend.input), output: Math.round(spend.output), cached: 0 },
+        costCents: Math.round(spend.cents),
+        budgetCents: agent.monthlyBudgetUsd != null ? Math.round(Number(agent.monthlyBudgetUsd) * 100) : null,
+        activeRunId: activeRun?.id || null,
+        activeRunStartedAt: activeRun?.startedAt || activeRun?.createdAt || null,
+        lastRunId: lastRun?.id || null,
+        lastRunStatus: lastRun?.status || null,
+        currentIssue: currentIssue ? { id: currentIssue.id, identifier: currentIssue.identifier, title: currentIssue.title, status: currentIssue.status, projectId: currentIssue.projectId } : null,
+        projectIds: ["proj-local"],
+        runsTotal: mine.length,
+        updatedAt: agent.updatedAt || null,
+        cli: agent.cli,
+        repoPath: agent.repoPath,
+        enabled: agent.enabled !== false,
+      };
+    });
+    const hints = {};
+    for (const agent of visible) {
+      if (agent.dailyBudgetUsd != null || agent.monthlyBudgetUsd != null) {
+        hints[agent.id] = { dailyUsd: agent.dailyBudgetUsd ?? null, monthlyUsd: agent.monthlyBudgetUsd ?? null };
+      }
+    }
+    const analytics = buildAnalytics(events, { dailyBudgetUsd: DAILY_BUDGET_USD });
+    for (const row of analytics.byAgent) {
+      row.name = agentRows.find((a) => a.id === row.agentId)?.name || row.name || row.agentId;
+    }
+    try { attachBudgets(agentRows, events, { hints }); } catch (e) { console.warn("local budgets: " + (e.message || e)); }
+    annotateStuck(runs, agentRows);
+    const activity = state.activity.map((row) => ({
+      id: row.id, actorType: row.actorType, actorId: row.actorId, action: row.action, entityType: row.entityType,
+      entityId: row.entityId, agentId: row.agentId, runId: row.runId, details: row.details, createdAt: row.createdAt,
+    }));
+    let handoffs = [];
+    try { handoffs = deriveHandoffs({ activity, issues, agents: agentRows, relations: [] }); } catch { handoffs = []; }
+    const approvals = state.approvals.filter((a) => a.status === "pending").map((a) => ({
+      id: a.id, type: a.type, status: a.status, agentId: a.agentId, payload: a.payload, createdAt: a.createdAt,
+    }));
+    const attention = buildAttention({ approvals, runs, issues, agents: agentRows });
+    const activeRuns = runs.filter((run) => ACTIVE.has(run.status)).length;
+    const dayAgo = Date.now() - 86400000;
+    const workspaces = [];
+    for (const agent of visible) {
+      if (!agent.repoPath || workspaces.some((row) => row.repoUrl === agent.repoPath)) continue;
+      workspaces.push({ id: "ws-" + slug(agent.id), name: agent.name, repoUrl: agent.repoPath, ref: agent.baseBranch || "HEAD" });
+    }
+    return {
+      mode: activeRuns > 0 ? "live" : "idle",
+      demo: false,
+      source: "local",
+      generatedAt: nowIso(),
+      paperclipUrl: null,
+      controlEnabled: true,
+      authRequired: Boolean(DASHBOARD_PASSWORD),
+      dailyBudgetUsd: analytics.dailyBudgetUsd,
+      company: { id: "local", name: "Local Runner", prefix: "LOCAL" },
+      projects: [{
+        id: "proj-local",
+        name: "Local",
+        description: "CLI agents on this machine.",
+        status: "active",
+        color: "#ff5500",
+        leadAgentId: agentRows[0]?.id || null,
+        pausedAt: null,
+        workspaces,
+      }],
+      agents: agentRows,
+      issues,
+      relations: [],
+      handoffs,
+      runs,
+      activity,
+      approvals,
+      attention,
+      analytics,
+      kpis: {
+        agents: agentRows.length,
+        running: agentRows.filter((a) => a.status === "running").length,
+        paused: agentRows.filter((a) => a.rawStatus === "paused").length,
+        errors: agentRows.filter((a) => a.rawStatus === "error" || a.errorReason).length,
+        activeRuns,
+        runs24h: runs.filter((run) => new Date(run.createdAt).getTime() > dayAgo).length,
+        issuesOpen: issues.filter((issue) => !["done", "cancelled"].includes(issue.status)).length,
+        issuesDone: issues.filter((issue) => issue.status === "done").length,
+        tokens: agentRows.reduce((sum, agent) => sum + agent.tokens.input + agent.tokens.output, 0),
+        costCents: agentRows.reduce((sum, agent) => sum + agent.costCents, 0),
+        pendingApprovals: approvals.length,
+      },
+    };
+  }
+
+  function isAvailable() {
+    if (SWARM_LOCAL_ENABLED) return true;
+    return agents.some((agent) => agent && agent.enabled !== false && agent.repoPath);
+  }
+
+  function getCapabilities() {
+    return {
+      control: true,
+      liveLogs: true,
+      worktrees: true,
+      pause: true,
+      steer: true,
+      approvals: true,
+      tasks: true,
+      cli: true,
+      budgets: true,
+    };
+  }
+
+  loadAgents();
+  loadState();
+
+  return createAdapter({
+    id: "local",
+    label: "Local CLI",
+    isAvailable,
+    getSnapshot,
+    getRunLog,
+    wakeAgent,
+    pauseAgent,
+    resumeAgent,
+    stopRun,
+    retryRun,
+    steerAgent,
+    createTask,
+    approve,
+    reject,
+    getCapabilities,
+    detectClis,
+    listAgents,
+    createAgent,
+    updateAgent,
+    deleteAgent,
+    getRunDiff,
+    getComments,
+    approveIssue,
+    peekRuns,
+    history,
+  });
+}

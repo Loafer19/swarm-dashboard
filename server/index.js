@@ -7,6 +7,7 @@ import { WebSocketServer } from "ws";
 import { PORT, POLL_MS, DASHBOARD_PASSWORD } from "./config.js";
 import { pool, PAPERCLIP_API_KEY } from "./adapters/paperclip.js";
 import { createDemoStore } from "./adapters/demo.js";
+import { initRegistry, getActiveAdapter } from "./adapters/registry.js";
 import { createTelegram } from "./adapters/telegram.js";
 import { createMemory } from "./store/memory.js";
 import { createRuntime } from "./store/runtime.js";
@@ -20,6 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const memory = createMemory();
 const demoStore = createDemoStore();
+initRegistry({ demoStore, memory });
 const runtime = createRuntime(memory, demoStore);
 const playbooks = createPlaybooks({ memory, refresh: (b) => runtime.refresh(b) });
 runtime.setPlaybooks(playbooks);
@@ -82,6 +84,6 @@ memory.telegram = createTelegram({
 });
 memory.telegram.start();
 
-server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", demo=" + !pool + ")"));
+server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", adapter=" + getActiveAdapter().id + ")"));
 runtime.refresh(false);
 playbooks.boot();

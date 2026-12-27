@@ -1,7 +1,8 @@
 // Live snapshot loop: Paperclip when a database is configured, sandbox otherwise.
 import crypto from "node:crypto";
 import { tickDemo, materializeDemo, demoLogs } from "../adapters/demo.js";
-import { pool, loadPaperclipState, fetchLogs, emptyState } from "../adapters/paperclip.js";
+import { loadPaperclipState, fetchLogs, emptyState } from "../adapters/paperclip.js";
+import { getActiveAdapter, adapterMeta } from "../adapters/registry.js";
 import { ACTIVE } from "./stuck.js";
 import { DASHBOARD_PASSWORD, DAILY_BUDGET_USD } from "../config.js";
 import { effectiveCompanyDailyBudget } from "./budgets.js";
@@ -32,11 +33,19 @@ export function createRuntime(memory, demoStore) {
     return s;
   }
 
+  function applyAdapter(s) {
+    if (!s) return s;
+    try { s.adapter = adapterMeta(); } catch { /* exposed once the registry is up */ }
+    return s;
+  }
+
   async function loadState() {
-    if (!pool) {
+    const adapter = getActiveAdapter();
+    if (adapter.id === "demo") {
       tickDemo(demoStore);
       return materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD });
     }
+    if (adapter.id === "local") return adapter.getSnapshot();
     return loadPaperclipState();
   }
 
@@ -80,8 +89,31 @@ export function createRuntime(memory, demoStore) {
     if (fresh.length) memory.sendAll({ type: "logs", logs: fresh });
   }
 
+  async function pushLocalLogs(adapter) {
+    const ids = watchedRunIds();
+    if (!ids.length) return;
+    const fresh = [];
+    const logCursors = memory.logCursors;
+    for (const id of ids) {
+      const known = logCursors.has(id);
+      const cur = logCursors.get(id);
+      const rows = await adapter.getRunLog(id, { sinceSeq: cur == null ? -1 : cur });
+      if (!known) {
+        logCursors.set(id, rows.reduce((max, row) => Math.max(max, row.seq), -1));
+        continue;
+      }
+      for (const row of rows) {
+        if (row.seq > (logCursors.get(id) ?? -1)) fresh.push(row);
+      }
+    }
+    for (const row of fresh) logCursors.set(row.runId, Math.max(logCursors.get(row.runId) ?? -1, row.seq));
+    if (fresh.length) memory.sendAll({ type: "logs", logs: fresh });
+  }
+
   async function pushLogs() {
-    if (!pool) { pushDemoLogs(); return; }
+    const adapter = getActiveAdapter();
+    if (adapter.id === "demo") { pushDemoLogs(); return; }
+    if (adapter.id === "local") { await pushLocalLogs(adapter); return; }
     const ids = watchedRunIds();
     if (!ids.length) return;
     const logCursors = memory.logCursors;
@@ -97,7 +129,7 @@ export function createRuntime(memory, demoStore) {
 
   async function refresh(broadcast = true) {
     try {
-      const s = applyPlaybookGates(applyCompanyBudget(await loadState()));
+      const s = applyAdapter(applyPlaybookGates(applyCompanyBudget(await loadState())));
       memory.lastError = null;
       const h = crypto.createHash("sha1").update(JSON.stringify({ ...s, generatedAt: 0 })).digest("hex");
       const changed = h !== memory.stateHash;
@@ -109,8 +141,9 @@ export function createRuntime(memory, demoStore) {
       if (enforcer) enforcer.check(memory.state).catch((e) => console.warn("budget enforce: " + (e.message || e)));
     } catch (e) {
       memory.lastError = String(e.message || e);
-      if (memory.state && memory.state.source === "paperclip") memory.state = { ...memory.state, dbError: memory.lastError };
+      if (memory.state && (memory.state.source === "paperclip" || memory.state.source === "local")) memory.state = { ...memory.state, dbError: memory.lastError, error: memory.lastError };
       else memory.state = { ...emptyState("error"), mode: "error", error: memory.lastError };
+      memory.state = applyAdapter(memory.state);
       if (broadcast) memory.sendAll({ type: "state", state: memory.state });
     }
   }

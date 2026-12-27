@@ -1,15 +1,47 @@
 // Wake, pause, stop, retry, approvals, issue create, and steer.
-import { pool, pc, uuid, optId } from "../adapters/paperclip.js";
+import { pc, uuid, optId } from "../adapters/paperclip.js";
 import { applyDemoControl, createDemoIssue, materializeDemo } from "../adapters/demo.js";
+import { getActiveAdapter } from "../adapters/registry.js";
 import { resolveTask } from "../store/tasks.js";
 import { ACTIVE } from "../store/stuck.js";
 import { DASHBOARD_PASSWORD, DAILY_BUDGET_USD } from "../config.js";
+
+async function localAction(adapter, req) {
+  const path = String(req.route?.path || req.path || "");
+  const id = req.params.id;
+  const body = req.body || {};
+  if (path.includes("/agents/") && (path.endsWith("/wake") || path.endsWith("/heartbeat"))) return adapter.wakeAgent(id, body);
+  if (path.includes("/agents/") && path.endsWith("/pause")) return adapter.pauseAgent(id);
+  if (path.includes("/agents/") && path.endsWith("/resume")) return adapter.resumeAgent(id);
+  if (path.includes("/runs/") && path.endsWith("/stop")) return adapter.stopRun(id);
+  if (path.includes("/runs/") && path.endsWith("/retry")) return adapter.retryRun(id);
+  if (path.includes("/approvals/") && path.endsWith("/approve")) return adapter.approve(id, body);
+  if (path.includes("/approvals/") && path.endsWith("/reject")) return adapter.reject(id, body);
+  if (path.includes("/issues/") && path.endsWith("/approve")) return adapter.approveIssue(id, body);
+  if (path.includes("/issues/") && path.endsWith("/steer")) {
+    const text = String(body.body || "").trim();
+    if (!text) { const e = new Error("Empty steer message"); e.status = 400; throw e; }
+    return adapter.steerAgent(body.agentId || null, text, { issueId: id });
+  }
+  const e = new Error("unknown control action");
+  e.status = 404;
+  throw e;
+}
 
 export function createControl({ memory, demoStore, refresh }) {
   const ctl = (fn) => async (req, res) => {
     const id = req.params.id;
     if (!id) return res.status(400).json({ ok: false, error: "bad id" });
-    if (!pool) {
+    const adapter = getActiveAdapter();
+    if (adapter.id === "local") {
+      try {
+        const out = await localAction(adapter, req);
+        res.json({ ok: true, result: out });
+        setTimeout(() => refresh(true), 40);
+      } catch (e) { res.status(e.status || 500).json({ ok: false, error: e.message }); }
+      return;
+    }
+    if (adapter.id !== "paperclip") {
       try {
         const out = applyDemoControl(demoStore, { route: req.route?.path || req.path, id, body: req.body || {} });
         res.json({ ok: true, result: out });
@@ -24,7 +56,8 @@ export function createControl({ memory, demoStore, refresh }) {
 
   async function executeTask(action, rawId) {
     if (!memory.state) await refresh(false);
-    const live = pool ? memory.state : materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD });
+    const adapter = getActiveAdapter();
+    const live = adapter.id === "demo" ? materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD }) : memory.state;
     const resolved = resolveTask(live, rawId);
     if (resolved.error) {
       const e = new Error(resolved.error);
@@ -38,13 +71,15 @@ export function createControl({ memory, demoStore, refresh }) {
         e.status = 409;
         throw e;
       }
-      if (!pool) return applyDemoControl(demoStore, { route: "/api/control/runs/" + run.id + "/stop", id: run.id, body: {} });
+      if (adapter.id === "local") return adapter.stopRun(run.id);
+      if (adapter.id !== "paperclip") return applyDemoControl(demoStore, { route: "/api/control/runs/" + run.id + "/stop", id: run.id, body: {} });
       if (!uuid(run.id)) { const e = new Error("bad id"); e.status = 400; throw e; }
       return pc("POST", "/heartbeat-runs/" + run.id + "/cancel", {});
     }
     if (action === "retry") {
       if (!run.agentId) { const e = new Error("run has no agent"); e.status = 404; throw e; }
-      if (!pool) return applyDemoControl(demoStore, { route: "/api/control/runs/" + run.id + "/retry", id: run.id, body: {} });
+      if (adapter.id === "local") return adapter.retryRun(run.id);
+      if (adapter.id !== "paperclip") return applyDemoControl(demoStore, { route: "/api/control/runs/" + run.id + "/retry", id: run.id, body: {} });
       if (!uuid(run.agentId)) { const e = new Error("bad agent id"); e.status = 400; throw e; }
       return pc("POST", "/agents/" + run.agentId + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: retry" });
     }
@@ -58,7 +93,7 @@ export function createControl({ memory, demoStore, refresh }) {
       try {
         const out = await executeTask(action, req.params.id);
         res.json({ ok: true, result: out });
-        setTimeout(() => refresh(true), pool ? 400 : 40);
+        setTimeout(() => refresh(true), getActiveAdapter().id === "paperclip" ? 400 : 40);
       } catch (e) {
         res.status(e.status || 500).json({ ok: false, error: e.message });
       }
@@ -70,7 +105,15 @@ export function createControl({ memory, demoStore, refresh }) {
     if (action === "new") {
       const title = String((arg && typeof arg === "object" ? arg.title : arg) || "").trim();
       if (!title) { const e = new Error("title required"); e.status = 400; throw e; }
-      if (!pool) {
+      const active = getActiveAdapter();
+      if (active.id === "local") {
+        const description = arg && typeof arg === "object" ? String(arg.description || "") : "";
+        const assigneeAgentId = arg && typeof arg === "object" && arg.assigneeAgentId ? String(arg.assigneeAgentId) : null;
+        const issue = await active.createTask({ title, description, priority: "medium", status: "todo", assigneeAgentId });
+        setTimeout(() => refresh(true), 40);
+        return { summary: (issue.identifier || issue.id) + " " + title, issue };
+      }
+      if (active.id !== "paperclip") {
         const description = arg && typeof arg === "object" ? String(arg.description || "") : "";
         const assigneeAgentId = arg && typeof arg === "object" && arg.assigneeAgentId ? String(arg.assigneeAgentId) : null;
         const issue = createDemoIssue(demoStore, { title, description, priority: "medium", status: "todo", assigneeAgentId });
@@ -88,7 +131,13 @@ export function createControl({ memory, demoStore, refresh }) {
       return { summary: (created.identifier || created.id || "issue") + " " + title, issue: created };
     }
     if (action === "approve") {
-      if (!pool) {
+      const active = getActiveAdapter();
+      if (active.id === "local") {
+        await active.approve(String(arg), {});
+        setTimeout(() => refresh(true), 40);
+        return { summary: "approved " + arg };
+      }
+      if (active.id !== "paperclip") {
         applyDemoControl(demoStore, { route: "/api/control/approvals/" + arg + "/approve", id: String(arg), body: {} });
         setTimeout(() => refresh(true), 40);
         return { summary: "approved " + arg };
@@ -99,7 +148,13 @@ export function createControl({ memory, demoStore, refresh }) {
       return { summary: "approved " + arg };
     }
     if (action === "reject") {
-      if (!pool) {
+      const active = getActiveAdapter();
+      if (active.id === "local") {
+        await active.reject(String(arg), {});
+        setTimeout(() => refresh(true), 40);
+        return { summary: "rejected " + arg };
+      }
+      if (active.id !== "paperclip") {
         applyDemoControl(demoStore, { route: "/api/control/approvals/" + arg + "/reject", id: String(arg), body: {} });
         setTimeout(() => refresh(true), 40);
         return { summary: "rejected " + arg };
@@ -111,22 +166,25 @@ export function createControl({ memory, demoStore, refresh }) {
     }
     if (action === "wake" || action === "agent-stop" || action === "agent-retry") {
       if (!memory.state) await refresh(false);
-      const live = pool ? memory.state : materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD });
+      const active = getActiveAdapter();
+      const live = active.id === "demo" ? materializeDemo(demoStore, { authRequired: Boolean(DASHBOARD_PASSWORD), dailyBudgetUsd: DAILY_BUDGET_USD }) : memory.state;
       const agent = (live?.agents || []).find((a) => a.id === arg);
       if (!agent) { const e = new Error("agent not found"); e.status = 404; throw e; }
       if (action === "agent-stop") {
         if (!agent.activeRunId) { const e = new Error(agent.name + " has no active run"); e.status = 409; throw e; }
-        if (!pool) applyDemoControl(demoStore, { route: "/api/control/runs/" + agent.activeRunId + "/stop", id: agent.activeRunId, body: {} });
+        if (active.id === "local") await active.stopRun(agent.activeRunId);
+        else if (active.id !== "paperclip") applyDemoControl(demoStore, { route: "/api/control/runs/" + agent.activeRunId + "/stop", id: agent.activeRunId, body: {} });
         else await pc("POST", "/heartbeat-runs/" + agent.activeRunId + "/cancel", {});
-        setTimeout(() => refresh(true), pool ? 400 : 40);
+        setTimeout(() => refresh(true), active.id === "paperclip" ? 400 : 40);
         return { summary: "stopped " + agent.name, agentId: agent.id };
       }
-      if (!pool) applyDemoControl(demoStore, { route: "/api/control/agents/" + agent.id + "/wake", id: agent.id, body: {} });
+      if (active.id === "local") await active.wakeAgent(agent.id, action === "agent-retry" ? { forceNew: true, source: "retry" } : {});
+      else if (active.id !== "paperclip") applyDemoControl(demoStore, { route: "/api/control/agents/" + agent.id + "/wake", id: agent.id, body: {} });
       else {
         if (!uuid(agent.id)) { const e = new Error("bad agent id"); e.status = 400; throw e; }
         await pc("POST", "/agents/" + agent.id + "/wakeup", { source: "on_demand", triggerDetail: "manual", reason: "Swarm dashboard: Telegram " + action });
       }
-      setTimeout(() => refresh(true), pool ? 400 : 40);
+      setTimeout(() => refresh(true), active.id === "paperclip" ? 400 : 40);
       return { summary: (action === "wake" ? "woke " : "retried ") + agent.name, agentId: agent.id };
     }
     if (action === "steer") {
@@ -149,7 +207,7 @@ export function createControl({ memory, demoStore, refresh }) {
       return { summary: "steered " + issueId, issueId, agentId };
     }
     const out = await executeTask(action, arg);
-    setTimeout(() => refresh(true), pool ? 400 : 40);
+    setTimeout(() => refresh(true), getActiveAdapter().id === "paperclip" ? 400 : 40);
     return { summary: (out?.issueIdentifier || out?.runId || out?.agentId || action) + " " + (out?.status || "ok") };
   }
 
@@ -180,7 +238,18 @@ export function createControl({ memory, demoStore, refresh }) {
         if (!prios.includes(priority)) return res.status(400).json({ ok: false, error: "bad priority" });
         if (!statuses.includes(status)) return res.status(400).json({ ok: false, error: "bad status" });
         const wake = Boolean(req.body?.wake);
-        if (!pool) {
+        const active = getActiveAdapter();
+        if (active.id === "local") {
+          const issue = await active.createTask({
+            title, description, priority, status, wake,
+            projectId: req.body?.projectId || null,
+            assigneeAgentId: req.body?.assigneeAgentId || null,
+          });
+          res.json({ ok: true, result: issue });
+          setTimeout(() => refresh(true), 40);
+          return;
+        }
+        if (active.id !== "paperclip") {
           const issue = createDemoIssue(demoStore, {
             title, description, priority, status, wake,
             projectId: optId(req.body?.projectId, "projectId", { demo: true }),

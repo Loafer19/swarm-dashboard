@@ -410,7 +410,7 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
           <div className="flex items-center gap-2 flex-wrap">
             <span className="mono text-[10px] tracking-[0.2em] text-accent">{active ? "ACTIVE PIPELINE" : "RUN"}</span>
             <StatusPill status={run.status} />
-            <span className="mono text-[10px] text-white/50">{run.mode === "demo" ? "sandbox simulation" : "Paperclip live"}</span>
+            <span className="mono text-[10px] text-white/50">{run.mode === "demo" ? "sandbox simulation" : run.mode === "local" ? "local CLI" : "Paperclip live"}</span>
           </div>
           <div className="pb-run-title truncate" title={run.task}><span className="text-white/60">{run.playbookName}</span> · {run.task}</div>
         </div>
@@ -577,7 +577,7 @@ export default function PlaybooksView({ state, container, initialRunId = null })
         <div className="pb-top">
           <div className="min-w-0">
             <h2 className="pb-h2"><Workflow size={16} strokeWidth={1.75} /> Playbooks</h2>
-            <div className="mono text-[11px] text-white/55">Agent chains with budget caps, approve gates, and per-step time / token / cost breakdown{mode ? " · " + (mode === "demo" ? "sandbox simulation" : "Paperclip live") : ""}</div>
+            <div className="mono text-[11px] text-white/55">Agent chains with budget caps, approve gates, and per-step time / token / cost breakdown{mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip live") : ""}</div>
           </div>
           <Button variant="primary" size="md" onClick={() => setEditor({ initial: null })} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
         </div>

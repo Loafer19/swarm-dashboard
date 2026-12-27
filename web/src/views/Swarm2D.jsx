@@ -263,7 +263,7 @@ export default function Swarm2D({ state, setSelected, sceneMode, setSceneMode, s
         </svg>
       </div>
       <div className="graph-hint">
-        {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">swarm idle — live Paperclip topology</div>}
+        {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">{state.adapter?.id === "local" ? "swarm idle — local CLI runner" : state.adapter?.id === "demo" ? "swarm idle — demo sandbox" : "swarm idle — live Paperclip topology"}</div>}
         <div className="glass graph-chip px-3 py-2 mono text-[10px] text-white/60" title={"2D · no WebGL · drag to pan · scroll to zoom · click a node" + (heatmap ? " · heatmap on" : "") + (state.projects.length === 1 ? " · " + state.projects[0].name : "")}>
           2D · no WebGL · drag to pan · scroll to zoom · click a node
           {heatmap ? " · heatmap on" : ""}

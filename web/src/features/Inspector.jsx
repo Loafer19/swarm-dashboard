@@ -1,10 +1,45 @@
 import React, { useEffect, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
+import { localRunDiff } from "../api.js";
 import { Input } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
 import { BudgetBars } from "./BudgetBars.jsx";
+
+function WorktreeCard({ run, live }) {
+  const diff = live?.diffSummary || run?.diffSummary || null;
+  const branch = live?.branch || run?.branch || diff?.branch || null;
+  const worktreePath = live?.worktreePath || run?.worktreePath || diff?.worktreePath || null;
+  const note = live?.note || run?.note || diff?.note || null;
+  if (!branch && !worktreePath && !diff) return null;
+  const files = Array.isArray(diff?.changedFiles) ? diff.changedFiles : [];
+  const insertions = Number(diff?.insertions || 0);
+  const deletions = Number(diff?.deletions || 0);
+  return (
+    <div className="wt-card glass px-3 py-2">
+      <div className="mono text-[10px] uppercase tracking-widest text-white/40">Worktree &amp; diff</div>
+      <div className="wt-meta">
+        {branch && <span className="adapter-badge" title={branch}>{branch}</span>}
+        <span className="mono text-[11px] text-white/70">{files.length} {files.length === 1 ? "file" : "files"}</span>
+        <span className="mono text-[11px]"><span className="wt-add">+{insertions}</span> <span className="text-white/30">/</span> <span className="wt-del">-{deletions}</span></span>
+      </div>
+      {worktreePath && <div className="mono text-[10px] text-white/45 break-all" title={worktreePath}>{worktreePath}</div>}
+      {note && <div className="text-[11px] text-white/50">{note}</div>}
+      {(files.length > 0 || diff?.diffStat) && (
+        <details className="tech-details">
+          <summary className="mono text-[10px] text-white/55">Changed files</summary>
+          {files.length > 0 && (
+            <ul className="wt-files">
+              {files.map((file) => <li key={file} className="mono text-[10px] text-white/70 truncate" title={file}>{file}</li>)}
+            </ul>
+          )}
+          {diff?.diffStat && <pre className="wt-stat">{diff.diffStat}</pre>}
+        </details>
+      )}
+    </div>
+  );
+}
 
 export default function Inspector({ state, logs, selected, setSelected, onClose, loadLogs, onOpenAnalytics }) {
   const { busy, msg, run } = useAction();
@@ -33,6 +68,20 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
   const agentRuns = agent ? state.runs.filter((r) => r.agentId === agent.id) : state.runs.filter((r) => r.issueId === issue?.id);
   const agentIssues = agent ? state.issues.filter((i) => i.assigneeAgentId === agent.id).slice(0, 12) : [];
   const assignee = issue?.assigneeAgentId ? state.agents.find((a) => a.id === issue.assigneeAgentId) : null;
+  const diffRun = focusRun
+    || (agent ? state.runs.find((r) => r.id === (agent.activeRunId || agent.lastRunId)) : null)
+    || (issue ? state.runs.find((r) => r.issueId === issue.id && (r.branch || r.worktreePath || r.diffSummary)) : null)
+    || null;
+  const [diffLive, setDiffLive] = useState(null);
+  useEffect(() => {
+    if (!diffRun) { setDiffLive(null); return; }
+    const localBoard = state?.source === "local" || state?.adapter?.id === "local";
+    if (!localBoard && !diffRun.branch && !diffRun.worktreePath && !diffRun.diffSummary) { setDiffLive(null); return; }
+    if (!localBoard) { setDiffLive(null); return; }
+    let cancelled = false;
+    localRunDiff(diffRun.id).then((row) => { if (!cancelled) setDiffLive(row); }).catch(() => { if (!cancelled) setDiffLive(null); });
+    return () => { cancelled = true; };
+  }, [diffRun?.id, diffRun?.status, state?.source, state?.adapter?.id, state?.generatedAt]);
 
   const sendSteer = async () => {
     if (!issueId || !steer.trim()) return;
@@ -169,6 +218,8 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
             </div>
           </>
         )}
+
+        {diffRun && <WorktreeCard run={diffRun} live={diffLive} />}
 
         <div>
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Runs</div>

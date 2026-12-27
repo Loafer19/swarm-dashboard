@@ -351,6 +351,7 @@ export default function App() {
 
   const k = view?.kpis;
   const modeLabel = !state ? "…" : state.mode === "live" ? "LIVE" : state.mode === "idle" ? "IDLE" : state.mode === "demo" ? "DEMO" : "ERROR";
+  const dataHint = !state?.adapter || state.adapter.id === "paperclip" ? "Paperclip data mode" : state.adapter.label;
   const modeColor = state?.mode === "live" || state?.mode === "demo" ? "#ff5500" : state?.mode === "idle" ? "#3ddc97" : state?.mode === "error" ? "#ff3b5c" : "#f5c542";
 
   const approvalsN = (attention.approvals || []).length;
@@ -429,7 +430,7 @@ export default function App() {
                   {notifyOn ? <Bell size={16} strokeWidth={1.75} /> : <BellOff size={16} strokeWidth={1.75} />}
                 </button>
               </Hint>
-              <Hint content="Paperclip data mode">
+              <Hint content={dataHint}>
                 <span className="inline-flex h-control glass mono text-[11px]">
                   <Activity size={14} strokeWidth={1.75} style={{ color: modeColor }} />
                   {modeLabel}
@@ -467,7 +468,7 @@ export default function App() {
                 <span className="hidden lg:inline">{notifyOn ? "Alerts on" : "Alerts"}</span>
               </button>
             </Hint>
-            <Hint content="Paperclip data mode">
+            <Hint content={dataHint}>
               <span className="inline-flex h-control glass mono text-[11px]">
                 <span className={"w-1.5 h-1.5 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
                 {modeLabel}

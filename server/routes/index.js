@@ -7,12 +7,14 @@ import { mountDemo } from "./demo.js";
 import { mountTelegramWebhook, mountTelegramApi } from "./telegram.js";
 import { mountPlaybooks } from "./playbooks.js";
 import { mountPlugins } from "./plugins.js";
+import { mountLocal } from "./local.js";
 
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks }) {
   mountAuth(app, memory);
   mountTelegramWebhook(app, memory);
   app.use("/api", (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: "auth_required" })));
   mountRead(app, { memory, demoStore, runtime });
+  mountLocal(app);
   control.mount(app);
   mountBudgets(app, { memory, refresh: (broadcast) => runtime.refresh(broadcast) });
   mountPlugins(app);
