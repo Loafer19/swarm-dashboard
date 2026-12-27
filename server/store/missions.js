@@ -46,7 +46,7 @@ function resolveSupervisorMode(m) {
 
 function runTokens(r) {
   if (!r) return 0;
-  const split = Number(r.inputTokens || 0) + Number(r.outputTokens || 0);
+  const split = Number(r.inputTokens || 0) + Number(r.cachedInputTokens || 0) + Number(r.outputTokens || 0);
   const direct = r.tokens != null ? Number(r.tokens) : 0;
   return Math.max(0, Math.round(Math.max(Number.isFinite(direct) ? direct : 0, split)));
 }
@@ -592,6 +592,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "",
       injected || blackboardText(m),
       "",
+      ...(m.adapterMode === "local" && w.role === "coder" ? [
+        "",
+        "Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it with `gh pr create`.",
+      ] : []),
       "---",
       "Mission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.",
     ].join("\n").slice(0, 8000);
@@ -1231,6 +1235,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       source: "mission",
       modelTier: w.modelTier || null,
       model: w.model || null,
+      reuseWorktreePath: w.worktreePath || null,
+      reuseBranch: w.branch || null,
     });
     if (w.issueId && w.issueId !== created?.id) {
       w.issueIds = pushUnique(w.issueIds, w.issueId);
@@ -1818,12 +1824,26 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           if (issueId && typeof adapter.getComments === "function") {
             try { comments = agentCommentText(adapter.getComments(issueId), { since: run?.startedAt || item?.startedAt }); } catch { comments = ""; }
           }
+          let streamText = "";
           let logs = "";
           if (runId) {
             const rows = await adapter.getRunLog(runId, { sinceSeq: -1 });
+            const extracted = [];
+            for (const row of rows || []) {
+              const p = row?.payload;
+              if (p && typeof p === "object") {
+                if (p.type === "result" && typeof p.result === "string" && p.result.trim()) {
+                  extracted.push(p.result.trim());
+                } else if (p.type === "assistant" && Array.isArray(p.message?.content)) {
+                  const t = p.message.content.filter((c) => c?.type === "text" && c.text).map((c) => c.text.trim()).join("\n");
+                  if (t) extracted.push(t);
+                }
+              }
+            }
+            if (extracted.length) streamText = extracted.slice(-3).join("\n\n").slice(-12000);
             logs = meaningfulLogText(rows, { dropStderr: false });
           }
-          return pickOutput(direct, comments, logs);
+          return pickOutput(direct, streamText, comments, logs);
         }
         const direct = runResultText(run);
         let dbText = "";
