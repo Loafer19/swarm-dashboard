@@ -281,10 +281,90 @@ export async function loadPaperclipState() {
   };
 }
 
+// Keys the activity parser understands. Anything else on a run event stays out of the
+// websocket payload so tool stdout cannot bloat the live stream.
+const PAYLOAD_KEYS = new Set([
+  "tool", "toolName", "tool_name", "name", "command", "cmd", "argv", "status", "outcome", "state", "error", "ok",
+  "path", "file", "filePath", "file_path", "filepath", "target_file", "targetFile", "files", "paths",
+  "action", "op", "kind", "operation", "input", "args", "arguments", "parameters", "toolInput", "tool_input",
+  "commit", "sha", "pr", "pullRequest", "pull_request", "url", "urls", "href", "html_url", "htmlUrl", "link", "links",
+  "usage", "tokens", "inputTokens", "outputTokens", "input_tokens", "output_tokens",
+  "cachedInputTokens", "cache_read_input_tokens", "costCents", "cost_cents", "costUsd", "cost_usd", "cost",
+  "total_cost_usd", "totalCostUsd", "prpEvent", "payload", "span", "summary", "title", "subject", "message",
+  "result", "output", "toolCallId", "tool_call_id", "toolUseId", "tool_use_id", "tool_id", "callId", "call_id",
+  "id", "executionId", "exitCode", "exit_code", "is_error", "isError", "content", "type", "subtype",
+  "semantic_tool", "query", "number", "commits", "sessionID", "sessionId",
+]);
+
+function slimPayload(value) {
+  try {
+    let nodes = 0;
+    const walk = (v, depth) => {
+      if (v == null || nodes >= 80) return undefined;
+      nodes += 1;
+      if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+      if (typeof v === "boolean") return v;
+      if (typeof v === "string") {
+        const s = v.length > 360 ? v.slice(0, 360) : v;
+        return s.length ? s : undefined;
+      }
+      if (depth >= 5) return undefined;
+      if (Array.isArray(v)) {
+        const out = [];
+        for (const item of v.slice(0, 16)) {
+          const next = walk(item, depth + 1);
+          if (next !== undefined) out.push(next);
+        }
+        return out.length ? out : undefined;
+      }
+      if (typeof v !== "object") return undefined;
+      const out = {};
+      for (const [key, val] of Object.entries(v)) {
+        if (!PAYLOAD_KEYS.has(key)) continue;
+        const next = walk(val, depth + 1);
+        if (next !== undefined) out[key] = next;
+      }
+      return Object.keys(out).length ? out : undefined;
+    };
+    return walk(value, 0);
+  } catch {
+    return undefined;
+  }
+}
+
+function coercePayload(payload) {
+  if (payload == null) return undefined;
+  let value = payload;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return undefined;
+    try { value = JSON.parse(trimmed); } catch { return undefined; }
+  }
+  if (!value || typeof value !== "object") return undefined;
+  return slimPayload(value);
+}
+
 export function mapLog(r) {
   let msg = r.message;
-  if (!msg && r.payload) msg = typeof r.payload === "string" ? r.payload : JSON.stringify(r.payload);
-  return { runId: r.run_id, agentId: r.agent_id, seq: Number(r.seq), type: r.event_type, stream: r.stream, level: r.level, message: msg || "", at: iso(r.created_at) };
+  if (!msg && r.payload) {
+    try { msg = typeof r.payload === "string" ? r.payload : JSON.stringify(r.payload); } catch { msg = ""; }
+  }
+  if (typeof msg !== "string") {
+    try { msg = msg == null ? "" : JSON.stringify(msg); } catch { msg = ""; }
+  }
+  const row = {
+    runId: r.run_id,
+    agentId: r.agent_id,
+    seq: Number(r.seq),
+    type: r.event_type,
+    stream: r.stream,
+    level: r.level,
+    message: msg || "",
+    at: iso(r.created_at),
+  };
+  const payload = coercePayload(r.payload);
+  if (payload) row.payload = payload;
+  return row;
 }
 
 export async function fetchLogs(runIds, sinceSeqByRun = {}) {

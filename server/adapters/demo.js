@@ -33,51 +33,199 @@ function must(list, id, label) {
 
 function iso(ms) { return new Date(ms).toISOString(); }
 
-const TOOLS = [
-  ["read_file", "src/relay/digest.md"],
-  ["search", "stakeholder questions"],
-  ["read_file", "notes/harbor-citations.md"],
-  ["edit", "src/export.ts"],
-  ["bash", "npm test -- --run exporter"],
-  ["grep", "TODO|FIXME"],
-  ["write_file", "fixtures/tokens.json"],
-  ["bash", "git diff --stat"],
-];
+function slug(run) {
+  return String(run.issueIdentifier || run.id || "task").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "task";
+}
+
+function shaOf(run, seq) {
+  let h = 2166136261;
+  const s = String(run.id || "run") + ":" + seq;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  const a = (h >>> 0).toString(16).padStart(8, "0");
+  const b = (Math.imul(h ^ (seq + 1), 16777619) >>> 0).toString(16).padStart(8, "0");
+  return (a + b).slice(0, 12);
+}
+
+function harbor(path) {
+  return "https://github.com/fable-swarm/harbor/" + path;
+}
+
+// One cycle is a realistic heartbeat: read, edit, create, a command, a commit, a PR, then usage.
+// Some steps carry tokens without a USD cost so the console can show a graceful "—".
+function makeStep(run, seq) {
+  const id = slug(run);
+  const kind = seq % 8;
+  const base = { level: "info", stream: "stdout" };
+  if (kind === 0) {
+    const label = (run.issueIdentifier || "task") + (run.issueTitle ? " " + run.issueTitle : "");
+    return {
+      ...base,
+      type: "step",
+      message: "step " + ((seq % 8) + 1) + "/8 · " + label,
+      payload: { tool: "plan", status: "ok", summary: run.issueTitle || "open the brief" },
+    };
+  }
+  if (kind === 1) {
+    const path = "notes/" + id + "-brief.md";
+    return {
+      ...base,
+      type: "tool.execution.completed",
+      message: "read_file " + path,
+      payload: {
+        toolName: "read_file",
+        status: "completed",
+        files: [{ path, action: "read" }],
+        usage: { inputTokens: 820, outputTokens: 120, costCents: 6 },
+      },
+    };
+  }
+  if (kind === 2) {
+    const path = "src/" + id + "/export.ts";
+    return {
+      ...base,
+      type: "tool",
+      message: "edit " + path,
+      payload: {
+        tool: "edit",
+        status: "ok",
+        files: [{ path, action: "edited" }],
+        usage: { inputTokens: 1400, outputTokens: 360 },
+      },
+    };
+  }
+  if (kind === 3) {
+    const path = "fixtures/" + id + "-tokens.json";
+    return {
+      ...base,
+      type: "tool",
+      message: "write_file " + path,
+      payload: {
+        tool: "write_file",
+        status: "ok",
+        files: [{ path, action: "created" }],
+        usage: { inputTokens: 300, outputTokens: 90, costCents: 4 },
+      },
+    };
+  }
+  if (kind === 4) {
+    const command = "npm test -- --run " + id;
+    return {
+      ...base,
+      type: "tool.execution.started",
+      message: "bash " + command,
+      payload: {
+        toolName: "bash",
+        toolCallId: String(run.id || "run") + ":bash:" + seq,
+        status: "started",
+        command,
+        usage: { inputTokens: 90, outputTokens: 40, costCents: 2 },
+      },
+    };
+  }
+  if (kind === 5) {
+    const sha = shaOf(run, seq);
+    const url = harbor("commit/" + sha);
+    const subject = "export " + (run.issueIdentifier || "tokens");
+    return {
+      ...base,
+      type: "tool",
+      message: "[main " + sha + "] " + subject + "\n" + url,
+      payload: {
+        tool: "git",
+        status: "ok",
+        command: 'git commit -m "' + subject + '"',
+        commit: { sha, url, subject },
+      },
+    };
+  }
+  if (kind === 6) {
+    const n = 40 + (seq % 17);
+    const url = harbor("pull/" + n);
+    const title = (run.issueIdentifier || "Harbor") + " export";
+    return {
+      ...base,
+      type: "tool",
+      message: "opened " + url,
+      payload: {
+        tool: "gh",
+        status: "ok",
+        pr: { number: n, url, title },
+        usage: { inputTokens: 210, outputTokens: 64, costCents: 3 },
+      },
+    };
+  }
+  return {
+    ...base,
+    type: "item.completed",
+    message: "usage · see https://fable-swarm.example/runs/" + encodeURIComponent(String(run.id || "demo")),
+    payload: {
+      prpEvent: {
+        payload: { kind: "usage", inputTokens: 500, outputTokens: 110, costUsd: 0.05 },
+      },
+    },
+  };
+}
+
+function failedStep(run) {
+  const command = "npm test -- --run " + slug(run);
+  return {
+    type: "tool",
+    level: "error",
+    stream: "stderr",
+    message: (run.error || "run failed") + "\nbash " + command,
+    payload: { tool: "bash", status: "failed", command, exitCode: 1 },
+  };
+}
+
+function runningStep(run, seq) {
+  const command = "npm test -- --run " + slug(run);
+  return {
+    type: "tool.execution.started",
+    level: "info",
+    stream: "stdout",
+    message: "bash " + command,
+    payload: {
+      toolName: "bash",
+      toolCallId: String(run.id || "run") + ":live:" + seq,
+      status: "started",
+      command,
+      usage: { inputTokens: 180, outputTokens: 24 },
+    },
+  };
+}
 
 function lineFor(run, seq, last) {
-  const step = (seq % 7) + 1;
-  const tool = TOOLS[seq % TOOLS.length];
-  if (last && run.status === "failed") {
-    return { type: "log", level: "error", stream: "stderr", message: run.error || "run failed" };
+  if (last && run.status === "failed") return failedStep(run);
+  if (last && ACTIVE.has(run.status)) return runningStep(run, seq);
+  const step = makeStep(run, seq);
+  if (!last && seq > 0 && seq % 11 === 0 && step.type !== "step") {
+    return { ...step, level: "warn", stream: "stderr", message: "warn · " + step.message };
   }
-  if (seq % 6 === 0) {
-    return { type: "step", level: "info", stream: "stdout", message: "step " + step + "/7 · " + (run.issueIdentifier || "task") + (run.issueTitle ? " " + run.issueTitle : "") };
-  }
-  if (seq % 11 === 0) {
-    return { type: "tool", level: "warn", stream: "stderr", message: "warn · " + tool[0] + " slow · " + tool[1] };
-  }
-  return { type: "tool", level: "info", stream: "stdout", message: tool[0] + " " + tool[1] };
+  return step;
 }
 
 function pushLog(store, run, spec, at) {
   const list = store.liveLogs[run.id] || (store.liveLogs[run.id] = []);
-  list.push({
+  const prev = list.length ? list[list.length - 1].seq : -1;
+  const row = {
     runId: run.id,
     agentId: run.agentId,
-    seq: list.length,
+    seq: prev + 1,
     type: spec.type,
     stream: spec.stream,
     level: spec.level,
     message: spec.message,
     at,
-  });
+  };
+  if (spec.payload && typeof spec.payload === "object") row.payload = spec.payload;
+  list.push(row);
   if (list.length > 200) list.splice(0, list.length - 160);
 }
 
 function seedDemoLogs(store) {
   store.liveLogs = {};
   for (const run of store.runs) {
-    const n = run.status === "failed" ? 8 : 6;
+    const n = 8;
     const t0 = new Date(run.startedAt || run.createdAt).getTime();
     const t1 = new Date(run._stuck ? (run.lastOutputAt || run.startedAt) : (run.finishedAt || run.lastOutputAt || Date.now())).getTime();
     for (let i = 0; i < n; i++) pushLog(store, run, lineFor(run, i, i === n - 1), new Date(t0 + ((Math.max(t0, t1) - t0) * i) / Math.max(1, n - 1)).toISOString());
@@ -87,7 +235,11 @@ function seedDemoLogs(store) {
 
 function appendDemoLog(store, run) {
   const list = store.liveLogs[run.id] || [];
-  pushLog(store, run, lineFor(run, list.length, false), new Date().toISOString());
+  const spec = lineFor(run, list.reduce((m, row) => Math.max(m, row.seq), -1) + 1, false);
+  if (ACTIVE.has(run.status) && spec.payload && spec.payload.status !== "failed" && spec.level !== "error") {
+    spec.payload = { ...spec.payload, status: "running" };
+  }
+  pushLog(store, run, spec, new Date().toISOString());
 }
 
 const HANDOFF_SCRIPT = [
@@ -187,44 +339,6 @@ function seedOneLog(store, run) {
   pushLog(store, run, lineFor(run, 0, false), new Date().toISOString());
   run._logAt = Date.now();
 }
-
-const LOG_LINES = {
-  running: [
-    "session opened",
-    "loaded issue brief",
-    "scanning workspace",
-    "drafting a plan",
-    "editing files",
-    "running local checks",
-    "streaming tokens",
-    "still working",
-  ],
-  succeeded: [
-    "session opened",
-    "loaded issue brief",
-    "scanning workspace",
-    "drafting a plan",
-    "editing files",
-    "checks passed",
-    "run finished cleanly",
-  ],
-  failed: [
-    "session opened",
-    "loaded issue brief",
-    "scanning workspace",
-    "drafting a plan",
-    "running local checks",
-    "checker returned non-zero",
-    "run failed",
-  ],
-  cancelled: [
-    "session opened",
-    "loaded issue brief",
-    "cancel requested by the board",
-    "run cancelled",
-  ],
-  queued: ["queued by the scheduler", "waiting for a free slot"],
-};
 
 function makeIssue(n, projectId, title, status, priority, assigneeAgentId, parentN, description) {
   const now = Date.now();
@@ -846,18 +960,20 @@ export function demoLogs(store, runIds) {
       out.push(...live);
       continue;
     }
-    const lines = LOG_LINES[run.status] || LOG_LINES.succeeded;
+    const n = 8;
     const t0 = new Date(run.startedAt || run.createdAt).getTime();
     const t1 = new Date(run.finishedAt || run.lastOutputAt || Date.now()).getTime();
     const span = Math.max(1, t1 - t0);
-    lines.forEach((message, i) => {
-      const err = /fail|non-zero|warn/i.test(message);
-      out.push({
-        runId: run.id, agentId: run.agentId, seq: i, type: /step/.test(message) ? "step" : "log",
-        stream: err ? "stderr" : "stdout", level: /fail|non-zero/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "info",
-        message, at: new Date(t0 + (span * i) / Math.max(1, lines.length - 1)).toISOString(),
-      });
-    });
+    for (let i = 0; i < n; i++) {
+      const spec = lineFor(run, i, i === n - 1);
+      const row = {
+        runId: run.id, agentId: run.agentId, seq: i, type: spec.type,
+        stream: spec.stream, level: spec.level, message: spec.message,
+        at: new Date(t0 + (span * i) / Math.max(1, n - 1)).toISOString(),
+      };
+      if (spec.payload && typeof spec.payload === "object") row.payload = spec.payload;
+      out.push(row);
+    }
   }
   out.sort((a, b) => new Date(a.at) - new Date(b.at) || a.seq - b.seq);
   return out;
