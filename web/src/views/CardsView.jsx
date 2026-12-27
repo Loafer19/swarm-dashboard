@@ -169,7 +169,7 @@ export default function CardsView({ state, setSelected }) {
                     <div className="text-[11px] text-white/40 line-clamp-2">{p.description}</div>
                     {p.workspaces?.map((w) => <div key={w.id} className="mono text-[10.5px] text-accent/80 truncate">{w.repoUrl} {w.ref ? "@" + w.ref : ""}</div>)}
                   </div>
-                  <div className="mono text-[11px] text-white/50 shrink-0">{iss.filter((i) => !["done", "cancelled"].includes(i.status)).length} open · {iss.filter((i) => i.status === "done").length} done</div>
+                  <div className="mono text-[11px] text-white/50 shrink-0">{iss.filter((i) => !["done", "cancelled"].includes(i.status)).length} open · {iss.filter((i) => i.status === "done").length} done{iss.some((i) => i.status === "cancelled") ? " · " + iss.filter((i) => i.status === "cancelled").length + " cancelled" : ""}</div>
                 </div>
               );
             })}

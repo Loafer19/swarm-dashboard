@@ -985,7 +985,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // Cancel every active/queued run of the mission: all runs on supervisor cycle issues and worker
   // issues (including follow-up/automation re-runs), plus unattached runs of mission agents
   // started during the mission window. Optionally close the issues so automation cannot re-wake them.
-  async function cancelMissionRuns(m, { closeIssues = true, keepWorkers = false } = {}) {
+  async function cancelMissionRuns(m, { closeIssues = true, keepWorkers = false, missionStatus = null } = {}) {
     if (m.adapterMode === "demo") return { cancelledRuns: 0, closedIssues: 0 };
     try { await refresh?.(true); } catch {}
     const runs = missionRuns(m);
@@ -1010,9 +1010,20 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     await Promise.all([...targets].map((id) => cancelAdapterRun(m.adapterMode, id)));
     let closed = 0;
     if (closeIssues) {
-      const ids = [...supIssues, ...workerIssues];
-      await Promise.all(ids.map((id) => closeAdapterIssue(m.adapterMode, id, "cancelled")));
-      closed = ids.length;
+      const succeededWorkerIssues = new Set();
+      for (const w of m.workers || []) {
+        if (w.status === "succeeded") {
+          for (const id of workerIssueSet(w)) succeededWorkerIssues.add(id);
+        }
+      }
+      const supCloseStatus = missionStatus === "done" ? "done" : "cancelled";
+      const closeTasks = [];
+      for (const id of supIssues) closeTasks.push(closeAdapterIssue(m.adapterMode, id, supCloseStatus));
+      for (const id of workerIssues) {
+        closeTasks.push(closeAdapterIssue(m.adapterMode, id, succeededWorkerIssues.has(id) ? "done" : "cancelled"));
+      }
+      await Promise.all(closeTasks);
+      closed = closeTasks.length;
       // Changing an issue status can itself enqueue an automation run; sweep again shortly after.
       const sweep = async () => {
         try { await refresh?.(true); } catch {}
@@ -1064,7 +1075,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
     for (const w of m.workers || []) {
       if (ACTIVE_WORKER.has(w.status) || w.status === "stuck") {
-        w.status = status === "done" ? "succeeded" : "cancelled";
+        // Any worker still running when the mission ends was interrupted, not completed.
+        w.status = "cancelled";
         w.finishedAt = w.finishedAt || nowIso();
       }
     }
@@ -1076,8 +1088,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     recomputeTotals(m);
     refreshLatestCycleMetric(m);
     if (m.adapterMode !== "demo") {
-      // Cancel all runs and close mission issues; then re-read final usage once runs settle.
-      cancelMissionRuns(m, { closeIssues: true })
+      // Cancel active runs and close mission issues with accurate done vs cancelled status;
+      // then re-read final usage once runs settle.
+      cancelMissionRuns(m, { closeIssues: true, missionStatus: status })
         .catch(() => {})
         .then(() => new Promise((res) => setTimeout(res, 1500)))
         .then(() => refresh?.(true))
@@ -1603,11 +1616,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   async function dispatchSupervisorTurn(m) {
     if (m.cycle >= m.maxCycles) {
-      if (m.requireHumanApproval) {
-        escalateToHuman(m, "Reached max cycles (" + m.maxCycles + "). Approve to finalize or reject to stop?", "Max cycles reached");
-      } else {
-        finishMission(m, "done", { summary: "Reached max cycles (" + m.maxCycles + ") and finalized." });
-      }
+      escalateToHuman(
+        m,
+        "Reached max cycles (" + m.maxCycles + "). Approve to extend by +10 cycles and continue, or Reject to stop.",
+        "Max cycles reached (" + m.cycle + "/" + m.maxCycles + ")"
+      );
+      if (m.escalation) m.escalation.kind = "max_cycles";
       return;
     }
     const adapter = getActiveAdapter();
@@ -1902,13 +1916,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.finishedAt = nowIso();
         w.output = await readRunOutput(r, w);
         w.lastOutputLen = String(w.output || "").length;
+        if (w.issueId && m.adapterMode !== "demo") closeAdapterIssue(m.adapterMode, w.issueId, "done").catch(() => {});
         m._needsDecision = true;
         changed = true;
       } else if (FAIL_WORKER.has(r.status)) {
-        w.status = "failed";
+        w.status = r.status === "cancelled" ? "cancelled" : "failed";
         w.finishedAt = nowIso();
         w.error = String(r.error || r.status || "failed").slice(0, 300);
         w.output = await readRunOutput(r, w);
+        if (w.issueId && m.adapterMode !== "demo") closeAdapterIssue(m.adapterMode, w.issueId, "cancelled").catch(() => {});
         m._needsDecision = true;
         changed = true;
       }
@@ -1950,11 +1966,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
     if (checkBudget(m)) return;
 
-    // Trigger next supervisor decision if idle and needed
+    // Event-driven supervisor wake: never burn cycles while workers are healthy and active.
+    // Supervisor wakes only on cycle 0, worker completion/failure/stall (via applyStuckWatchdog),
+    // human nudge/approval, or mailbox activity.
     const supBusy = m._supervisorApiInFlight || (m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status));
-    const hasActiveWorkers = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
-    const watchdogDue = hasActiveWorkers && (Date.now() - (m._lastDecisionAt || 0) >= LIVE_WATCHDOG_MS);
-    if (m.status === "running" && !supBusy && (m.cycle === 0 || m._needsDecision || (m.pendingNudges || []).length || watchdogDue)) {
+    if (m.status === "running" && !supBusy && (m.cycle === 0 || m._needsDecision || (m.pendingNudges || []).length)) {
       await dispatchSupervisorTurn(m);
       return;
     }
@@ -2014,7 +2030,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         reason: text ? "Supervisor replied with prose instead of a JSON decision" : "",
       });
     }
-    if (hasActiveWorkers) return; // periodic watchdog keeps the loop going while workers run
+    if (hasActiveWorkers) return; // event-driven: wakes when a worker finishes, fails, stalls, or receives a nudge/mailbox
 
     const policy = policyOf(m);
     if (policy === "full_auto" && (m._jsonRetries || 0) < 1 && m.cycle < m.maxCycles) {
@@ -2099,7 +2115,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       maxTokens: payload.maxTokens != null && payload.maxTokens !== "" && Number(payload.maxTokens) > 0 ? Math.round(clamp(payload.maxTokens, 1000, 1e9, 0)) : null,
       supervisorMode: normalizeSupervisorMode(payload.supervisorMode),
       supervisorIssueIds: [],
-      maxCycles: Math.round(clamp(payload.maxCycles, 1, 30, 8)),
+      maxCycles: Math.round(clamp(payload.maxCycles, 1, 50, 8)),
       maxWorkers: Math.round(clamp(payload.maxWorkers, 1, 12, 5)),
       autonomyPolicy: normalizePolicy(payload.autonomyPolicy, payload.autonomyPolicy ? undefined : payload.requireHumanApproval),
       requireHumanApproval: false,
@@ -2175,22 +2191,33 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       reason: "Approved via " + via,
     });
     const hasPendingWork = (m.workers || []).some((w) => ACTIVE_WORKER.has(w.status));
-    if (m.escalation?.kind === "supervisor_output" && !hasPendingWork) {
+    const wasMaxCycles = m.escalation?.kind === "max_cycles" || m.cycle >= m.maxCycles;
+    if (wasMaxCycles) {
+      m.maxCycles = Math.min(100, Math.max(m.cycle || 0, m.maxCycles || 0) + 10);
+      recordDecision(m, {
+        action: "extend_cycles",
+        summary: "Extended max cycles to " + m.maxCycles + " (+10) after human approval",
+        reason: "Approved via " + via,
+      });
+    }
+    if (!wasMaxCycles && m.escalation?.kind === "supervisor_output" && !hasPendingWork) {
       finishMission(m, "done", { summary: m.lastSupervisorOutput || m.summary || "Human approved supervisor output." });
       return present(m);
     }
-    if (m._pendingCompleteSummary && !hasPendingWork) {
+    if (!wasMaxCycles && m._pendingCompleteSummary && !hasPendingWork) {
       const summary = m._pendingCompleteSummary;
       m._pendingCompleteSummary = null;
       finishMission(m, "done", { summary });
       return present(m);
     }
-    if (m.adapterMode === "demo" && !hasPendingWork) {
+    if (!wasMaxCycles && m.adapterMode === "demo" && !hasPendingWork) {
       finishMission(m, "done", { summary: "Human approved. Completed across " + (m.workers || []).length + " workers in " + m.cycle + " cycles." });
       return present(m);
     }
     m.status = "running";
-    m._needsDecision = true;
+    // If workers are actively running after a maxCycles approval and there is no extra note,
+    // let them finish without immediately burning another supervisor cycle.
+    m._needsDecision = !hasPendingWork || Boolean(note) || !wasMaxCycles;
     if (note) m.pendingNudges.push({ message: "Human approved with note: " + String(note), via, at: nowIso() });
     save();
     broadcast(m);
@@ -2230,6 +2257,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       summary: "Human nudge (" + via + "): " + text.slice(0, 140),
       reason: "Queued for supervisor next cycle",
     });
+    if (m.cycle >= m.maxCycles) {
+      m.maxCycles = Math.min(100, Math.max(m.cycle || 0, m.maxCycles || 0) + 10);
+      recordDecision(m, {
+        action: "extend_cycles",
+        summary: "Extended max cycles to " + m.maxCycles + " (+10) on human nudge",
+        reason: "Nudged via " + via,
+      });
+    }
     m._needsDecision = true;
     if (m.status === "waiting_human") {
       if (m.escalation && !m.escalation.resolvedAt) {
@@ -2348,6 +2383,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const m = load().find((x) => x.id === id);
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
     const res = sendPeerMessage(m, payload, via);
+    if (res.ok && m.status === "running") {
+      m._needsDecision = true;
+    }
     save();
     broadcast(m);
     return { ...res, mission: present(m) };

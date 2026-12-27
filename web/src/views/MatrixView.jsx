@@ -10,7 +10,8 @@ const COLS = [
   { key: "in_progress", label: "In progress", match: ["in_progress"] },
   { key: "in_review", label: "In review", match: ["in_review"] },
   { key: "blocked", label: "Blocked", match: ["blocked"] },
-  { key: "done", label: "Done", match: ["done", "cancelled"] },
+  { key: "done", label: "Done", match: ["done"] },
+  { key: "cancelled", label: "Cancelled", match: ["cancelled"] },
 ];
 
 const CLOSED = ["done", "cancelled"];
@@ -162,7 +163,7 @@ export default function MatrixView({ state, setSelected }) {
             {cols.map((c) => (
               <div key={c.key} className="bg-black/25 rounded-md p-2 flex flex-col min-h-0">
                 <div className="flex items-center justify-between mono text-[10px] uppercase tracking-wider mb-2 px-1">
-                  <span style={{ color: statusColor(c.key) }}>{c.label}</span><span className="text-white/35">{c.items.length}</span>
+                  <span style={{ color: c.key === "cancelled" ? "#f87171" : statusColor(c.key) }}>{c.label}</span><span className="text-white/35">{c.items.length}</span>
                 </div>
                 <div className="space-y-1.5 overflow-y-auto scroll-thin">
                   {c.items.map((i) => {
@@ -170,10 +171,11 @@ export default function MatrixView({ state, setSelected }) {
                     const children = state.issues.filter((x) => x.parentId === i.id).length;
                     const running = state.runs.some((r) => r.issueId === i.id && ["running", "queued", "starting"].includes(r.status));
                     const stuckRun = state.runs.find((r) => r.issueId === i.id && r.stuck);
+                    const isCancelled = i.status === "cancelled";
                     return (
-                      <button key={i.id} type="button" title={i.title} onClick={() => setSelected({ kind: "issue", id: i.id })} className={"w-full text-left rounded-md border px-2 py-1.5 bg-white/[0.02] hover:border-accent/50 " + (stuckRun ? "border-amber-400/60" : running ? "border-accent/50 glow-running" : "border-white/5")}>
-                        <div className="flex justify-between items-center gap-1 mono text-[10px]"><span className="text-accent/90">{i.identifier}</span><span className="flex items-center gap-1">{stuckRun && <StuckBadge minutes={stuckRun.stuckMinutes} />}<span className="text-white/35">{i.priority}</span></span></div>
-                        <div className="text-[11.5px] leading-snug line-clamp-2 text-white/85">{i.title}</div>
+                      <button key={i.id} type="button" title={i.title} onClick={() => setSelected({ kind: "issue", id: i.id })} className={"w-full text-left rounded-md border px-2 py-1.5 hover:border-accent/50 " + (isCancelled ? "bg-rose-500/[0.04] border-rose-400/25 opacity-75" : "bg-white/[0.02] " + (stuckRun ? "border-amber-400/60" : running ? "border-accent/50 glow-running" : "border-white/5"))}>
+                        <div className="flex justify-between items-center gap-1 mono text-[10px]"><span className={isCancelled ? "text-rose-300/80" : "text-accent/90"}>{i.identifier}</span><span className="flex items-center gap-1">{isCancelled && <span className="px-1 rounded border border-rose-400/35 bg-rose-500/15 text-rose-300 text-[8.5px] uppercase tracking-wider">Cancelled</span>}{stuckRun && <StuckBadge minutes={stuckRun.stuckMinutes} />}<span className="text-white/35">{i.priority}</span></span></div>
+                        <div className={"text-[11.5px] leading-snug line-clamp-2 " + (isCancelled ? "line-through text-white/50" : "text-white/85")}>{i.title}</div>
                         <div className="mono text-[9.5px] text-white/35 truncate mt-0.5 flex items-center gap-1">{agentName(i.assigneeAgentId)}{children ? " · " + children + " sub" : ""}{blockedBy.length ? <><ArrowLeft size={14} strokeWidth={1.75} />{blockedBy.join(",")}</> : ""}</div>
                       </button>
                     );
