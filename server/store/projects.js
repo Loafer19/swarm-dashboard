@@ -191,14 +191,40 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     });
     claimedPaths.add("/data/repos/swarm-dashboard");
 
+    // Helper: extract significant lowercase tokens (len >= 4) from scope name/id for heuristic matching
+    const scopeTokens = (sc) => {
+      const stop = new Set(["project", "scope", "repo", "main", "data", "repos", "swarm", "platform", "service", "system", "local"]);
+      const raw = String(sc.name || "") + " " + String(sc.id || "").replace(/^project-/, "");
+      return [...new Set(raw.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !stop.has(w)))];
+    };
+    // Helper: extract /path/to/repo hints from scope description or items
+    const scopePathHints = (sc) => {
+      const hay = [sc.description || "", ...(Array.isArray(sc.items) ? sc.items.map((it) => it?.text || "") : [])].join(" ");
+      const matches = hay.match(/\/(?:data\/repos|workspace|repos|srv|home\/[^\s/]+)\/[a-zA-Z0-9_.-]+/g) || [];
+      return [...new Set(matches.map((p) => p.replace(/[.,;:'")\]]+$/, "")))];
+    };
+
     let colorIdx = 1;
     for (const sc of scopes) {
       if (sc.scopeType !== "project" || sc.id === "project-swarm-dashboard") continue;
       const scopeRepos = [];
+      const tokens = scopeTokens(sc);
+      const pathHints = scopePathHints(sc);
+      for (const hp of pathHints) {
+        if (hp && !claimedPaths.has(hp) && repoBasename(hp) !== "swarm-dashboard") {
+          scopeRepos.push({ path: hp, slug: "", baseBranch: "origin/main", isDefault: scopeRepos.length === 0 });
+          claimedPaths.add(hp);
+        }
+      }
       for (const m of missionList) {
-        if (m.projectScopeId === sc.id && m.repoPath && !claimedPaths.has(m.repoPath)) {
-          scopeRepos.push({ path: m.repoPath, slug: "", baseBranch: "origin/main", isDefault: scopeRepos.length === 0 });
-          claimedPaths.add(m.repoPath);
+        const rp = String(m.repoPath || "").trim();
+        if (!rp || claimedPaths.has(rp) || repoBasename(rp) === "swarm-dashboard") continue;
+        const explicitScope = m.projectScopeId === sc.id;
+        const textHay = (String(m.title || "") + " " + String(m.goal || "") + " " + rp).toLowerCase();
+        const tokenHit = tokens.length > 0 && tokens.some((tok) => textHay.includes(tok));
+        if (explicitScope || tokenHit) {
+          scopeRepos.push({ path: rp, slug: "", baseBranch: "origin/main", isDefault: scopeRepos.length === 0 });
+          claimedPaths.add(rp);
         }
       }
       out.push({
@@ -392,6 +418,96 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     return { deleted: id };
   }
 
+  function merge(sourceId, targetId) {
+    if (!sourceId || !targetId) bad("sourceId and targetId are required", 400);
+    if (sourceId === targetId) bad("cannot merge a project into itself", 400);
+    const all = load();
+    const srcIdx = all.findIndex((p) => p.id === sourceId);
+    const tgt = all.find((p) => p.id === targetId);
+    if (srcIdx < 0) bad("source project not found", 404);
+    if (!tgt) bad("target project not found", 404);
+    const src = all[srcIdx];
+
+    // Collect missions referencing source BEFORE mutating/deleting source
+    const missionList = missionsRef?.list?.() || [];
+    const matchedMissionIds = missionList
+      .filter((m) => {
+        const explicit = Array.isArray(m.projectIds) ? m.projectIds.map(String) : [];
+        if (explicit.includes(sourceId)) return true;
+        return inferProjectIdsForMission(m).includes(sourceId);
+      })
+      .map((m) => m.id);
+
+    // 1. Merge repos (deduped by cleanRepos; target default stays default if it already has repos)
+    const beforeRepos = (tgt.repos || []).length;
+    const mergedRepos = cleanRepos([
+      ...(tgt.repos || []),
+      ...(src.repos || []).map((r) => ({ ...r, isDefault: false })),
+    ]);
+    tgt.repos = mergedRepos;
+    const reposMoved = Math.max(0, mergedRepos.length - beforeRepos);
+
+    // 2. Merge environments (dedupe by url+name)
+    const existingEnvKeys = new Set((tgt.environments || []).map((e) => (e.url || "") + "|" + (e.name || "").toLowerCase()));
+    const envsToAdd = (src.environments || []).filter((e) => !existingEnvKeys.has((e.url || "") + "|" + (e.name || "").toLowerCase()));
+    tgt.environments = cleanEnvs([...(tgt.environments || []), ...envsToAdd]);
+    const envsMoved = envsToAdd.length;
+
+    // 3. Merge memory scopes
+    let memoryItemsCopied = 0;
+    const sourceScopeId = src.memoryScopeId || null;
+    if (!tgt.memoryScopeId && sourceScopeId) {
+      tgt.memoryScopeId = sourceScopeId;
+    } else if (tgt.memoryScopeId && sourceScopeId && tgt.memoryScopeId !== sourceScopeId && memoryScopes?.get && memoryScopes?.appendItem) {
+      try {
+        const srcScope = memoryScopes.get(sourceScopeId);
+        const tgtScope = memoryScopes.get(tgt.memoryScopeId);
+        const existingTexts = new Set((tgtScope?.items || []).map((it) => String(it?.text || "").trim().toLowerCase()));
+        for (const it of srcScope?.items || []) {
+          const text = String(it?.text || "").trim();
+          if (!text || existingTexts.has(text.toLowerCase())) continue;
+          memoryScopes.appendItem(tgt.memoryScopeId, { key: it.key || undefined, text });
+          existingTexts.add(text.toLowerCase());
+          memoryItemsCopied++;
+        }
+      } catch {
+        // Non-fatal if source scope no longer exists
+      }
+    }
+
+    if (!tgt.defaultTopologyId && src.defaultTopologyId) tgt.defaultTopologyId = src.defaultTopologyId;
+    if (!tgt.description && src.description) tgt.description = src.description;
+    tgt.updatedAt = nowIso();
+
+    // 4. Reassign missions referencing sourceId to targetId
+    let missionsMoved = 0;
+    if (missionsRef?.reassignProject) {
+      const res = missionsRef.reassignProject(sourceId, targetId, {
+        targetMemoryScopeId: tgt.memoryScopeId || null,
+        sourceMemoryScopeId: sourceScopeId,
+        matchedMissionIds,
+      });
+      missionsMoved = res?.moved || 0;
+    }
+
+    // 5. Remove source project and save
+    all.splice(srcIdx, 1);
+    save();
+    return {
+      merged: {
+        sourceId,
+        sourceName: src.name,
+        targetId,
+        targetName: tgt.name,
+        reposMoved,
+        envsMoved,
+        missionsMoved,
+        memoryItemsCopied,
+      },
+      project: copy(tgt),
+    };
+  }
+
   async function probeUrl(url, force = false) {
     if (!url) {
       return { status: "unknown", httpStatus: null, latencyMs: null, checkedAt: nowIso(), error: null, cached: false };
@@ -455,6 +571,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     create,
     update,
     remove,
+    merge,
     checkHealth,
     inferProjectIdsForMission,
     setMissions,
