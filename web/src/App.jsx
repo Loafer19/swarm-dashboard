@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, Cpu, ExternalLink, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
-import CardsView from "./views/CardsView.jsx";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, Command, Cpu, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
+import ProjectsView from "./views/ProjectsView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
-import MatrixView from "./views/MatrixView.jsx";
-import TimelineView from "./views/TimelineView.jsx";
+import AgentsPanel from "./features/AgentsPanel.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
 import PlaybooksView from "./views/PlaybooksView.jsx";
 import MissionsPanel from "./features/MissionsPanel.jsx";
@@ -14,7 +13,7 @@ import ShortcutsModal from "./features/ShortcutsModal.jsx";
 import AttentionInbox from "./features/AttentionInbox.jsx";
 import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
-import { api, listWorkers } from "./api.js";
+import { api, listProjects, listWorkers } from "./api.js";
 import { pushToast, subscribeToast } from "./toast.js";
 import { emitWsMessage } from "./wsBus.js";
 import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
@@ -122,13 +121,22 @@ function Login({ onOk }) {
   );
 }
 
-const WORKSPACE_VIEWS = [
-  { id: "cards", label: "Cards", icon: LayoutGrid },
-  { id: "matrix", label: "Matrix", icon: Columns3 },
+const PROJECTS_SUBVIEWS = [
+  { id: "overview", label: "Overview", icon: LayoutGrid },
+  { id: "all", label: "All projects", icon: Folder },
+];
+const NODES_SUBVIEWS = [
+  { id: "nodes", label: "Nodes", icon: Server },
+  { id: "agents", label: "Agents", icon: Bot },
+];
+const ANALYTICS_SUBVIEWS = [
+  { id: "overview", label: "Overview", icon: ChartColumn },
+  { id: "usage", label: "Usage & Spend", icon: Activity },
   { id: "timeline", label: "Timeline", icon: GanttChart },
+  { id: "budgets", label: "Budgets", icon: DollarSign },
 ];
 const BASE_MODES = [
-  { id: "workspace", label: "Workspace", icon: LayoutGrid },
+  { id: "projects", label: "Projects", icon: Folder },
   { id: "missions", label: "Missions", icon: Cpu },
   { id: "playbooks", label: "Playbooks", icon: Workflow },
   { id: "nodes", label: "Nodes", icon: Server },
@@ -136,10 +144,6 @@ const BASE_MODES = [
 ];
 const SWARM_MODE = { id: "3d", label: "Swarm", icon: Hexagon };
 const KNOWN_MODES = new Set([...BASE_MODES.map((m) => m.id), SWARM_MODE.id]);
-
-function isWorkspaceView(id) {
-  return id === "cards" || id === "matrix" || id === "timeline";
-}
 
 function readStored(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -155,27 +159,32 @@ function initialScene() {
 }
 
 function readDeepLink() {
-  const empty = { mode: null, workspace: null, runId: null, tab: "dag", missionId: null, selected: null };
+  const empty = { mode: null, sub: null, projectId: null, runId: null, tab: "dag", missionId: null, selected: null };
   if (typeof window === "undefined") return empty;
   try {
     const sp = new URLSearchParams(window.location.search);
     const viewParam = sp.get("view");
+    const subParam = sp.get("sub");
+    const projectId = sp.get("project");
     const runId = sp.get("run");
     const missionId = sp.get("mission");
     const agentId = sp.get("agent");
     const issueId = sp.get("issue");
     const selected = agentId ? { kind: "agent", id: agentId } : issueId ? { kind: "issue", id: issueId } : null;
     let mode = null;
-    let workspace = null;
+    let sub = subParam || null;
     let tab = "dag";
-    // Legacy cards / matrix / timeline links land on Workspace with that subview.
     if (missionId || viewParam === "missions") mode = "missions";
     else if (runId) mode = "playbooks";
-    else if (isWorkspaceView(viewParam)) { mode = "workspace"; workspace = viewParam; }
-    else if (viewParam === "workspace") mode = "workspace";
+    else if (projectId) { mode = "projects"; sub = "overview"; }
+    else if (viewParam === "cards" || viewParam === "agents") { mode = "nodes"; sub = "agents"; }
+    else if (viewParam === "matrix") { mode = "projects"; sub = "overview"; }
+    else if (viewParam === "timeline") { mode = "analytics"; sub = "timeline"; }
+    else if (viewParam === "budgets") { mode = "analytics"; sub = "budgets"; }
+    else if (viewParam === "workspace") { mode = "projects"; sub = "all"; }
     else if (viewParam === "topology") { mode = "playbooks"; tab = "topology"; }
     else if (viewParam && KNOWN_MODES.has(viewParam)) mode = viewParam;
-    return { mode, workspace, runId: runId || null, tab, missionId: missionId || null, selected };
+    return { mode, sub, projectId: projectId || null, runId: runId || null, tab, missionId: missionId || null, selected };
   } catch {
     return empty;
   }
@@ -183,12 +192,24 @@ function readDeepLink() {
 
 function resolveInitialNav(link) {
   const storedMode = readStored("swarm.mode");
-  const raw = link.mode || storedMode || "workspace";
-  const mode = isWorkspaceView(raw) ? "workspace" : (KNOWN_MODES.has(raw) ? raw : "workspace");
-  let workspace = link.workspace;
-  if (!isWorkspaceView(workspace)) workspace = isWorkspaceView(raw) ? raw : readStored("swarm.workspace");
-  if (!isWorkspaceView(workspace)) workspace = "cards";
-  return { mode, workspace };
+  const raw = link.mode || storedMode || "projects";
+  let mode = raw;
+  let projectsSub = "all";
+  let nodesSub = "nodes";
+  let analyticsSub = "overview";
+
+  if (raw === "cards") { mode = "nodes"; nodesSub = "agents"; }
+  else if (raw === "matrix") { mode = "projects"; projectsSub = "overview"; }
+  else if (raw === "timeline") { mode = "analytics"; analyticsSub = "timeline"; }
+  else if (raw === "workspace") { mode = "projects"; projectsSub = "all"; }
+  else if (!KNOWN_MODES.has(raw)) { mode = "projects"; }
+
+  if (link.sub) {
+    if (mode === "projects" && (link.sub === "overview" || link.sub === "all")) projectsSub = link.sub;
+    if (mode === "nodes" && (link.sub === "nodes" || link.sub === "agents")) nodesSub = link.sub;
+    if (mode === "analytics" && ["overview", "usage", "timeline", "budgets"].includes(link.sub)) analyticsSub = link.sub;
+  }
+  return { mode, projectsSub, nodesSub, analyticsSub, projectId: link.projectId };
 }
 
 export default function App() {
@@ -200,7 +221,11 @@ export default function App() {
   const initialLink = useMemo(() => readDeepLink(), []);
   const initialNav = useMemo(() => resolveInitialNav(initialLink), [initialLink]);
   const [mode, setMode] = useState(initialNav.mode);
-  const [workspaceView, setWorkspaceView] = useState(initialNav.workspace);
+  const [projectsSub, setProjectsSub] = useState(initialNav.projectsSub);
+  const [nodesSub, setNodesSub] = useState(initialNav.nodesSub);
+  const [analyticsSub, setAnalyticsSub] = useState(initialNav.analyticsSub);
+  const [selectedProjectId, setSelectedProjectId] = useState(initialNav.projectId || null);
+  const [storeProjects, setStoreProjects] = useState([]);
   const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
   const [missionLaunch, setMissionLaunch] = useState(null);
   const [nodeStats, setNodeStats] = useState({ online: null, total: null });
@@ -250,9 +275,12 @@ export default function App() {
     return () => { alive = false; clearInterval(timer); };
   }, [session?.authed]);
   useEffect(() => { localStorage.setItem("swarm.mode", mode); }, [mode]);
-  useEffect(() => { localStorage.setItem("swarm.workspace", workspaceView); }, [workspaceView]);
   useEffect(() => {
-    if (mode === "3d" && !plugins["swarm-3d"]) setMode("workspace");
+    if (!session?.authed) return;
+    listProjects().then((r) => setStoreProjects(r.projects || [])).catch(() => {});
+  }, [session?.authed]);
+  useEffect(() => {
+    if (mode === "3d" && !plugins["swarm-3d"]) setMode("projects");
   }, [mode, plugins]);
   useEffect(() => { localStorage.setItem("swarm.project", project); }, [project]);
   useEffect(() => { localStorage.setItem("swarm.scene", sceneMode); }, [sceneMode]);
@@ -471,11 +499,15 @@ export default function App() {
   const showSpend = todayCents >= 0.5;
   const nodesOnlineLabel = nodeStats.total == null ? "—" : nodeStats.online + " / " + nodeStats.total;
   const openInbox = (filter = "all") => { setSettingsOpen(false); setInboxFilter(typeof filter === "string" ? filter : "all"); setInboxOpen(true); };
-  const goMode = (id) => {
-    if (isWorkspaceView(id)) {
-      setWorkspaceView(id);
-      setMode("workspace");
-      return;
+  const goMode = (id, sub) => {
+    if (id === "cards" || id === "agents") { setNodesSub("agents"); setMode("nodes"); return; }
+    if (id === "timeline") { setAnalyticsSub("timeline"); setMode("analytics"); return; }
+    if (id === "budgets") { setAnalyticsSub("budgets"); setMode("analytics"); return; }
+    if (id === "matrix" || id === "workspace") { setProjectsSub(id === "matrix" ? "overview" : "all"); setMode("projects"); return; }
+    if (sub) {
+      if (id === "projects") setProjectsSub(sub);
+      if (id === "nodes") setNodesSub(sub);
+      if (id === "analytics") setAnalyticsSub(sub);
     }
     setMode(id);
   };
@@ -557,30 +589,70 @@ export default function App() {
           <div className="flex items-center gap-1.5 min-w-0 sm:hidden">
             <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass min-w-0 flex-1 bg-transparent" />
           </div>
-          <div className="view-tabs glass p-0.5 flex gap-0.5 min-w-0 flex-1 overflow-x-auto scroll-thin max-sm:flex-wrap max-sm:overflow-visible" role="tablist" aria-label="Views">
-            {modes.map((m) => {
-              const Icon = m.icon;
-              return (
-                <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} onClick={() => setMode(m.id)} className={"inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] text-[11px] mono whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>
-                  <Icon size={14} strokeWidth={1.75} className="shrink-0" />
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
-          {mode === "workspace" && (
-            <div className="ws-switch" role="tablist" aria-label="Workspace view">
-              {WORKSPACE_VIEWS.map((v) => {
-                const Icon = v.icon;
+          <div className="flex items-center gap-2 min-w-0 overflow-x-auto scroll-thin max-sm:flex-wrap max-sm:overflow-visible">
+            <div className="view-tabs glass p-0.5 flex gap-0.5 shrink-0" role="tablist" aria-label="Views">
+              {modes.map((m) => {
+                const Icon = m.icon;
                 return (
-                  <button key={v.id} type="button" role="tab" aria-selected={workspaceView === v.id} data-workspace={v.id} onClick={() => setWorkspaceView(v.id)} className="ws-switch-btn">
-                    <Icon size={12} strokeWidth={1.75} className="shrink-0" />
-                    {v.label}
+                  <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} onClick={() => setMode(m.id)} className={"inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] text-[11px] mono whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>
+                    <Icon size={14} strokeWidth={1.75} className="shrink-0" />
+                    {m.label}
                   </button>
                 );
               })}
             </div>
-          )}
+            {mode === "projects" && (
+              <>
+                <span className="nav-sub-divider" aria-hidden="true" />
+                <div className="subnav-tabs" role="tablist" aria-label="Projects view">
+                  {PROJECTS_SUBVIEWS.map((v) => {
+                    const Icon = v.icon;
+                    return (
+                      <button key={v.id} type="button" role="tab" aria-selected={projectsSub === v.id} data-subnav={v.id} onClick={() => setProjectsSub(v.id)} className="subnav-btn mono">
+                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
+                        {v.label}
+                        {v.id === "all" && storeProjects.length > 0 && <span className="subnav-count">{storeProjects.length}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            {mode === "nodes" && (
+              <>
+                <span className="nav-sub-divider" aria-hidden="true" />
+                <div className="subnav-tabs" role="tablist" aria-label="Nodes view">
+                  {NODES_SUBVIEWS.map((v) => {
+                    const Icon = v.icon;
+                    const count = v.id === "nodes" ? nodeStats.total : (state?.agents?.length ?? null);
+                    return (
+                      <button key={v.id} type="button" role="tab" aria-selected={nodesSub === v.id} data-subnav={v.id} onClick={() => setNodesSub(v.id)} className="subnav-btn mono">
+                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
+                        {v.label}
+                        {count != null && <span className="subnav-count">{count}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            {mode === "analytics" && (
+              <>
+                <span className="nav-sub-divider" aria-hidden="true" />
+                <div className="subnav-tabs" role="tablist" aria-label="Analytics view">
+                  {ANALYTICS_SUBVIEWS.map((v) => {
+                    const Icon = v.icon;
+                    return (
+                      <button key={v.id} type="button" role="tab" aria-selected={analyticsSub === v.id} data-subnav={v.id} onClick={() => setAnalyticsSub(v.id)} className="subnav-btn mono">
+                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
           {state?.paperclipUrl && (
             <div className="ml-auto hidden sm:flex items-center gap-1.5 shrink-0">
               <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="inline-flex h-control glass mono text-[11px] text-white/60 hover:text-accent"><ExternalLink size={14} strokeWidth={1.75} /> Paperclip</a>
@@ -632,31 +704,46 @@ export default function App() {
 
       <main ref={mainRef} className={"flex-1 min-h-0 min-w-0 relative overflow-hidden " + (selected ? "has-inspector " : "") + ((inboxOpen || settingsOpen) ? "has-side" : "") + (mode === "3d" && plugins["scrubber-24h"] ? " has-scrubber" : "")}>
         {!view ? (
-          <div className="h-full flex items-center justify-center mono text-white/40">connecting to Paperclip…</div>
-        ) : mode === "workspace" && workspaceView === "matrix" ? <MatrixView {...props} />
-          : mode === "workspace" && workspaceView === "timeline" ? <TimelineView {...props} />
-          : mode === "workspace" ? <CardsView {...props} onOpenMission={openMission} />
-          : mode === "missions" ? (
-            <div className="pb-view scroll-thin" data-view="missions">
-              <div className="pb-view-inner">
-                <MissionsPanel state={state} container={mainRef.current} initialMissionId={missionFocus} launchRequest={missionLaunch} />
-              </div>
+          <div className="h-full flex items-center justify-center mono text-white/40">connecting…</div>
+        ) : mode === "projects" ? (
+          <ProjectsView
+            state={view}
+            subView={projectsSub}
+            onSubView={setProjectsSub}
+            selectedProjectId={selectedProjectId}
+            onSelectProject={setSelectedProjectId}
+            onOpenMission={openMission}
+            onLaunchMission={(req) => { setMissionLaunch({ ...req, nonce: Date.now() }); setMode("missions"); }}
+            onOpenTopology={() => setMode("playbooks")}
+            onProjectsChanged={setStoreProjects}
+          />
+        ) : mode === "missions" ? (
+          <div className="pb-view scroll-thin" data-view="missions">
+            <div className="pb-view-inner">
+              <MissionsPanel
+                state={state}
+                container={mainRef.current}
+                initialMissionId={missionFocus}
+                launchRequest={missionLaunch}
+                onOpenProject={(pid) => { setSelectedProjectId(pid); setProjectsSub("overview"); setMode("projects"); }}
+              />
             </div>
-          )
-          : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
+          </div>
+        ) : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
+          : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />
-          : <AnalyticsView state={view} onOpenSettings={(section = null) => { setSettingsFocus(section); setSettingsOpen(true); }} />}
+          : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} filter={inboxFilter} onFilterChange={setInboxFilter} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
-        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} agents={state?.agents || []} dailyBudgetUsd={state?.analytics?.dailyBudgetUsd ?? state?.dailyBudgetUsd} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} onOpenBudgets={() => { setAnalyticsSub("budgets"); setMode("analytics"); }} />}
       </main>
       {palette && paletteEnabled && (
         <CommandPalette
           state={state}
           modes={modes}
           mode={mode}
-          workspaceView={workspaceView}
+          projects={storeProjects} onOpenProject={(pid) => { setSelectedProjectId(pid); setProjectsSub("overview"); setMode("projects"); }}
           sceneMode={sceneMode}
           showLabels={showLabels}
           selected={selected}

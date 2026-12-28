@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ChartColumn } from "lucide-react";
 import { api, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
-import { Button } from "../ui/index.js";
+import { Button, Input } from "../ui/index.js";
+import TimelineView from "./TimelineView.jsx";
 
 function readLocalBudget() {
   try {
@@ -218,7 +219,7 @@ function ShareTable({ rows, nameOf, total }) {
   );
 }
 
-export default function AnalyticsView({ state, onOpenSettings }) {
+export default function AnalyticsView({ state, subView = "overview", setSelected, loadLogs, onOpenAgents }) {
   const analytics = state.analytics || { hourly: [], daily: [], byAgent: [], byModel: [], avgCostCents: 0, todayCostCents: 0, spend24hCents: 0, tokens24h: 0, dailyBudgetUsd: state.dailyBudgetUsd };
   const [mode, setMode] = useState("hourly");
   const [metricChoice, setMetricChoice] = useState(null);
@@ -296,18 +297,53 @@ export default function AnalyticsView({ state, onOpenSettings }) {
     ["Avg cost / run", fmtCost(analytics.avgCostCents)],
   ];
 
+  if (subView === "timeline") {
+    return <TimelineView state={state} setSelected={setSelected} loadLogs={loadLogs} />;
+  }
+
+  const showOverview = subView === "overview";
+  const showUsage = subView === "usage";
+  const showBudgets = subView === "budgets";
+
   return (
-    <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+    <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-analytics-subview={subView}>
+      {showBudgets && (
+        <section className={"glass p-4 space-y-3 border " + tone} data-analytics-budgets="1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Global Daily Budget</div>
+              <p className="text-xs text-white/45 mt-0.5">Company-wide daily spend cap. Per-agent caps live on each agent card in Nodes › Agents.</p>
+            </div>
+            {onOpenAgents && (
+              <Button variant="secondary" size="sm" onClick={onOpenAgents}>
+                Edit per-agent caps <ArrowRight size={12} strokeWidth={1.75} />
+              </Button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="w-[200px]">
+              <div className="mono text-[10px] text-white/50 mb-1">Daily budget (USD)</div>
+              <Input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder="unset" aria-label="Global daily budget USD" className="mono" />
+            </label>
+            <div className="mono text-xs text-white/70 pb-1.5">
+              Today: <strong>{fmtCost(today)}</strong>
+              {budgetValid ? (" / $" + Number(budgetUsd).toFixed(2) + " (" + pct.toFixed(0) + "%)") : " · no global cap"}
+            </div>
+          </div>
+          {budgetErr && <div className="mono text-[11px] text-red-300">{budgetErr}</div>}
+        </section>
+      )}
+
+      {(showOverview || showUsage) && <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
         {kpis.map(([label, val]) => (
           <div key={label} className="glass px-3 py-3">
             <div className="mono text-[10px] uppercase tracking-widest text-white/40">{label}</div>
             <div className="mono text-xl font-bold mt-1">{val}</div>
           </div>
         ))}
-      </div>
+      </div>}
 
-      <section className="glass p-3 sm:p-4">
+      {(showOverview || showUsage) && <section className="glass p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-2 mb-2">
           <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 inline-flex items-center gap-1"><ChartColumn size={14} strokeWidth={1.75} />Burn rate</div>
           <div className="glass p-0.5 flex">
@@ -321,9 +357,9 @@ export default function AnalyticsView({ state, onOpenSettings }) {
           <div className="mono text-[10px] text-white/30 ml-auto">{mode === "hourly" ? "last 24 hours" : "last 30 days"}</div>
         </div>
         <BurnChart series={series} mode={mode} metric={metric} />
-      </section>
+      </section>}
 
-      <section className="glass p-3 sm:p-4" data-agent-usage-table="1">
+      {(showOverview || showBudgets) && <section className="glass p-3 sm:p-4" data-agent-usage-table="1">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2 min-w-0">
             <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Agent usage &amp; spend</div>
@@ -333,9 +369,9 @@ export default function AnalyticsView({ state, onOpenSettings }) {
               </span>
             )}
           </div>
-          {onOpenSettings && (
-            <Button variant="ghost" size="sm" onClick={() => onOpenSettings("budgets")} data-action="edit-caps-settings">
-              Edit caps in Settings <ArrowRight size={12} strokeWidth={1.75} />
+          {onOpenAgents && (
+            <Button variant="ghost" size="sm" onClick={onOpenAgents} data-action="edit-caps-agents">
+              Configure in Nodes › Agents <ArrowRight size={12} strokeWidth={1.75} />
             </Button>
           )}
         </div>
@@ -388,9 +424,9 @@ export default function AnalyticsView({ state, onOpenSettings }) {
             </tbody>
           </table>
         </div>
-      </section>
+      </section>}
 
-      <div className="grid lg:grid-cols-2 gap-3">
+      {(showOverview || showUsage) && <div className="grid lg:grid-cols-2 gap-3">
         <section className="glass p-3 sm:p-4 min-w-0">
           <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per agent · 30d</div>
           <ShareTable rows={(analytics.byAgent || []).map((r) => ({ ...r, key: r.agentId }))} total={agentTotal} nameOf={(r) => r.name || state.agents.find((a) => a.id === r.agentId)?.name || r.agentId} />
@@ -399,7 +435,7 @@ export default function AnalyticsView({ state, onOpenSettings }) {
           <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per model · 30d</div>
           <ShareTable rows={(analytics.byModel || []).map((r) => ({ ...r, key: r.model }))} total={modelTotal} nameOf={(r) => r.model} />
         </section>
-      </div>
+      </div>}
     </div>
   );
 }

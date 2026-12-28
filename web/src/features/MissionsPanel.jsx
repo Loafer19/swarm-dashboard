@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, BarChart3, Bot, ClipboardList, LayoutDashboard, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, ArrowRight, BarChart3, Bot, ClipboardList, Database, Folder, FolderGit2, LayoutDashboard, Workflow, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
+import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
+import WorkGrid from "./WorkGrid.jsx";
 import LiveRunPanel from "./LiveRunPanel.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
@@ -94,7 +95,7 @@ function workerVisualStatus(s) {
   return "pending";
 }
 
-function NewMissionModal({ agents, initialTopologyId = "", initialMission = null, supervisorApiConfigured = false, onClose, onCreated }) {
+function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [], initialRepoPath = "", initialProjectScopeId = "", initialMission = null, supervisorApiConfigured = false, onClose, onCreated }) {
   const [presetId, setPresetId] = useState("");
   const [title, setTitle] = useState(() => initialMission?.title ? (initialMission.title + " (copy)").slice(0, 100) : "");
   const [goal, setGoal] = useState(() => initialMission?.goal || "");
@@ -107,7 +108,9 @@ function NewMissionModal({ agents, initialTopologyId = "", initialMission = null
   const [supervisorMode, setSupervisorMode] = useState("auto");
   const [autonomyPolicy, setAutonomyPolicy] = useState(() => initialMission?.autonomyPolicy || "guardrailed");
   const [topologyId, setTopologyId] = useState(initialTopologyId || initialMission?.topologyId || "");
-  const [projectScopeId, setProjectScopeId] = useState("");
+  const [projectIds, setProjectIds] = useState(() => (initialProjectIds?.length ? initialProjectIds : (initialMission?.projectIds || [])));
+  const [allProjects, setAllProjects] = useState([]);
+  const [projectScopeId, setProjectScopeId] = useState(initialProjectScopeId || initialMission?.projectScopeId || "");
   const [topologies, setTopologies] = useState([]);
   const [projectScopes, setProjectScopes] = useState([]);
   const [repos, setRepos] = useState([]);
@@ -121,6 +124,19 @@ function NewMissionModal({ agents, initialTopologyId = "", initialMission = null
 
   useEffect(() => { if (initialTopologyId) setTopologyId(initialTopologyId); }, [initialTopologyId]);
   useEffect(() => {
+    listProjects().then((r) => {
+      const list = r.projects || [];
+      setAllProjects(list);
+      if (initialProjectIds?.length) {
+        const first = list.find((p) => p.id === initialProjectIds[0]);
+        if (first) {
+          if (first.repos?.[0]?.path && !initialRepoPath) setRepoChoice(first.repos[0].path);
+          if (first.defaultTopologyId && !initialTopologyId) setTopologyId(first.defaultTopologyId);
+          if (first.memoryScopeId && !initialProjectScopeId) setProjectScopeId(first.memoryScopeId);
+        }
+      }
+    }).catch(() => {});
+    if (initialRepoPath) setRepoChoice(initialRepoPath);
     listTopologies().then((r) => setTopologies(r.topologies || [])).catch(() => {});
     listMemoryScopes().then((r) => {
       const projects = (r.scopes || []).filter((s) => s.scopeType === "project");
@@ -154,6 +170,26 @@ function NewMissionModal({ agents, initialTopologyId = "", initialMission = null
     } else {
       setBranchChoice("");
     }
+  };
+
+  const toggleProject = (pid) => {
+    setProjectIds((prev) => {
+      const exists = prev.includes(pid);
+      const next = exists ? prev.filter((x) => x !== pid) : [...prev, pid];
+      if (!exists && prev.length === 0) {
+        const p = allProjects.find((x) => x.id === pid);
+        if (p) {
+          if (p.repos?.[0]?.path) {
+            const rp = p.repos[0].path;
+            if (repos.some((r) => r.path === rp)) setRepoChoice(rp);
+            else { setRepoChoice("__custom__"); setCustomRepoPath(rp); }
+          }
+          if (p.defaultTopologyId) setTopologyId(p.defaultTopologyId);
+          if (p.memoryScopeId) setProjectScopeId(p.memoryScopeId);
+        }
+      }
+      return next;
+    });
   };
 
   const applyPreset = (p) => {
@@ -213,6 +249,7 @@ function NewMissionModal({ agents, initialTopologyId = "", initialMission = null
           autonomyPolicy,
           topologyId: topologyId || undefined,
           projectScopeId: projectScopeId || undefined,
+          projectIds: projectIds.length ? projectIds : undefined,
           repoPath: resolvedRepoPath || undefined,
           baseRef: resolvedBaseRef || undefined,
           targetNode: targetNode || "auto",
@@ -253,6 +290,29 @@ function NewMissionModal({ agents, initialTopologyId = "", initialMission = null
             </button>
           ))}
         </div>
+
+        {allProjects.length > 0 && (
+          <div className="pb-field" data-field="project-multi-select">
+            <span>Projects (multi-select — first project auto-fills repo &amp; topology)</span>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {allProjects.map((p) => {
+                const on = projectIds.includes(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => toggleProject(p.id)}
+                    className={"msn-preset-chip mono inline-flex items-center gap-1.5" + (on ? " on" : "")}
+                    data-project-pick={p.id}
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
+                    {p.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <label className="pb-field">
           <span>Title (optional)</span>
@@ -953,7 +1013,117 @@ function TelemetryPanel({ mission }) {
   );
 }
 
-export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange, launchRequest = null }) {
+
+function MissionArtifactsPanel({ mission, state }) {
+  const prs = useMemo(() => {
+    const out = [];
+    const seen = new Set();
+    if (mission.prUrl && !seen.has(mission.prUrl)) {
+      seen.add(mission.prUrl);
+      out.push({ url: mission.prUrl, label: prLabel(mission.prUrl), by: mission.supervisorAgentName || "Mission" });
+    }
+    for (const w of mission.workers || []) {
+      if (w.prUrl && !seen.has(w.prUrl)) {
+        seen.add(w.prUrl);
+        out.push({ url: w.prUrl, label: prLabel(w.prUrl), by: w.agentName || w.role || "Worker", branch: w.branch });
+      }
+    }
+    return out;
+  }, [mission]);
+
+  const branches = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const w of mission.workers || []) {
+      if (w.branch && !seen.has(w.branch)) {
+        seen.add(w.branch);
+        out.push({ branch: w.branch, agent: w.agentName || w.role, status: w.status });
+      }
+    }
+    return out;
+  }, [mission]);
+
+  const handoffEvents = useMemo(() => {
+    const agentById = new Map((state?.agents || []).map((a) => [a.id, a.name]));
+    const missionAgentIds = new Set([
+      mission.supervisorAgentId,
+      ...(mission.workers || []).map((w) => w.agentId),
+    ].filter(Boolean));
+    const list = (state?.handoffs || []).filter((h) =>
+      !missionAgentIds.size || missionAgentIds.has(h.fromAgentId) || missionAgentIds.has(h.toAgentId)
+    );
+    return list.slice(0, 15).map((h) => ({
+      id: h.id || (h.fromAgentId + "-" + h.toAgentId + "-" + (h.lastAt || h.at || "")),
+      from: agentById.get(h.fromAgentId) || h.fromAgentId,
+      to: agentById.get(h.toAgentId) || h.toAgentId,
+      kind: h.kind || "handoff",
+      count: h.count || 1,
+      at: h.lastAt || h.at || null,
+    }));
+  }, [mission, state?.agents, state?.handoffs]);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 p-1" data-mission-artifacts="1">
+      <div className="lg:col-span-7 space-y-3 min-w-0">
+        <div className="glass p-3 space-y-2">
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Pull Requests ({prs.length})</div>
+          {prs.length === 0 ? (
+            <div className="text-xs text-white/40">No pull requests opened yet.</div>
+          ) : prs.map((pr) => (
+            <div key={pr.url} className="flex items-center justify-between gap-2 py-1 border-t border-white/[0.06] first:border-t-0">
+              <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-xs text-white/90 hover:text-accent inline-flex items-center gap-1.5 min-w-0">
+                <GitPullRequest size={13} className="text-accent shrink-0" />
+                <span className="font-medium truncate">{pr.label}</span>
+                {pr.branch && <span className="mono text-[10px] text-white/45 truncate">· {pr.branch}</span>}
+                <ExternalLink size={10} className="shrink-0 opacity-60" />
+              </a>
+              <span className="mono text-[10px] text-white/45 shrink-0">{pr.by}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="glass p-3 space-y-2">
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Branches ({branches.length})</div>
+          {branches.length === 0 ? (
+            <div className="text-xs text-white/40">No worker branches recorded yet.</div>
+          ) : branches.map((b) => (
+            <div key={b.branch} className="flex items-center justify-between gap-2 py-1 border-t border-white/[0.06] first:border-t-0">
+              <span className="mono text-xs text-white/85 inline-flex items-center gap-1.5 truncate">
+                <GitBranch size={12} className="text-white/45 shrink-0" /> {b.branch}
+              </span>
+              <span className="mono text-[10px] text-white/45 shrink-0">{b.agent} · {b.status}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="lg:col-span-5 glass p-3 space-y-2 min-w-0">
+        <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Handoffs &amp; Events ({handoffEvents.length})</div>
+        {handoffEvents.length === 0 ? (
+          <div className="text-xs text-white/40">No agent handoffs derived yet. Handoffs appear here automatically as agents delegate and review work.</div>
+        ) : (
+          <div className="space-y-2">
+            {handoffEvents.map((ev) => (
+              <div key={ev.id} className="p-2 rounded border border-white/[0.06] bg-white/[0.02] text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-white/90 inline-flex items-center gap-1 truncate">
+                    {ev.from} <ArrowRight size={11} className="text-accent shrink-0" /> {ev.to}
+                  </span>
+                  <span className="mono text-[10px] text-white/40 shrink-0">
+                    {ev.at ? new Date(ev.at).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" }) : ""}
+                  </span>
+                </div>
+                <div className="mono text-[10px] text-white/45 mt-0.5">{ev.kind}{ev.count > 1 ? " · ×" + ev.count : ""}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange, launchRequest = null, onOpenProject = null }) {
   const [missions, setMissions] = useState([]);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
@@ -961,6 +1131,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   const [cloneSource, setCloneSource] = useState(null);
   const [missionFilter, setMissionFilter] = useState("all");
   const [presetTopologyId, setPresetTopologyId] = useState("");
+  const [presetLaunch, setPresetLaunch] = useState(null);
   const [busy, setBusy] = useState(false);
   const [feedTab, setFeedTab] = useState("overview");
   const loaded = useRef(false);
@@ -1256,9 +1427,53 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
             )}
 
 
+
+        <div className="msn-context-row" data-mission-context="1">
+          <div className="msn-context-group">
+            <span className="msn-context-label mono">Projects</span>
+            {(shown.projects || []).length > 0 ? (shown.projects || []).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onOpenProject?.(p.id)}
+                className="proj-chip mono hover:border-accent/60 transition"
+              >
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
+                {p.name}
+              </button>
+            )) : <span className="mono text-[10px] text-white/35">Unassigned</span>}
+          </div>
+          {shown.repoPath && (
+            <div className="msn-context-group">
+              <span className="msn-context-label mono">Repo</span>
+              <span className="proj-chip mono" title={shown.repoPath}><FolderGit2 size={11} /> {shown.repoPath.split("/").filter(Boolean).pop()}</span>
+            </div>
+          )}
+          {shown.topologyName && (
+            <div className="msn-context-group">
+              <span className="msn-context-label mono">Topology</span>
+              <span className="proj-chip proj-chip-accent mono"><Workflow size={11} /> {shown.topologyName}</span>
+            </div>
+          )}
+          {(shown.memoryBadges || []).length > 0 && (
+            <div className="msn-context-group">
+              <span className="msn-context-label mono">Memory</span>
+              {(shown.memoryBadges || []).slice(0, 4).map((mb) => (
+                <span key={mb.scopeId} className="proj-chip mono">
+                  <Database size={10} /> {mb.label || mb.scopeId} · {mb.access}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="msn-detail-tabs" role="tablist" aria-label="Mission detail">
           <button type="button" role="tab" id="msn-tab-overview" aria-controls="msn-tabpanel" aria-selected={feedTab === "overview"} className={"msn-detail-tab" + (feedTab === "overview" ? " on" : "")} onClick={() => setFeedTab("overview")} data-feed-tab="overview">
             <LayoutDashboard size={14} strokeWidth={1.75} className="shrink-0" /> Overview
+          </button>
+          <button type="button" role="tab" id="msn-tab-artifacts" aria-controls="msn-tabpanel" aria-selected={feedTab === "artifacts"} className={"msn-detail-tab" + (feedTab === "artifacts" ? " on" : "")} onClick={() => setFeedTab("artifacts")} data-feed-tab="artifacts">
+            <GitPullRequest size={14} strokeWidth={1.75} className="shrink-0" /> Artifacts
+            <span className="msn-detail-tab-count mono">{((shown.prUrl ? 1 : 0) + (shown.workers || []).filter((w) => w.branch).length)}</span>
           </button>
           <button type="button" role="tab" id="msn-tab-feed" aria-controls="msn-tabpanel" aria-selected={feedTab === "feed"} className={"msn-detail-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
             <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Feed
@@ -1275,7 +1490,8 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
 
         <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
           {feedTab === "overview" ? (
-            <HubSpokeGraph
+            <div className="space-y-3">
+              <HubSpokeGraph
                 mission={shown}
                 selectedWorkerId={liveSelectedWorker?.id || null}
                 onSelectWorker={(w) => setSelectedWorker(w)}
@@ -1283,6 +1499,15 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 onAction={doAction}
                 busy={busy}
               />
+              <WorkGrid
+                mission={shown}
+                state={state}
+                onSelectWorker={(w) => setSelectedWorker(w)}
+                compact
+              />
+            </div>
+          ) : feedTab === "artifacts" ? (
+            <MissionArtifactsPanel mission={shown} state={state} />
           ) : feedTab === "blackboard" ? (
             <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
           ) : feedTab === "telemetry" ? (
@@ -1419,9 +1644,12 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         <NewMissionModal
           agents={agents}
           initialTopologyId={presetTopologyId}
+          initialProjectIds={presetLaunch?.projectIds || []}
+          initialRepoPath={presetLaunch?.repoPath || ""}
+          initialProjectScopeId={presetLaunch?.projectScopeId || ""}
           initialMission={cloneSource}
           supervisorApiConfigured={supervisorApiConfigured}
-          onClose={() => { setNewOpen(false); setCloneSource(null); }}
+          onClose={() => { setNewOpen(false); setCloneSource(null); setPresetLaunch(null); }}
           onCreated={(m) => {
             setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);
             setSelectedId(m.id);

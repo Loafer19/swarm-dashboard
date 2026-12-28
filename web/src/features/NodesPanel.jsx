@@ -124,6 +124,7 @@ function fmtPct(n) {
 }
 
 function fmtGb(n) {
+  if (n == null || n === "") return null;
   const v = Math.round(Number(n) * 10) / 10;
   if (!Number.isFinite(v)) return null;
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
