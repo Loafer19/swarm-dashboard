@@ -11,7 +11,11 @@ const wrap = (fn) => async (req, res) => {
   }
 };
 
+import { pullStates } from "../store/github-prs.js";
+
 export function mountProjects(app, projects) {
+  // ?urls=a,b — GitHub state + CI for pull requests linked from missions.
+  app.get("/api/github/pulls", wrap((req) => pullStates(String(req.query?.urls || "").split(",")).then((pulls) => ({ pulls }))));
   app.get("/api/projects", wrap(() => ({ projects: projects.list() })));
   app.post("/api/projects", wrap((req) => ({ ok: true, project: projects.create(req.body || {}) })));
   app.get("/api/projects/:id", wrap((req) => ({ project: projects.get(req.params.id) })));

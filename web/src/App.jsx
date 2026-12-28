@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints } from "lucide-react";
 import ProjectsView from "./views/ProjectsView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
 import AgentsPanel from "./features/AgentsPanel.jsx";
@@ -125,13 +125,16 @@ const PROJECTS_SUBVIEWS = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "all", label: "All projects", icon: Folder },
 ];
+const PLAYBOOKS_SUBVIEWS = [
+  { id: "dag", label: "DAG Pipelines", icon: Workflow },
+  { id: "topology", label: "Topology Studio", icon: Waypoints },
+];
 const NODES_SUBVIEWS = [
   { id: "nodes", label: "Nodes", icon: Server },
   { id: "agents", label: "Agents", icon: Bot },
 ];
 const ANALYTICS_SUBVIEWS = [
   { id: "overview", label: "Overview", icon: ChartColumn },
-  { id: "usage", label: "Usage & Spend", icon: Activity },
   { id: "timeline", label: "Timeline", icon: GanttChart },
   { id: "budgets", label: "Budgets", icon: DollarSign },
 ];
@@ -209,7 +212,7 @@ function resolveInitialNav(link) {
   if (link.sub) {
     if (mode === "projects" && (link.sub === "overview" || link.sub === "all")) projectsSub = link.sub;
     if (mode === "nodes" && (link.sub === "nodes" || link.sub === "agents")) nodesSub = link.sub;
-    if (mode === "analytics" && ["overview", "usage", "timeline", "budgets"].includes(link.sub)) analyticsSub = link.sub;
+    if (mode === "analytics" && ["overview", "usage", "timeline", "budgets"].includes(link.sub)) analyticsSub = link.sub === "usage" ? "overview" : link.sub;
   }
   return { mode, projectsSub, nodesSub, analyticsSub, projectId: link.projectId };
 }
@@ -226,6 +229,7 @@ export default function App() {
   const [projectsSub, setProjectsSub] = useState(initialNav.projectsSub);
   const [nodesSub, setNodesSub] = useState(initialNav.nodesSub);
   const [analyticsSub, setAnalyticsSub] = useState(initialNav.analyticsSub);
+  const [playbooksSub, setPlaybooksSub] = useState(initialLink.tab === "topology" ? "topology" : "dag");
   const [selectedProjectId, setSelectedProjectId] = useState(initialNav.projectId || null);
   const [storeProjects, setStoreProjects] = useState([]);
   const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
@@ -763,6 +767,22 @@ export default function App() {
                 </div>
               </>
             )}
+            {mode === "playbooks" && (
+              <>
+                <span className="nav-sub-divider" aria-hidden="true" />
+                <div className="subnav-tabs" role="tablist" aria-label="Playbooks view">
+                  {PLAYBOOKS_SUBVIEWS.map((v) => {
+                    const Icon = v.icon;
+                    return (
+                      <button key={v.id} type="button" role="tab" aria-selected={playbooksSub === v.id} data-subnav={v.id} onClick={() => setPlaybooksSub(v.id)} className="subnav-btn mono">
+                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
             {mode === "nodes" && (
               <>
                 <span className="nav-sub-divider" aria-hidden="true" />
@@ -881,7 +901,7 @@ export default function App() {
             </div>
           </div>
         ) : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
-          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
+          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />
           : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}

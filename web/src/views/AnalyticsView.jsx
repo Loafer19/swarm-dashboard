@@ -1,8 +1,61 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ChartColumn } from "lucide-react";
 import { api, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { Button, Input } from "../ui/index.js";
 import TimelineView from "./TimelineView.jsx";
+import { LoadError } from "../ui/LoadError.jsx";
+
+// Tokens per mission / project over the last 24h, matched by worker run ids.
+export function buildMissionBreakdown(runs, missions, projects) {
+  const since = Date.now() - 86400000;
+  const runMission = new Map();
+  for (const m of missions || []) {
+    for (const w of m.workers || []) if (w.runId) runMission.set(String(w.runId), m);
+    if (m.supervisorRunId) runMission.set(String(m.supervisorRunId), m);
+    if (m.supervisorRun?.id) runMission.set(String(m.supervisorRun.id), m);
+  }
+  const projectName = new Map((projects || []).map((p) => [p.id, p.name]));
+  const byProject = new Map();
+  const byMission = new Map();
+  let total = 0;
+  let fresh24 = 0;
+  let cached24 = 0;
+  let runs24 = 0;
+  const cliCount = new Map();
+  const bump = (map, key, name, fresh, cached) => {
+    const row = map.get(key) || { key, name, tokens: 0, freshTokens: 0, cachedTokens: 0, costCents: 0, runs: 0 };
+    row.tokens += fresh + cached;
+    row.freshTokens += fresh;
+    row.cachedTokens += cached;
+    row.runs += 1;
+    map.set(key, row);
+  };
+  for (const r of runs || []) {
+    const at = new Date(r.finishedAt || r.lastOutputAt || r.startedAt || r.createdAt || 0).getTime();
+    if (!Number.isFinite(at) || at < since) continue;
+    const fresh = Number(r.inputTokens || 0) + Number(r.outputTokens || 0);
+    const cached = Number(r.cachedInputTokens || 0);
+    runs24 += 1;
+    fresh24 += fresh;
+    cached24 += cached;
+    total += fresh + cached;
+    if (r.cli) cliCount.set(r.cli, (cliCount.get(r.cli) || 0) + 1);
+    const m = runMission.get(String(r.id));
+    if (!m) {
+      bump(byMission, "none", "Outside missions (tasks, playbooks)", fresh, cached);
+      bump(byProject, "none", "No project", fresh, cached);
+      continue;
+    }
+    bump(byMission, m.id, m.title || m.id, fresh, cached);
+    const pids = Array.isArray(m.projectIds) && m.projectIds.length ? m.projectIds : (m.projectId ? [m.projectId] : []);
+    if (!pids.length) bump(byProject, "none", "No project", fresh, cached);
+    // A multi-project mission counts toward each of its projects.
+    for (const pid of pids) bump(byProject, pid, projectName.get(pid) || pid, fresh, cached);
+  }
+  const sort = (map) => [...map.values()].map((r) => ({ ...r, freshTokens: Math.round(r.freshTokens), cachedTokens: Math.round(r.cachedTokens), tokens: Math.round(r.tokens) })).sort((a, b) => b.tokens - a.tokens);
+  const defaultCli = [...cliCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  return { byProject: sort(byProject), byMission: sort(byMission), total, fresh24, cached24, runs24, defaultCli };
+}
 
 function readLocalBudget() {
   try {
@@ -183,26 +236,30 @@ function BurnChart({ series, mode, metric }) {
   );
 }
 
-function ShareTable({ rows, nameOf, total }) {
+function ShareTable({ rows, nameOf, total, showSpend = false }) {
   return (
     <div className="overflow-x-auto scroll-thin">
       <table className="w-full min-w-[420px] text-left">
         <thead>
           <tr className="mono text-[10px] uppercase tracking-wider text-white/35">
             <th className="font-medium py-1 pr-2">Name</th>
-            <th className="font-medium py-1 pr-2">Spend</th>
+            <th className="font-medium py-1 pr-2">Fresh</th>
+            <th className="font-medium py-1 pr-2">Cached</th>
             <th className="font-medium py-1 pr-2">Tokens</th>
+            {showSpend && <th className="font-medium py-1 pr-2">Spend</th>}
             <th className="font-medium py-1 w-[38%]">Share</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
-            const share = total > 0 ? (r.costCents / total) * 100 : 0;
+            const share = total > 0 ? (Number(r.tokens || 0) / total) * 100 : 0;
             return (
               <tr key={r.key} className="border-t border-white/5 text-sm">
                 <td className="py-1.5 pr-2 truncate max-w-[180px]" title={nameOf(r)}>{nameOf(r)}</td>
-                <td className="py-1.5 pr-2 mono text-xs">{fmtCost(r.costCents)}</td>
+                <td className="py-1.5 pr-2 mono text-xs">{fmtNum(r.freshTokens ?? r.tokens)}</td>
+                <td className="py-1.5 pr-2 mono text-xs text-white/70">{fmtNum(r.cachedTokens || 0)}</td>
                 <td className="py-1.5 pr-2 mono text-xs text-white/70">{fmtNum(r.tokens)}</td>
+                {showSpend && <td className="py-1.5 pr-2 mono text-xs">{fmtCost(r.costCents)}</td>}
                 <td className="py-1.5">
                   <div className="flex items-center gap-2">
                     <div className="flex-1 h-1.5 rounded bg-white/10 overflow-hidden"><div className="h-full bg-accent" style={{ width: Math.min(100, share) + "%" }} /></div>
@@ -212,7 +269,7 @@ function ShareTable({ rows, nameOf, total }) {
               </tr>
             );
           })}
-          {rows.length === 0 && <tr><td colSpan={4} className="py-3 text-white/35 text-sm">No cost events in range.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={showSpend ? 6 : 5} className="py-3 text-white/35 text-sm">No runs in the last 24 hours.</td></tr>}
         </tbody>
       </table>
     </div>
@@ -284,25 +341,47 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
     }, 600);
   };
 
-  const agentTotal = useMemo(() => (analytics.byAgent || []).reduce((s, r) => s + Number(r.costCents || 0), 0), [analytics]);
-  const modelTotal = useMemo(() => (analytics.byModel || []).reduce((s, r) => s + Number(r.costCents || 0), 0), [analytics]);
+  // 24h rows when the server provides them (older servers: fall back to all-time rows).
+  const agentRows24 = analytics.byAgent24h || analytics.byAgent || [];
+  const modelRows24 = analytics.byModel24h || analytics.byModel || [];
+  const agentTotal = useMemo(() => agentRows24.reduce((s, r) => s + Number(r.tokens || 0), 0), [analytics]);
+  const modelTotal = useMemo(() => modelRows24.reduce((s, r) => s + Number(r.tokens || 0), 0), [analytics]);
+  const spendShown = Number(analytics.spend24hCents || 0) > 0 || Number(analytics.todayCostCents || 0) > 0;
+  const cliOf = (agentId) => state.agents?.find((a) => a.id === agentId)?.cli || null;
+  const [missionsList, setMissionsList] = useState([]);
+  const [projectsList, setProjectsList] = useState([]);
+  const [breakdownErr, setBreakdownErr] = useState("");
+  const loadBreakdown = useCallback(() => {
+    setBreakdownErr("");
+    Promise.all([api("/api/missions"), api("/api/projects")]).then(([m, p]) => {
+      setMissionsList(m.missions || []);
+      setProjectsList(p.projects || []);
+    }).catch((e) => setBreakdownErr(e.message || "Could not load missions"));
+  }, []);
+  useEffect(() => { loadBreakdown(); const t = setInterval(loadBreakdown, 30000); return () => clearInterval(t); }, [loadBreakdown]);
+  const breakdown = useMemo(() => buildMissionBreakdown(state.runs || [], missionsList, projectsList), [state.runs, missionsList, projectsList]);
   const series = mode === "hourly" ? analytics.hourly || [] : analytics.daily || [];
   // Until the user picks, plot tokens when there is token volume but no recorded cost.
   const autoMetric = Number(analytics.spend24hCents || 0) === 0 && Number(analytics.tokens24h || 0) > 0 ? "tokens" : "cost";
   const metric = metricChoice || autoMetric;
+  const fresh24 = analytics.freshTokens24h ?? breakdown.fresh24;
+  const cached24 = analytics.cachedTokens24h ?? breakdown.cached24;
   const kpis = [
-    ["Spend today", fmtCost(analytics.todayCostCents)],
-    ["Spend 24h", fmtCost(analytics.spend24hCents)],
-    ["Tokens 24h", fmtNum(analytics.tokens24h)],
-    ["Avg cost / run", fmtCost(analytics.avgCostCents)],
+    ["Tokens 24h", fmtNum(analytics.tokens24h), "fresh + cached"],
+    ["Fresh 24h", fmtNum(fresh24), "input + output, not cached"],
+    ["Cached 24h", fmtNum(cached24), "prompt cache reads"],
+    spendShown
+      ? ["Spend 24h", fmtCost(analytics.spend24hCents), "today " + fmtCost(analytics.todayCostCents)]
+      : ["Runs 24h", fmtNum(analytics.runs24h ?? breakdown.runs24), "CLI subscription · no per-token cost"],
   ];
 
   if (subView === "timeline") {
     return <TimelineView state={state} setSelected={setSelected} loadLogs={loadLogs} />;
   }
 
-  const showOverview = subView === "overview";
-  const showUsage = subView === "usage";
+  // Overview and Usage & Spend are merged into one Overview.
+  const showOverview = subView === "overview" || subView === "usage";
+  const showUsage = false;
   const showBudgets = subView === "budgets";
 
   return (
@@ -335,10 +414,11 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
       )}
 
       {(showOverview || showUsage) && <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-        {kpis.map(([label, val]) => (
+        {kpis.map(([label, val, hint]) => (
           <div key={label} className="glass px-3 py-3">
             <div className="mono text-[10px] uppercase tracking-widest text-white/40">{label}</div>
             <div className="mono text-xl font-bold mt-1">{val}</div>
+            {hint && <div className="mono text-[10px] text-white/40 mt-0.5">{hint}</div>}
           </div>
         ))}
       </div>}
@@ -359,10 +439,10 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
         <BurnChart series={series} mode={mode} metric={metric} />
       </section>}
 
-      {(showOverview || showBudgets) && <section className="glass p-3 sm:p-4" data-agent-usage-table="1">
+      {showOverview && <section className="glass p-3 sm:p-4" data-agent-usage-table="1">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Agent usage &amp; spend</div>
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Agent usage</div>
             {budgetValid && (
               <span className={"mono text-[10px] px-2 py-0.5 rounded-full border " + (pct >= 100 ? "border-red-500/50 text-red-300" : pct >= 80 ? "border-yellow-400/50 text-yellow-300" : "border-white/15 text-white/60")}>
                 Daily cap {fmtCost(today)} / ${Number(budgetUsd).toFixed(2)} ({pct.toFixed(0)}%)
@@ -381,15 +461,17 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
               <tr className="mono text-[10px] uppercase tracking-wider text-white/40">
                 <th className="font-medium py-1.5 pr-3">Agent</th>
                 <th className="font-medium py-1.5 pr-3">Tokens 24h</th>
-                <th className="font-medium py-1.5 pr-3">Today</th>
-                <th className="font-medium py-1.5 pr-3">Month</th>
+                <th className="font-medium py-1.5 pr-3">Fresh</th>
+                <th className="font-medium py-1.5 pr-3">Cached</th>
+                {spendShown && <th className="font-medium py-1.5 pr-3">Today</th>}
+                {spendShown && <th className="font-medium py-1.5 pr-3">Month</th>}
                 <th className="font-medium py-1.5 w-[28%]">Cap</th>
               </tr>
             </thead>
             <tbody>
               {(state.agents || []).map((agent) => {
                 const b = agent.budget || {};
-                const row24 = (analytics.byAgent || []).find((r) => r.agentId === agent.id || r.key === agent.id);
+                const row24 = agentRows24.find((r) => r.agentId === agent.id || r.key === agent.id);
                 const hasCap = b.dailyUsd != null || b.monthlyUsd != null;
                 const capPct = b.dailyUsd != null ? (b.dailyPct || 0) : (b.monthlyPct || 0);
                 const capTone = capPct >= 100 ? "bg-red-500" : capPct >= 80 ? "bg-yellow-400" : "bg-accent";
@@ -401,8 +483,10 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
                   <tr key={agent.id} className="border-t border-white/[0.06] text-sm">
                     <td className="py-2 pr-3 font-medium truncate max-w-[180px]" title={agent.name}>{agent.name}</td>
                     <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtNum(row24?.tokens || 0)}</td>
-                    <td className="py-2 pr-3 mono text-xs tabular-nums">{fmtCost(b.spentTodayCents || 0)}</td>
-                    <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtCost(b.spentMonthCents || 0)}</td>
+                    <td className="py-2 pr-3 mono text-xs text-white/60 tabular-nums">{fmtNum(row24?.freshTokens ?? row24?.tokens ?? 0)}</td>
+                    <td className="py-2 pr-3 mono text-xs text-white/60 tabular-nums">{fmtNum(row24?.cachedTokens || 0)}</td>
+                    {spendShown && <td className="py-2 pr-3 mono text-xs tabular-nums">{fmtCost(b.spentTodayCents || 0)}</td>}
+                    {spendShown && <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtCost(b.spentMonthCents || 0)}</td>}
                     <td className="py-2">
                       {hasCap ? (
                         <div className="flex items-center gap-2">
@@ -426,14 +510,31 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
         </div>
       </section>}
 
+      {showOverview && (
+        <div className="grid lg:grid-cols-2 gap-3" data-analytics-breakdown="1">
+          <section className="glass p-3 sm:p-4 min-w-0">
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per project · 24h</div>
+            {breakdownErr ? <LoadError compact title="project breakdown" message={breakdownErr} onRetry={loadBreakdown} /> : (
+              <ShareTable rows={breakdown.byProject} total={breakdown.total} nameOf={(r) => r.name} />
+            )}
+          </section>
+          <section className="glass p-3 sm:p-4 min-w-0">
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per mission · 24h</div>
+            {breakdownErr ? <LoadError compact title="mission breakdown" message={breakdownErr} onRetry={loadBreakdown} /> : (
+              <ShareTable rows={breakdown.byMission} total={breakdown.total} nameOf={(r) => r.name} />
+            )}
+          </section>
+        </div>
+      )}
+
       {(showOverview || showUsage) && <div className="grid lg:grid-cols-2 gap-3">
         <section className="glass p-3 sm:p-4 min-w-0">
-          <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per agent · 30d</div>
-          <ShareTable rows={(analytics.byAgent || []).map((r) => ({ ...r, key: r.agentId }))} total={agentTotal} nameOf={(r) => r.name || state.agents.find((a) => a.id === r.agentId)?.name || r.agentId} />
+          <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per agent · 24h</div>
+          <ShareTable showSpend={spendShown} rows={agentRows24.map((r) => ({ ...r, key: r.agentId }))} total={agentTotal} nameOf={(r) => r.name || state.agents.find((a) => a.id === r.agentId)?.name || r.agentId} />
         </section>
         <section className="glass p-3 sm:p-4 min-w-0">
-          <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per model · 30d</div>
-          <ShareTable rows={(analytics.byModel || []).map((r) => ({ ...r, key: r.model }))} total={modelTotal} nameOf={(r) => r.model} />
+          <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per model · 24h</div>
+          <ShareTable showSpend={spendShown} rows={modelRows24.map((r) => ({ ...r, key: r.model }))} total={modelTotal} nameOf={(r) => (!r.model || r.model === "(unknown)") ? ("CLI default" + (breakdown.defaultCli ? " · " + breakdown.defaultCli : "")) : r.model} />
         </section>
       </div>}
     </div>

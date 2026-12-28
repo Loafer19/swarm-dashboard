@@ -43,6 +43,13 @@ export function buildAnalytics(events, { dailyBudgetUsd = null, now = Date.now()
 
   const byAgent = new Map();
   const byModel = new Map();
+  // Same buckets limited to the last 24 hours, so per-agent rows add up to tokens24h.
+  const byAgent24h = new Map();
+  const byModel24h = new Map();
+  let freshTokens24h = 0;
+  let cachedTokens24h = 0;
+  let runs24h = 0;
+  const runs24 = new Set();
   let todayCostCents = 0;
   let spend24hCents = 0;
   let tokens24h = 0;
@@ -53,17 +60,24 @@ export function buildAnalytics(events, { dailyBudgetUsd = null, now = Date.now()
     const at = new Date(e.at || e.occurredAt || e.occurred_at || 0).getTime();
     if (!Number.isFinite(at)) continue;
     const cents = Number(e.costCents ?? e.cost_cents ?? 0) || 0;
-    const tokens = Number.isFinite(Number(e.tokens))
-      ? Number(e.tokens)
-      : (Number(e.inputTokens ?? e.input_tokens ?? 0) || 0) + (Number(e.outputTokens ?? e.output_tokens ?? 0) || 0);
+    const input = Number(e.inputTokens ?? e.input_tokens ?? 0) || 0;
+    const output = Number(e.outputTokens ?? e.output_tokens ?? 0) || 0;
+    const cached = Number(e.cachedInputTokens ?? e.cached_input_tokens ?? e.cachedTokens ?? 0) || 0;
+    const tokens = Number.isFinite(Number(e.tokens)) ? Number(e.tokens) : input + output;
+    // Fresh = tokens that were not served from the prompt cache.
+    const fresh = Math.max(0, tokens - cached);
     const agentId = e.agentId || e.agent_id || null;
     const model = e.model || "(unknown)";
     const runId = e.runId || e.heartbeat_run_id || null;
 
     if (at >= todayMs && at <= now + 5000) todayCostCents += cents;
-    if (at >= since24 && at <= now + 5000) {
+    const in24 = at >= since24 && at <= now + 5000;
+    if (in24) {
       spend24hCents += cents;
       tokens24h += tokens;
+      freshTokens24h += fresh;
+      cachedTokens24h += Math.min(cached, tokens);
+      if (runId) runs24.add(runId);
       if (runId) runCosts.set(runId, (runCosts.get(runId) || 0) + cents);
     }
     const hb = hourlyMap.get(hourKey(at));
@@ -80,7 +94,27 @@ export function buildAnalytics(events, { dailyBudgetUsd = null, now = Date.now()
     m.costCents += cents;
     m.tokens += tokens;
     byModel.set(model, m);
+    if (in24) {
+      if (agentId) {
+        const a = byAgent24h.get(agentId) || { agentId, name: e.agentName || null, costCents: 0, tokens: 0, freshTokens: 0, cachedTokens: 0, runs: 0 };
+        a.costCents += cents;
+        a.tokens += tokens;
+        a.freshTokens += fresh;
+        a.cachedTokens += Math.min(cached, tokens);
+        a.runs += 1;
+        byAgent24h.set(agentId, a);
+      }
+      const mm = byModel24h.get(model) || { model, costCents: 0, tokens: 0, freshTokens: 0, cachedTokens: 0, runs: 0 };
+      mm.costCents += cents;
+      mm.tokens += tokens;
+      mm.freshTokens += fresh;
+      mm.cachedTokens += Math.min(cached, tokens);
+      mm.runs += 1;
+      byModel24h.set(model, mm);
+    }
   }
+  runs24h = runs24.size;
+  const tok = (rows) => rows.map((a) => ({ ...a, costCents: round(a.costCents), tokens: Math.round(a.tokens), freshTokens: Math.round(a.freshTokens), cachedTokens: Math.round(a.cachedTokens) })).sort((a, b) => b.tokens - a.tokens);
 
   const runCount = runCosts.size;
   const avgCostCents = runCount ? [...runCosts.values()].reduce((s, n) => s + n, 0) / runCount : 0;
@@ -95,6 +129,11 @@ export function buildAnalytics(events, { dailyBudgetUsd = null, now = Date.now()
     todayCostCents: round(todayCostCents),
     spend24hCents: round(spend24hCents),
     tokens24h: Math.round(tokens24h),
+    freshTokens24h: Math.round(freshTokens24h),
+    cachedTokens24h: Math.round(cachedTokens24h),
+    runs24h,
+    byAgent24h: tok([...byAgent24h.values()]),
+    byModel24h: tok([...byModel24h.values()]),
     dailyBudgetUsd: budget,
   };
 }

@@ -1,8 +1,9 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { GitPullRequest, ScrollText, Send } from "lucide-react";
 import { api, fetchRunPreview } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Button, CopyButton, Input } from "../ui/index.js";
+import { parseLogStream } from "../logParse.js";
 
 const ACTIVE = new Set(["running", "queued", "starting", "stuck", "in_progress", "pending"]);
 const TERMINAL = new Set(["succeeded", "completed", "done", "failed", "error", "cancelled", "stopped"]);
@@ -86,40 +87,95 @@ function tailsFromLogs(logs) {
   return { stdoutTail: out.slice(-200).join("\n"), stderrTail: err.slice(-200).join("\n") };
 }
 
+const LOG_KIND_LABEL = {
+  message: "message",
+  thinking: "thinking",
+  tool: "tool",
+  result: "tool result",
+  done: "result",
+  error: "error",
+  system: "system",
+  prompt: "prompt",
+  text: "",
+};
+
+function ParsedLog({ items }) {
+  return (
+    <ol className="live-run-parsed" data-parsed-log="1">
+      {items.map((it, i) => (
+        <li key={i} className={"live-run-ev live-run-ev-" + it.kind}>
+          {it.kind !== "text" && (
+            <span className="live-run-ev-kind mono">{it.kind === "tool" ? (it.name || "tool") : LOG_KIND_LABEL[it.kind] || it.kind}</span>
+          )}
+          <span className="live-run-ev-text">{it.text}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function LogView({ stdout, stderr }) {
   const ref = useRef(null);
   const follow = useRef(true);
+  const [raw, setRaw] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [stdout, stderr]);
+  }, [stdout, stderr, raw]);
   const hasOut = nonEmpty(stdout);
   const hasErr = nonEmpty(stderr);
+  const parsedOut = useMemo(() => parseLogStream(stdout), [stdout]);
+  const parsedErr = useMemo(() => parseLogStream(stderr), [stderr]);
+  const hasJson = parsedOut.jsonLines + parsedErr.jsonLines > 0;
   if (!hasOut && !hasErr) {
     return <p className="live-run-empty" role="status">No log yet</p>;
   }
+  const showRaw = raw || !hasJson;
   return (
-    <div
-      ref={ref}
-      className="live-run-log scroll-thin"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
-      }}
-    >
-      <div className="live-run-stream">
-        <div className="live-run-k">stdout</div>
-        {hasOut ? <pre className="live-run-pre">{stdout}</pre> : <p className="live-run-empty">No stdout yet</p>}
-      </div>
-      <div className="live-run-stream">
-        <div className="live-run-k">stderr</div>
-        {hasErr ? <pre className="live-run-pre live-run-pre-err">{stderr}</pre> : <p className="live-run-empty">No stderr</p>}
+    <div className="live-run-logwrap">
+      {hasJson && (
+        <div className="live-run-logbar">
+          <span className="mono live-run-empty">{showRaw ? "Raw event stream" : "Parsed messages and tool calls"}</span>
+          <button type="button" className="live-run-rawtoggle mono" aria-pressed={raw} onClick={() => setRaw((v) => !v)} data-action="toggle-raw-log">
+            {raw ? "Parsed" : "Raw"}
+          </button>
+        </div>
+      )}
+      <div
+        ref={ref}
+        className="live-run-log scroll-thin"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+        }}
+      >
+        <div className="live-run-stream">
+          <div className="live-run-k">stdout</div>
+          {hasOut ? (showRaw ? <pre className="live-run-pre">{stdout}</pre> : <ParsedLog items={parsedOut.items} />) : <p className="live-run-empty">No stdout yet</p>}
+        </div>
+        {(hasErr || showRaw) && (
+          <div className="live-run-stream">
+            <div className="live-run-k">stderr</div>
+            {hasErr ? (showRaw ? <pre className="live-run-pre live-run-pre-err">{stderr}</pre> : <ParsedLog items={parsedErr.items} />) : <p className="live-run-empty">No stderr</p>}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function DiffView({ branch, prUrl, summary, stat }) {
+export function diffAbsentReason({ status = "", branch = "", summary = null } = {}) {
+  const st = String(status || "").toLowerCase();
+  const note = summary && typeof summary === "object" && typeof summary.note === "string" ? summary.note : "";
+  if (/worktree removed/.test(note)) return "No diff saved: the run's worktree was removed before the diff was captured.";
+  if (/diff failed/.test(note)) return "Diff could not be computed: " + note;
+  if (ACTIVE.has(st)) return "No diff yet — changes appear here while the run edits files.";
+  if (!branch && !(summary && typeof summary === "object" && summary.worktreePath)) return "No diff: this run had no git worktree (for example a supervisor turn or a non-git folder).";
+  if (TERMINAL.has(st)) return "No file changes recorded for this run: the branch has no commits or edits beyond its base.";
+  return "No diff yet";
+}
+
+function DiffView({ branch, prUrl, summary, stat, status = "" }) {
   const files = summary && typeof summary === "object" && Array.isArray(summary.changedFiles) ? summary.changedFiles : [];
   const insertions = summary && typeof summary === "object" ? Number(summary.insertions || 0) : 0;
   const deletions = summary && typeof summary === "object" ? Number(summary.deletions || 0) : 0;
@@ -165,7 +221,7 @@ function DiffView({ branch, prUrl, summary, stat }) {
           {extra > 0 && <li className="live-run-empty">+{extra} more</li>}
         </ul>
       )}
-      {stat ? <pre className="live-run-pre">{stat}</pre> : files.length === 0 ? <p className="live-run-empty" role="status">No diff yet</p> : null}
+      {stat ? <pre className="live-run-pre">{stat}</pre> : files.length === 0 ? <p className="live-run-empty" role="status" data-diff-absent="1">{diffAbsentReason({ status, branch, summary })}</p> : null}
     </div>
   );
 }
@@ -316,7 +372,7 @@ export default function LiveRunPanel({
           >
             {pane === "log"
               ? <LogView stdout={stdout} stderr={stderr} />
-              : <DiffView branch={branchName} prUrl={pull} summary={summary} stat={stat} />}
+              : <DiffView branch={branchName} prUrl={pull} summary={summary} stat={stat} status={live?.status || status} />}
           </div>
           {active && (
             <form className="live-run-steer" data-steer="1" onSubmit={submitSteer}>

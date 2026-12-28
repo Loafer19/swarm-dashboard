@@ -6,6 +6,7 @@ import { api, clearFinishedPlaybookRuns, deletePlaybookRun } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
+import { LoadError } from "../ui/LoadError.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
 import { MissionModeHint } from "../features/TopologyExplain.jsx";
 import { onWsMessage } from "../wsBus.js";
@@ -783,8 +784,10 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 }
 
 // ---------------- View ----------------
-export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null }) {
-  const [tab, setTab] = useState(initialTab === "topology" ? "topology" : "dag");
+export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null, tab: tabProp = null, onTabChange = null }) {
+  const [tabState, setTabState] = useState(initialTab === "topology" ? "topology" : "dag");
+  const tab = tabProp || tabState;
+  const setTab = (v) => { setTabState(v); onTabChange?.(v); };
   const [playbooks, setPlaybooks] = useState([]);
   const [runs, setRuns] = useState([]);
   const [mode, setMode] = useState(null);
@@ -799,6 +802,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const [nowTick, setNowTick] = useState(0);
   const loaded = useRef(false);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const reload = useCallback(async () => {
     try {
@@ -808,7 +812,9 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
       setMode(p.mode || null);
       loaded.current = true;
       setInitialLoading(false);
+      setLoadError("");
     } catch (e) {
+      setLoadError(e.message || "Request failed");
       pushToast({ ok: false, text: e.message });
       // Don't spin forever if the first fetch fails; the fallback poll keeps retrying.
       if (!loaded.current) setInitialLoading(false);
@@ -938,14 +944,6 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="pb-h2"><Workflow size={16} strokeWidth={1.75} /> Playbooks</h2>
-              <div className="pb-seg" role="tablist" aria-label="Orchestration mode">
-                <button type="button" role="tab" aria-selected={tab === "dag"} className={"pb-seg-btn" + (tab === "dag" ? " pb-seg-on" : "")} onClick={() => setTab("dag")} data-tab="dag">
-                  <Workflow size={12} strokeWidth={1.75} /> DAG Pipelines
-                </button>
-                <button type="button" role="tab" aria-selected={tab === "topology"} className={"pb-seg-btn" + (tab === "topology" ? " pb-seg-on" : "")} onClick={() => setTab("topology")} data-tab="topology">
-                  <Waypoints size={12} strokeWidth={1.75} /> Topology Studio
-                </button>
-              </div>
             </div>
             <div className="mono text-[11px] text-white/55 mt-1">
               {tab === "topology"
@@ -972,7 +970,9 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
           {playbooks.map((pb) => (
             <RecipeCard key={pb.id} pb={pb} onRun={setLaunch} onEdit={(p) => setEditor({ initial: p })} onDuplicate={duplicate} onDelete={remove} />
           ))}
-          {!playbooks.length && loaded.current && <div className="mono text-[11px] text-white/50">No playbooks yet.</div>}
+          {!playbooks.length && (loaded.current || loadError) && (loadError
+            ? <LoadError title="playbooks" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
+            : <div className="mono text-[11px] text-white/50">No playbooks yet.</div>)}
         </div>
 
         <div className="pb-bottom">

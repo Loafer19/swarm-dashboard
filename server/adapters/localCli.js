@@ -767,6 +767,20 @@ export function createLocalCliAdapter({ memory } = {}) {
     return out;
   }
 
+  // Diff against the point where the worker branch left its base, so committed
+  // work is counted too (git diff HEAD only sees uncommitted edits). Untracked
+  // files are added from git status.
+  async function diffBaseRef(cwd) {
+    for (const ref of ["origin/HEAD", "origin/main", "origin/master", "main", "master"]) {
+      try {
+        const mb = await git(cwd, ["merge-base", "HEAD", ref]);
+        const sha = String(mb.stdout || "").trim();
+        if (sha) return sha;
+      } catch { /* try the next candidate */ }
+    }
+    return "HEAD";
+  }
+
   async function captureDiff(run) {
     if (run._diffFromWorker && run.diffSummary && typeof run.diffSummary === "object") return run.diffSummary;
     const summary = {
@@ -780,13 +794,44 @@ export function createLocalCliAdapter({ memory } = {}) {
     };
     if (run.worktreePath && fs.existsSync(run.worktreePath)) {
       try {
-        const [status, stat, numstat] = await Promise.all([
-          git(run.worktreePath, ["status", "--short"]),
-          git(run.worktreePath, ["diff", "--stat", "HEAD"]),
-          git(run.worktreePath, ["diff", "--numstat", "HEAD"]),
+        const base = await diffBaseRef(run.worktreePath);
+        const [status, stat, numstat, names] = await Promise.all([
+          git(run.worktreePath, ["status", "--short", "--untracked-files=all"]),
+          git(run.worktreePath, ["diff", "--stat", base]),
+          git(run.worktreePath, ["diff", "--numstat", base]),
+          git(run.worktreePath, ["diff", "--name-only", base]),
         ]);
-        summary.changedFiles = statusPaths(status.stdout);
-        summary.diffStat = stat.stdout.trim();
+        const files = [];
+        const seen = new Set();
+        const add = (f) => { const k = String(f || "").trim(); if (k && !seen.has(k)) { seen.add(k); files.push(k); } };
+        for (const f of String(names.stdout || "").split("\n")) add(f);
+        const untracked = [];
+        for (const line of String(status.stdout || "").split("\n")) {
+          if (!line.trim()) continue;
+          if (line.startsWith("??")) {
+            const f = line.slice(3).trim();
+            if (f && !seen.has(f)) untracked.push(f);
+            add(f);
+          } else {
+            for (const f of statusPaths(line)) add(f);
+          }
+        }
+        summary.changedFiles = files;
+        const statLines = [stat.stdout.trim()];
+        for (const f of untracked) {
+          let added = 0;
+          try {
+            const full = path.join(run.worktreePath, f);
+            const st = fs.statSync(full);
+            if (st.isFile() && st.size < 2 * 1024 * 1024) {
+              const text = fs.readFileSync(full, "utf8");
+              added = text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
+            }
+          } catch { /* binary or unreadable */ }
+          summary.insertions += added;
+          statLines.push(" " + f + " | " + added + " + (untracked)");
+        }
+        summary.diffStat = statLines.filter(Boolean).join("\n");
         for (const line of numstat.stdout.split("\n")) {
           if (!line.trim()) continue;
           const [added, deleted] = line.split("\t");
@@ -794,9 +839,17 @@ export function createLocalCliAdapter({ memory } = {}) {
           summary.insertions += Number(added) || 0;
           summary.deletions += Number(deleted) || 0;
         }
+        summary.base = base === "HEAD" ? "HEAD" : base.slice(0, 12);
+        summary.capturedAt = new Date().toISOString();
       } catch (e) {
         summary.note = [summary.note, "diff failed: " + String(e.message || e).slice(0, 180)].filter(Boolean).join(" · ");
       }
+    } else if (run.worktreePath) {
+      // Worktree was removed after the run: keep the last captured diff.
+      if (run.diffSummary && typeof run.diffSummary === "object") return run.diffSummary;
+      summary.note = [summary.note, "worktree removed; diff was not captured"].filter(Boolean).join(" · ");
+    } else if (run.diffSummary && typeof run.diffSummary === "object") {
+      return run.diffSummary;
     }
     run.diffSummary = summary;
     return summary;

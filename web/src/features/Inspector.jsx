@@ -6,7 +6,7 @@ import { pushToast } from "../toast.js";
 import { ConfirmDeleteButton, CopyButton, DrawerShell, Hint, Input } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
-import LiveRunPanel, { runIsActive } from "./LiveRunPanel.jsx";
+import LiveRunPanel, { runIsActive, diffAbsentReason } from "./LiveRunPanel.jsx";
 import { BudgetBars } from "./BudgetBars.jsx";
 
 function WorktreeCard({ run, live }) {
@@ -28,6 +28,9 @@ function WorktreeCard({ run, live }) {
       </div>
       {worktreePath && <div className="copy-host flex items-center gap-1 min-w-0"><div className="mono text-[10px] text-white/45 truncate" title={worktreePath}>{worktreePath}</div><CopyButton value={worktreePath} label="Copy worktree path" /></div>}
       {note && <div className="text-[11px] text-white/50">{note}</div>}
+      {files.length === 0 && !diff?.diffStat && (
+        <div className="text-[11px] text-white/50" data-diff-absent="1">{diffAbsentReason({ status: live?.status || run?.status, branch, summary: diff || (worktreePath ? { worktreePath } : null) })}</div>
+      )}
       {(files.length > 0 || diff?.diffStat) && (
         <details className="tech-details">
           <summary className="mono text-[10px] text-white/55">Changed files</summary>
