@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   Activity, AlertTriangle, BarChart3, Bot, Check, Clock, Coins, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, listMemoryScopes, listRepos, listTopologies, promoteMemory, runMissionGate } from "../api.js";
+import { api, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
+import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
@@ -113,6 +114,8 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
   const [customRepoPath, setCustomRepoPath] = useState("");
   const [branchChoice, setBranchChoice] = useState("");
   const [customBranch, setCustomBranch] = useState("");
+  const [targetNode, setTargetNode] = useState("auto");
+  const [workerNodes, setWorkerNodes] = useState([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => { if (initialTopologyId) setTopologyId(initialTopologyId); }, [initialTopologyId]);
@@ -131,6 +134,11 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
         setBranchChoice((cur) => cur || list[0].currentBranch || list[0].branches?.[0] || "main");
       }
     }).catch(() => {});
+    let cancelled = false;
+    listWorkers()
+      .then((r) => { if (!cancelled) setWorkerNodes(Array.isArray(r?.nodes) ? r.nodes : []); })
+      .catch(() => { if (!cancelled) setWorkerNodes([]); });
+    return () => { cancelled = true; };
   }, []);
 
   const selectedRepo = useMemo(() => repos.find((r) => r.path === repoChoice) || null, [repos, repoChoice]);
@@ -178,6 +186,8 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
     ];
   }, [selectedRepo]);
 
+  const nodeOptions = useMemo(() => targetNodeOptions(workerNodes), [workerNodes]);
+
   const resolvedRepoPath = repoChoice === "__custom__" ? customRepoPath.trim() : repoChoice;
   const resolvedBaseRef = (repoChoice === "__custom__" || branchChoice === "__custom__")
     ? customBranch.trim()
@@ -204,6 +214,7 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
           projectScopeId: projectScopeId || undefined,
           repoPath: resolvedRepoPath || undefined,
           baseRef: resolvedBaseRef || undefined,
+          targetNode: targetNode || "auto",
         }),
       });
       onCreated(res.mission);
@@ -281,6 +292,11 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
             )}
           </label>
         </div>
+
+        <label className="pb-field" data-field="target-node">
+          <span>Target Node</span>
+          <Select ariaLabel="Target Node" value={targetNode} onValueChange={setTargetNode} options={nodeOptions} />
+        </label>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label className="pb-field">

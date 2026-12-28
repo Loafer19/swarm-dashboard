@@ -11,6 +11,7 @@ import { mountMemoryScopes } from "./memory-scopes.js";
 import { mountTopologies } from "./topologies.js";
 import { mountPlugins } from "./plugins.js";
 import { mountLocal } from "./local.js";
+import { mountWorkers } from "./workers.js";
 
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, topologies }) {
   mountAuth(app, memory);
@@ -18,6 +19,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   app.use("/api", (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: "auth_required" })));
   mountRead(app, { memory, demoStore, runtime });
   mountLocal(app);
+  mountWorkers(app);
   control.mount(app);
   mountBudgets(app, { memory, refresh: (broadcast) => runtime.refresh(broadcast) });
   mountPlugins(app);

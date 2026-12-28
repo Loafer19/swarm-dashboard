@@ -29,4 +29,5 @@ export const runMissionGate = (id, body = {}) => api("/api/missions/" + encodeUR
 export const postMissionMailbox = (id, body = {}) => api("/api/missions/" + encodeURIComponent(id) + "/mailbox", { method: "POST", body: JSON.stringify(body) });
 
 export const listRepos = () => api("/api/repos");
+export const listWorkers = () => api("/api/workers");
 export const resumeMission = (id, body = {}) => api("/api/missions/" + encodeURIComponent(id) + "/resume", { method: "POST", body: JSON.stringify(body) });

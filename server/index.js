@@ -19,6 +19,7 @@ import { createMemoryScopes } from "./store/memory-scopes.js";
 import { createTopologies } from "./store/topologies.js";
 import { authed } from "./routes/auth.js";
 import { createBudgetEnforcer } from "./store/budget-enforce.js";
+import { handleWorkerUpgrade, refreshHubInventory } from "./store/workers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -48,6 +49,7 @@ app.get(/^(?!\/(api|ws|healthz)).*/, (_req, res) => res.sendFile(path.join(dist,
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
+const workerWss = new WebSocketServer({ noServer: true });
 memory.wss = wss;
 
 function sendAll(msg) {
@@ -57,7 +59,10 @@ function sendAll(msg) {
 memory.sendAll = sendAll;
 
 server.on("upgrade", (req, socket, head) => {
-  const url = new URL(req.url, "http://x");
+  let url;
+  try { url = new URL(req.url || "/", "http://127.0.0.1"); }
+  catch { socket.destroy(); return; }
+  if (handleWorkerUpgrade(req, socket, head, url, workerWss)) return;
   if (url.pathname !== "/ws") return socket.destroy();
   if (!authed(req)) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); return socket.destroy(); }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
@@ -93,7 +98,8 @@ memory.telegram = createTelegram({
 });
 memory.telegram.start();
 
-server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", adapter=" + getActiveAdapter().id + ")"));
+server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", adapter=" + getActiveAdapter().id + ", workers=" + Boolean(process.env.SWARM_WORKER_TOKEN) + ")"));
+refreshHubInventory().catch(() => {});
 runtime.refresh(false);
 playbooks.boot();
 missions.boot();
