@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, Hexagon, Inbox, LayoutGrid, Plus, Radio, Settings, Workflow } from "lucide-react";
+import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
 import CardsView from "./views/CardsView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
 import MatrixView from "./views/MatrixView.jsx";
@@ -18,6 +18,7 @@ import { emitWsMessage } from "./wsBus.js";
 import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
+import NodesPanel from "./features/NodesPanel.jsx";
 import { usePlugins } from "./plugins.js";
 
 export { api };
@@ -116,6 +117,7 @@ const MODES = [
   { id: "timeline", label: "Timeline", icon: GanttChart },
   { id: "analytics", label: "Analytics", icon: ChartColumn },
   { id: "playbooks", label: "Playbooks", icon: Workflow },
+  { id: "nodes", label: "Nodes", icon: Server },
 ];
 
 function initialScene() {
@@ -515,6 +517,7 @@ export default function App() {
           : mode === "matrix" ? <MatrixView {...props} />
           : mode === "timeline" ? <TimelineView {...props} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} initialMissionId={initialLink.missionId} />
+          : mode === "nodes" ? <NodesPanel />
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
