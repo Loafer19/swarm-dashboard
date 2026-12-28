@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, BarChart3, Bot, ClipboardList, LayoutDashboard, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import { targetNodeOptions } from "./workerNodes.js";
@@ -961,7 +961,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   const [missionFilter, setMissionFilter] = useState("all");
   const [presetTopologyId, setPresetTopologyId] = useState("");
   const [busy, setBusy] = useState(false);
-  const [feedTab, setFeedTab] = useState("feed");
+  const [feedTab, setFeedTab] = useState("overview");
   const loaded = useRef(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [supervisorApiConfigured, setSupervisorApiConfigured] = useState(false);
@@ -1143,7 +1143,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </Panel>
       ) : (
         <div className="msn-workspace">
-          <Panel className="msn-graph-card">
+          <Panel className="msn-graph-card msn-detail-card" data-mission-detail="1">
             <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-white/10">
               <div className="min-w-0">
                 <div className="text-[14px] font-semibold truncate">{shown.title}</div>
@@ -1250,37 +1250,39 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
               </div>
             )}
 
-            <HubSpokeGraph
-              mission={shown}
-              selectedWorkerId={liveSelectedWorker?.id || null}
-              onSelectWorker={(w) => setSelectedWorker(w)}
-              onNudge={doNudge}
-              onAction={doAction}
-              busy={busy}
-            />
-          </Panel>
 
-          {/* Decision Feed / Blackboard */}
-          <Panel className="msn-feed-card">
-            <div className="msn-feed-head pb-2 mb-2 border-b border-white/10">
-              <div className="msn-feed-tabs" role="tablist" aria-label="Mission feed">
-                <button type="button" role="tab" aria-selected={feedTab === "feed"} className={"msn-feed-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
-                  <Activity size={14} strokeWidth={1.75} className="text-accent" /> Feed
-                </button>
-                <button type="button" role="tab" aria-selected={feedTab === "blackboard"} className={"msn-feed-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
-                  Blackboard ({blackboardCount(shown.blackboard)})
-                </button>
-                <button type="button" role="tab" aria-selected={feedTab === "telemetry"} className={"msn-feed-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => setFeedTab("telemetry")} data-feed-tab="telemetry">
-                  <BarChart3 size={12} strokeWidth={1.75} /> Telemetry
-                </button>
-              </div>
-              {feedTab === "feed" && <span className="msn-feed-count mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>}
-            </div>
-            {feedTab === "blackboard" ? (
-              <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
-            ) : feedTab === "telemetry" ? (
-              <TelemetryPanel mission={shown} />
-            ) : (
+        <div className="msn-detail-tabs" role="tablist" aria-label="Mission detail">
+          <button type="button" role="tab" id="msn-tab-overview" aria-controls="msn-tabpanel" aria-selected={feedTab === "overview"} className={"msn-detail-tab" + (feedTab === "overview" ? " on" : "")} onClick={() => setFeedTab("overview")} data-feed-tab="overview">
+            <LayoutDashboard size={14} strokeWidth={1.75} className="shrink-0" /> Overview
+          </button>
+          <button type="button" role="tab" id="msn-tab-feed" aria-controls="msn-tabpanel" aria-selected={feedTab === "feed"} className={"msn-detail-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
+            <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Feed
+            <span className="msn-detail-tab-count mono" data-feed-count="1">{(shown.decisions || []).length}</span>
+          </button>
+          <button type="button" role="tab" id="msn-tab-blackboard" aria-controls="msn-tabpanel" aria-selected={feedTab === "blackboard"} className={"msn-detail-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
+            <ClipboardList size={14} strokeWidth={1.75} className="shrink-0" /> Blackboard
+            <span className="msn-detail-tab-count mono" data-blackboard-count="1">{blackboardCount(shown.blackboard)}</span>
+          </button>
+          <button type="button" role="tab" id="msn-tab-telemetry" aria-controls="msn-tabpanel" aria-selected={feedTab === "telemetry"} className={"msn-detail-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => setFeedTab("telemetry")} data-feed-tab="telemetry">
+            <BarChart3 size={14} strokeWidth={1.75} className="shrink-0" /> Telemetry
+          </button>
+        </div>
+
+        <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
+          {feedTab === "overview" ? (
+            <HubSpokeGraph
+                mission={shown}
+                selectedWorkerId={liveSelectedWorker?.id || null}
+                onSelectWorker={(w) => setSelectedWorker(w)}
+                onNudge={doNudge}
+                onAction={doAction}
+                busy={busy}
+              />
+          ) : feedTab === "blackboard" ? (
+            <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
+          ) : feedTab === "telemetry" ? (
+            <TelemetryPanel mission={shown} />
+          ) : (
             <div className="msn-feed scroll-thin">
               {(shown.decisions || []).length === 0 ? (
                 <div className="mono text-[11px] text-white/40 py-4 text-center">Waiting for first supervisor cycle…</div>
@@ -1295,8 +1297,9 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 </div>
               ))}
             </div>
-            )}
-          </Panel>
+          )}
+        </div>
+      </Panel>
         </div>
       )}
 
