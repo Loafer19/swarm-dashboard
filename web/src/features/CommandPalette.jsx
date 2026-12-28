@@ -7,7 +7,7 @@ import { Modal } from "../ui/index.js";
 
 // Upgraded ⌘K: searches Agents, Tasks, Playbooks (presets + runs) and Views,
 // with inline quick actions (Wake / Pause / Stop / Inspect, Run playbook, Inbox, Settings → Plugins).
-export default function CommandPalette({ state, modes, mode, workspaceView, sceneMode, showLabels, heatmap, plugins = {}, onClose, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap }) {
+export default function CommandPalette({ state, modes, mode, projects = [], onOpenProject, sceneMode, showLabels, heatmap, plugins = {}, onClose, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap }) {
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const [error, setError] = useState("");
@@ -84,7 +84,7 @@ export default function CommandPalette({ state, modes, mode, workspaceView, scen
     out.push({ id: "labels", icon: Tags, group: "Actions", label: showLabels ? "Hide graph labels" : "Show graph labels", hint: "Swarm", run: () => onLabels(!showLabels) });
     out.push({ id: "heatmap", icon: Flame, group: "Actions", label: heatmap ? "Heatmap off" : "Heatmap on", hint: "load coloring", run: () => onHeatmap?.(!heatmap) });
     return out;
-  }, [state, modes, mode, workspaceView, sceneMode, showLabels, heatmap, allow3d, playbooks, pbRuns, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap]);
+  }, [state, modes, mode, projects, onOpenProject, sceneMode, showLabels, heatmap, allow3d, playbooks, pbRuns, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap]);
 
   const filtered = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
