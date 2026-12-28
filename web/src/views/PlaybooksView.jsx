@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, RefreshCw, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, RefreshCw, RotateCcw, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
 } from "lucide-react";
-import { api } from "../api.js";
+import { api, clearFinishedPlaybookRuns, deletePlaybookRun } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, Drawer, Hint, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import MissionsPanel from "../features/MissionsPanel.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
@@ -383,9 +383,13 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
             <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name}><Copy size={14} strokeWidth={1.75} /></Button>
           </Hint>
           {!pb.builtin && (
-            <Hint content="Delete playbook" side="top">
-              <Button variant="ghost" onClick={() => onDelete(pb)} aria-label={"Delete " + pb.name}><Trash2 size={14} strokeWidth={1.75} /></Button>
-            </Hint>
+            <ConfirmDeleteButton
+              iconOnly
+              tooltip="Delete playbook"
+              ariaLabel={"Delete " + pb.name}
+              dataAction="delete-playbook"
+              onConfirm={() => onDelete(pb)}
+            />
           )}
         </div>
       </div>
@@ -787,6 +791,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const [runs, setRuns] = useState([]);
   const [mode, setMode] = useState(null);
   const [selectedRunId, setSelectedRunId] = useState(() => initialRunId || null);
+  const [runFilter, setRunFilter] = useState("all");
   useEffect(() => { if (initialRunId) setSelectedRunId(initialRunId); }, [initialRunId]);
   const [metric, setMetric] = useState(() => localStorage.getItem("swarm.pbMetric") || "time");
   const [launch, setLaunch] = useState(null);
@@ -827,6 +832,10 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
         next[i] = run;
         return next;
       });
+    } else if (m.type === "playbook_run_deleted" && m.id) {
+      setRuns((prev) => prev.filter((r) => r.id !== m.id));
+    } else if (m.type === "playbook_runs_cleared") {
+      reload();
     } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
       setPlaybooks(m.playbooks);
       setInitialLoading(false);
@@ -896,13 +905,46 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   };
 
   const remove = async (pb) => {
-    if (!window.confirm("Delete playbook “" + pb.name + "”?")) return;
     try {
       await api("/api/playbooks/" + pb.id, { method: "DELETE" });
       setPlaybooks((prev) => prev.filter((p) => p.id !== pb.id));
       pushToast({ ok: true, text: "Deleted " + pb.name });
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
+
+  const removeRun = async (run) => {
+    try {
+      await deletePlaybookRun(run.id);
+      setRuns((prev) => prev.filter((r) => r.id !== run.id));
+      if (selectedRunId === run.id) setSelectedRunId(null);
+      pushToast({ ok: true, text: "Run deleted" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const clearFinished = async () => {
+    try {
+      const res = await clearFinishedPlaybookRuns();
+      setRuns((prev) => prev.filter((r) => ACTIVE.has(r.status)));
+      pushToast({ ok: true, text: "Cleared " + (res.removed || 0) + " finished runs" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const rerun = async (r) => {
+    const pb = playbooks.find((p) => p.id === r.playbookId);
+    if (!pb) { pushToast({ ok: false, text: "Original playbook no longer exists" }); return; }
+    try {
+      await start(pb, r.task, r.budgetCapUsd);
+      pushToast({ ok: true, text: "Re-run launched" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const finishedRunsCount = useMemo(() => runs.filter((r) => !ACTIVE.has(r.status)).length, [runs]);
+  const filteredRuns = useMemo(() => runs.filter((r) => {
+    if (runFilter === "active") return ACTIVE.has(r.status);
+    if (runFilter === "done") return r.status === "done" || r.status === "succeeded";
+    if (runFilter === "failed") return ["failed", "rejected", "stopped", "cancelled", "budget_stopped"].includes(r.status);
+    return true;
+  }), [runs, runFilter]);
 
   return (
     <div className="pb-view scroll-thin" data-view="playbooks">
@@ -972,26 +1014,68 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
           )}
 
           <Panel className="pb-history">
-            <div className="pb-section-head"><span className="mono text-[10px] tracking-[0.2em] text-white/60">RECENT RUNS · {runs.length}</span></div>
+            <div className="pb-section-head flex-wrap gap-2">
+              <span className="mono text-[10px] tracking-[0.2em] text-white/60">RECENT RUNS · {filteredRuns.length}{runFilter !== "all" ? "/" + runs.length : ""}</span>
+              <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+                <div className="seg" role="tablist" aria-label="Filter runs by status">
+                  {[["all", "All"], ["active", "Active"], ["done", "Done"], ["failed", "Failed"]].map(([id, label]) => (
+                    <button key={id} type="button" role="tab" aria-selected={runFilter === id} data-on={runFilter === id ? "1" : "0"} onClick={() => setRunFilter(id)} data-run-filter={id}>{label}</button>
+                  ))}
+                </div>
+                {finishedRunsCount > 0 && (
+                  <ConfirmDeleteButton
+                    label={"Clear finished (" + finishedRunsCount + ")"}
+                    tooltip="Remove all completed, failed, and stopped runs"
+                    dataAction="clear-finished-runs"
+                    onConfirm={clearFinished}
+                  />
+                )}
+              </div>
+            </div>
             <div className="pb-history-list scroll-thin">
-              {runs.map((r) => (
-                <button key={r.id} type="button" className={"pb-history-row" + (shownRun?.id === r.id ? " on" : "")} onClick={() => setSelectedRunId(r.id)} data-history={r.id}>
-                  <StatusPill status={r.status} />
-                  <span className="pb-history-name truncate"><b>{r.playbookName}</b> · {r.task}</span>
-                  <span className="pb-history-mini mono" title="Share of time per step">
-                    {r.steps.map((s, i) => {
-                      const tot = r.steps.reduce((a, x) => a + (x.elapsedSec || 0), 0);
-                      const w = tot ? ((s.elapsedSec || 0) / tot) * 100 : 100 / r.steps.length;
-                      return <i key={i} style={{ width: w + "%", background: SEG_COLORS[i % SEG_COLORS.length], opacity: s.elapsedSec ? 1 : 0.25 }} />;
-                    })}
-                  </span>
-                  <span className="mono pb-history-stat">{fmtSecs(r.elapsedSec)}</span>
-                  <span className="mono pb-history-stat">{fmtTokens(r.tokens)} tok</span>
-                  <span className="mono pb-history-stat">{fmtUsd(r.costUsd)}</span>
-                  <span className="mono pb-history-stat text-white/50">{new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })}</span>
-                </button>
-              ))}
-              {!runs.length && !initialLoading && <div className="mono text-[11px] text-white/50 px-1 py-2">No runs yet.</div>}
+              {filteredRuns.map((r) => {
+                const isActive = ACTIVE.has(r.status);
+                return (
+                  <div key={r.id} className="pb-history-item hover-reveal-host" data-history-item={r.id}>
+                    <button type="button" className={"pb-history-row" + (shownRun?.id === r.id ? " on" : "")} onClick={() => setSelectedRunId(r.id)} data-history={r.id}>
+                      <StatusPill status={r.status} />
+                      <span className="pb-history-name truncate"><b>{r.playbookName}</b> · {r.task}</span>
+                      <span className="pb-history-mini mono" title="Share of time per step">
+                        {r.steps.map((s, i) => {
+                          const tot = r.steps.reduce((a, x) => a + (x.elapsedSec || 0), 0);
+                          const w = tot ? ((s.elapsedSec || 0) / tot) * 100 : 100 / r.steps.length;
+                          return <i key={i} style={{ width: w + "%", background: SEG_COLORS[i % SEG_COLORS.length], opacity: s.elapsedSec ? 1 : 0.25 }} />;
+                        })}
+                      </span>
+                      <span className="mono pb-history-stat">{fmtSecs(r.elapsedSec)}</span>
+                      <span className="mono pb-history-stat">{fmtTokens(r.tokens)} tok</span>
+                      <span className="mono pb-history-stat">{fmtUsd(r.costUsd)}</span>
+                      <span className="mono pb-history-stat text-white/50">{new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })}</span>
+                    </button>
+                    <div className="pb-history-actions hover-reveal-actions">
+                      <Hint content="Re-run with same playbook & task" side="top">
+                        <Button variant="ghost" size="sm" onClick={() => rerun(r)} aria-label={"Re-run " + r.playbookName} data-action="rerun-playbook">
+                          <RotateCcw size={14} strokeWidth={1.75} />
+                        </Button>
+                      </Hint>
+                      {!isActive && (
+                        <ConfirmDeleteButton
+                          iconOnly
+                          tooltip="Delete run"
+                          ariaLabel={"Delete run " + r.id}
+                          dataAction="delete-run"
+                          onConfirm={() => removeRun(r)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {!filteredRuns.length && !initialLoading && (
+                <div className="mono text-[11px] text-white/50 px-1 py-2">
+                  {runs.length ? "No runs match this filter." : "No runs yet."}
+                </div>
+              )}
             </div>
           </Panel>
         </div>

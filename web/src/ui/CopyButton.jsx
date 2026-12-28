@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Hint } from "./Tooltip.jsx";
+import { pushToast } from "../toast.js";
 
 export function CopyButton({ value, label = "Copy", className = "", alwaysVisible = false, size = 12 }) {
   const [copied, setCopied] = useState(false);
@@ -17,6 +18,7 @@ export function CopyButton({ value, label = "Copy", className = "", alwaysVisibl
     try {
       await navigator.clipboard?.writeText(String(value));
       setCopied(true);
+      pushToast({ ok: true, text: "Copied" });
       timer.current = window.setTimeout(() => setCopied(false), 1500);
     } catch {
       /* clipboard unavailable */

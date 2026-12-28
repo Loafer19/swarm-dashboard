@@ -706,6 +706,16 @@ function publicRun(r) {
   };
 }
 
+export function deleteDemoIssue(store, issueId) {
+  const issue = (store.issues || []).find((x) => x.id === issueId);
+  if (!issue) fail(404, "issue not found");
+  if (issue.status === "in_progress") fail(409, "cannot delete an in-progress issue");
+  const active = (store.runs || []).some((r) => r.issueId === issueId && ["running", "queued", "starting"].includes(r.status));
+  if (active) fail(409, "cannot delete an issue with an active run");
+  store.issues = store.issues.filter((x) => x.id !== issueId);
+  return { id: issueId };
+}
+
 export function createDemoIssue(store, input) {
   const title = String(input.title || "").trim();
   if (!title) fail(400, "title required");

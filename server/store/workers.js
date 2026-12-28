@@ -460,6 +460,30 @@ export function refreshHubInventory(force = false) {
   return refreshing;
 }
 
+export function removeNode(rawId) {
+  const id = String(rawId || "").trim();
+  if (!id || RESERVED_IDS.has(id)) {
+    const e = new Error("built-in Local (Hub) node cannot be removed");
+    e.status = 409;
+    throw e;
+  }
+  const node = nodes.get(id);
+  if (!node) {
+    const e = new Error("worker node not found");
+    e.status = 404;
+    throw e;
+  }
+  if (node.status === "online" || activeCount(id, node.activeRuns) > 0) {
+    const e = new Error("cannot remove an online or busy worker node");
+    e.status = 409;
+    throw e;
+  }
+  clearDisconnectTimer(node);
+  nodes.delete(id);
+  inflight.delete(id);
+  return { id };
+}
+
 export async function inventoryForList() {
   if (!hubInventory.at) await refreshHubInventory().catch(() => {});
   else refreshHubInventory().catch(() => {});

@@ -2661,3 +2661,84 @@ button.kpi-tile:hover {
 [data-theme="anime"] .ui-tooltip-arrow {
   fill: var(--text-primary);
 }
+
+/* ============================================================================
+   Safe Deletions (2-step ConfirmDeleteButton), Shortcuts Modal & Toast Polish
+   ============================================================================ */
+.confirm-del-btn {
+  gap: 5px;
+  white-space: nowrap;
+}
+.confirm-del-icon {
+  width: 28px;
+  padding: 0;
+}
+.confirm-del-armed {
+  font-weight: 700;
+  animation: confirmPop 0.14s ease-out;
+}
+@keyframes confirmPop {
+  0% { transform: scale(0.95); }
+  100% { transform: scale(1); }
+}
+
+/* Theme-aware toast contrast (especially Paper Studio & Anime) */
+.toast {
+  border-radius: var(--radius-md);
+  box-shadow: var(--card-lift-shadow);
+}
+.toast-ok {
+  color: var(--status-idle);
+  border-color: color-mix(in srgb, var(--status-idle) 45%, var(--border));
+}
+.toast-err {
+  color: var(--status-error);
+  border-color: color-mix(in srgb, var(--status-error) 50%, var(--border));
+}
+
+/* Keyboard shortcuts modal */
+.shortcuts-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+
+/* Playbooks history row with hover actions */
+.pb-history-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pb-history-item > .pb-history-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pb-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}

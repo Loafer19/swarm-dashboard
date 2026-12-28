@@ -1438,6 +1438,27 @@ export function createPlaybooks({ memory, refresh }) {
     return decorate(findRun(runId));
   }
 
+  function removeRun(runId) {
+    const run = findRun(runId);
+    if (ACTIVE_RUN.has(run.status)) throw bad("cannot delete an active playbook run; stop it first", 409);
+    runs = loadRuns().filter((x) => x.id !== runId);
+    saveRuns();
+    try { memory.sendAll?.({ type: "playbook_run_deleted", id: runId }); } catch {}
+    return { id: runId };
+  }
+
+  function clearFinishedRuns() {
+    const before = loadRuns();
+    const kept = before.filter((x) => ACTIVE_RUN.has(x.status));
+    const removed = before.length - kept.length;
+    if (removed > 0) {
+      runs = kept;
+      saveRuns();
+      try { memory.sendAll?.({ type: "playbook_runs_cleared", removed }); } catch {}
+    }
+    return { removed };
+  }
+
   function setTelegramMessage(runId, messageId) {
     const run = loadRuns().find((x) => x.id === runId);
     if (!run) return null;
@@ -1446,5 +1467,5 @@ export function createPlaybooks({ memory, refresh }) {
     return run.tgMessageId;
   }
 
-  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, getRun, setTelegramMessage, stepLogs, boot, mode, pendingGates };
+  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }

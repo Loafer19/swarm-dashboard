@@ -1,6 +1,6 @@
 // Wake, pause, stop, retry, approvals, issue create, and steer.
 import { pc, uuid, optId } from "../adapters/paperclip.js";
-import { applyDemoControl, createDemoIssue, materializeDemo } from "../adapters/demo.js";
+import { applyDemoControl, createDemoIssue, deleteDemoIssue, materializeDemo } from "../adapters/demo.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { resolveTask } from "../store/tasks.js";
 import { ACTIVE } from "../store/stuck.js";
@@ -225,6 +225,27 @@ export function createControl({ memory, demoStore, refresh }) {
     }));
     app.post("/api/control/approvals/:id/approve", ctl((req) => pc("POST", "/approvals/" + req.params.id + "/approve", { decisionNote: req.body?.decisionNote || req.body?.note || "Approved from Swarm dashboard" })));
     app.post("/api/control/approvals/:id/reject", ctl((req) => pc("POST", "/approvals/" + req.params.id + "/reject", { decisionNote: req.body?.decisionNote || req.body?.note || "Rejected from Swarm dashboard" })));
+    app.delete("/api/issues/:id", async (req, res) => {
+      try {
+        const id = req.params.id;
+        const adapter = getActiveAdapter();
+        if (adapter.id === "local") {
+          const out = adapter.deleteIssue(id);
+          res.json({ ok: true, ...out });
+          setTimeout(() => refresh(true), 40);
+          return;
+        }
+        if (adapter.id === "demo") {
+          const out = deleteDemoIssue(demoStore, id);
+          res.json({ ok: true, ...out });
+          setTimeout(() => refresh(true), 40);
+          return;
+        }
+        res.status(409).json({ ok: false, error: "deleting issues is only supported in Local CLI or Demo mode" });
+      } catch (e) {
+        res.status(e.status || 500).json({ ok: false, error: e.message });
+      }
+    });
     app.post("/api/control/issues", async (req, res) => {
       try {
         const title = String(req.body?.title || "").trim();

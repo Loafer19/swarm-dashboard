@@ -2866,6 +2866,33 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       }));
   }
 
+  function remove(id) {
+    const all = load();
+    const m = all.find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    if (m.status === "running" || m.status === "waiting_human") {
+      const e = new Error("cannot delete an active mission; stop it first");
+      e.status = 409;
+      throw e;
+    }
+    missions = all.filter((x) => x.id !== id);
+    save();
+    try { memory.sendAll?.({ type: "mission_deleted", id }); } catch {}
+    return { id };
+  }
+
+  function clearFinished() {
+    const all = load();
+    const kept = all.filter((x) => x.status === "running" || x.status === "waiting_human");
+    const removed = all.length - kept.length;
+    if (removed > 0) {
+      missions = kept;
+      save();
+      try { memory.sendAll?.({ type: "missions_cleared", removed }); } catch {}
+    }
+    return { removed };
+  }
+
   function boot() {
     if (load().some((m) => m.status === "running")) ensureTimer();
   }
@@ -2880,6 +2907,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     nudge,
     stop,
     resume,
+    remove,
+    clearFinished,
     updateBlackboard,
     findBlackboardEntry,
     notePromotion,

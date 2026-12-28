@@ -17,7 +17,9 @@ export function mountMissions(app, engine) {
     return { missions, activeCount, adapterMode: getActiveAdapter().id, supervisorApiConfigured: supervisorApiConfigured() };
   }));
   app.post("/api/missions", wrap((req) => ({ ok: true, mission: engine.create(req.body || {}) })));
+  app.delete("/api/missions", wrap(() => ({ ok: true, ...engine.clearFinished() })));
   app.get("/api/missions/:id", wrap((req) => ({ mission: engine.get(req.params.id) })));
+  app.delete("/api/missions/:id", wrap((req) => ({ ok: true, ...engine.remove(req.params.id) })));
   app.post("/api/missions/:id/approve", wrap((req) => ({ ok: true, mission: engine.approve(req.params.id, req.body?.note || "", "ui") })));
   app.post("/api/missions/:id/reject", wrap((req) => ({ ok: true, mission: engine.reject(req.params.id, req.body?.reason || "", "ui") })));
   app.post("/api/missions/:id/nudge", wrap((req) => ({ ok: true, mission: engine.nudge(req.params.id, req.body?.message || "", "ui") })));

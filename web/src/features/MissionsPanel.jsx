@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Check, ChevronDown, ChevronUp, Clock, Coins, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, BarChart3, Bot, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
+import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, CopyButton, Drawer, Hint, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
@@ -93,19 +93,19 @@ function workerVisualStatus(s) {
   return "pending";
 }
 
-function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigured = false, onClose, onCreated }) {
+function NewMissionModal({ agents, initialTopologyId = "", initialMission = null, supervisorApiConfigured = false, onClose, onCreated }) {
   const [presetId, setPresetId] = useState("");
-  const [title, setTitle] = useState("");
-  const [goal, setGoal] = useState("");
-  const [goalDirty, setGoalDirty] = useState(false);
-  const [supervisorAgentId, setSupervisorAgentId] = useState(agents[0]?.id || "");
-  const [maxWorkers, setMaxWorkers] = useState("5");
-  const [maxCycles, setMaxCycles] = useState("8");
-  const [budgetCapUsd, setBudgetCapUsd] = useState("15");
-  const [maxTokens, setMaxTokens] = useState("");
+  const [title, setTitle] = useState(() => initialMission?.title ? (initialMission.title + " (copy)").slice(0, 100) : "");
+  const [goal, setGoal] = useState(() => initialMission?.goal || "");
+  const [goalDirty, setGoalDirty] = useState(() => Boolean(initialMission?.goal));
+  const [supervisorAgentId, setSupervisorAgentId] = useState(initialMission?.supervisorAgentId || agents[0]?.id || "");
+  const [maxWorkers, setMaxWorkers] = useState(() => String(initialMission?.maxWorkers ?? "5"));
+  const [maxCycles, setMaxCycles] = useState(() => String(initialMission?.maxCycles ?? "8"));
+  const [budgetCapUsd, setBudgetCapUsd] = useState(() => String(initialMission?.budgetCapUsd ?? "15"));
+  const [maxTokens, setMaxTokens] = useState(() => initialMission?.maxTokens ? String(initialMission.maxTokens) : "");
   const [supervisorMode, setSupervisorMode] = useState("auto");
-  const [autonomyPolicy, setAutonomyPolicy] = useState("guardrailed");
-  const [topologyId, setTopologyId] = useState(initialTopologyId || "");
+  const [autonomyPolicy, setAutonomyPolicy] = useState(() => initialMission?.autonomyPolicy || "guardrailed");
+  const [topologyId, setTopologyId] = useState(initialTopologyId || initialMission?.topologyId || "");
   const [projectScopeId, setProjectScopeId] = useState("");
   const [topologies, setTopologies] = useState([]);
   const [projectScopes, setProjectScopes] = useState([]);
@@ -114,7 +114,7 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
   const [customRepoPath, setCustomRepoPath] = useState("");
   const [branchChoice, setBranchChoice] = useState("");
   const [customBranch, setCustomBranch] = useState("");
-  const [targetNode, setTargetNode] = useState("auto");
+  const [targetNode, setTargetNode] = useState(() => initialMission?.targetNode || "auto");
   const [workerNodes, setWorkerNodes] = useState([]);
   const [busy, setBusy] = useState(false);
 
@@ -957,6 +957,8 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [cloneSource, setCloneSource] = useState(null);
+  const [missionFilter, setMissionFilter] = useState("all");
   const [presetTopologyId, setPresetTopologyId] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedTab, setFeedTab] = useState("feed");
@@ -991,7 +993,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   }, [missions, onActiveCountChange]);
 
   useEffect(() => onWsMessage((m) => {
-    if (m.type === "mission" && m.mission) {
+    if (m.type === "mission_deleted" && m.id) {
+      setMissions((prev) => prev.filter((x) => x.id !== m.id));
+    } else if (m.type === "missions_cleared") {
+      reload();
+    } else if (m.type === "mission" && m.mission) {
       setMissions((prev) => {
         const idx = prev.findIndex((x) => x.id === m.mission.id);
         if (idx >= 0) {
@@ -1010,10 +1016,43 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
     return () => clearInterval(t);
   }, [reload]);
 
+  const finishedMissionsCount = useMemo(() => missions.filter((m) => !ACTIVE_STATUS.has(m.status)).length, [missions]);
+  const filteredMissions = useMemo(() => missions.filter((m) => {
+    if (missionFilter === "active") return ACTIVE_STATUS.has(m.status);
+    if (missionFilter === "done") return m.status === "done" || m.status === "succeeded";
+    if (missionFilter === "failed") return ["failed", "stopped", "cancelled", "budget_stopped"].includes(m.status);
+    return true;
+  }), [missions, missionFilter]);
+
+  const removeMission = async (m) => {
+    try {
+      await deleteMission(m.id);
+      setMissions((prev) => prev.filter((x) => x.id !== m.id));
+      if (selectedId === m.id) setSelectedId(null);
+      pushToast({ ok: true, text: "Mission deleted" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const clearFinished = async () => {
+    try {
+      const res = await clearFinishedMissions();
+      setMissions((prev) => prev.filter((x) => ACTIVE_STATUS.has(x.status)));
+      pushToast({ ok: true, text: "Cleared " + (res.removed || 0) + " finished missions" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const openClone = (m) => {
+    setPresetTopologyId(m.topologyId || "");
+    setCloneSource(m);
+    setNewOpen(true);
+    pushToast({ ok: true, text: "Cloned mission settings" });
+  };
+
   const shown = useMemo(() => {
-    if (selectedId) return missions.find((m) => m.id === selectedId) || missions[0] || null;
-    return missions.find((m) => ACTIVE_STATUS.has(m.status)) || missions[0] || null;
-  }, [missions, selectedId]);
+    const pool = filteredMissions.length ? filteredMissions : missions;
+    if (selectedId) return pool.find((m) => m.id === selectedId) || pool[0] || null;
+    return pool.find((m) => ACTIVE_STATUS.has(m.status)) || pool[0] || null;
+  }, [missions, filteredMissions, selectedId]);
 
   const liveSelectedWorker = useMemo(() => {
     if (!selectedWorker || !shown) return null;
@@ -1085,15 +1124,29 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
-          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setNewOpen(true); }} data-action="new-mission">
+          {finishedMissionsCount > 0 && (
+            <ConfirmDeleteButton
+              label={"Clear finished (" + finishedMissionsCount + ")"}
+              tooltip="Remove all completed, failed, and stopped missions"
+              dataAction="clear-finished-missions"
+              onConfirm={clearFinished}
+            />
+          )}
+          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setCloneSource(null); setNewOpen(true); }} data-action="new-mission">
             <Plus size={14} strokeWidth={1.75} /> New Mission
           </Button>
         </div>
       </div>
 
       {missions.length > 0 && (
-        <div className="msn-tabs scroll-thin" role="tablist" aria-label="Missions">
-          {missions.slice(0, 12).map((m) => (
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="seg" role="tablist" aria-label="Filter missions by status">
+            {[["all", "All"], ["active", "Active"], ["done", "Done"], ["failed", "Failed"]].map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={missionFilter === id} data-on={missionFilter === id ? "1" : "0"} onClick={() => setMissionFilter(id)} data-mission-filter={id}>{label}</button>
+            ))}
+          </div>
+          <div className="msn-tabs scroll-thin flex-1 min-w-0" role="tablist" aria-label="Missions">
+            {filteredMissions.slice(0, 12).map((m) => (
             <Hint key={m.id} content={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status} side="bottom">
               <button
                 type="button"
@@ -1108,6 +1161,8 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
               </button>
             </Hint>
           ))}
+          {filteredMissions.length === 0 && <span className="mono text-[11px] text-white/45 px-2">No missions match this filter.</span>}
+          </div>
         </div>
       )}
 
@@ -1156,6 +1211,20 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                   </Button>
                 </Hint>
                 <PolicyPill policy={shown.autonomyPolicy} />
+                <Hint content="Clone mission goal & settings into New Mission" side="top">
+                  <Button variant="ghost" size="sm" onClick={() => openClone(shown)} data-action="clone-mission">
+                    <Copy size={14} strokeWidth={1.75} /> Clone
+                  </Button>
+                </Hint>
+                {!ACTIVE_STATUS.has(shown.status) && (
+                  <ConfirmDeleteButton
+                    iconOnly
+                    tooltip="Delete mission"
+                    ariaLabel={"Delete mission " + shown.title}
+                    dataAction="delete-mission"
+                    onConfirm={() => removeMission(shown)}
+                  />
+                )}
               </div>
               {shown.summary && shown.status === "done" && (
                 <span className="mono text-[11px] text-green-300 hidden sm:inline truncate max-w-[260px]" title={shown.summary}>
@@ -1313,8 +1382,9 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         <NewMissionModal
           agents={agents}
           initialTopologyId={presetTopologyId}
+          initialMission={cloneSource}
           supervisorApiConfigured={supervisorApiConfigured}
-          onClose={() => setNewOpen(false)}
+          onClose={() => { setNewOpen(false); setCloneSource(null); }}
           onCreated={(m) => {
             setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);
             setSelectedId(m.id);

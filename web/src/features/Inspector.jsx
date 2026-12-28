@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
-import { localRunDiff } from "../api.js";
-import { CopyButton, Hint, Input } from "../ui/index.js";
+import { deleteIssue, localRunDiff } from "../api.js";
+import { pushToast } from "../toast.js";
+import { ConfirmDeleteButton, CopyButton, Hint, Input } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
 import { BudgetBars } from "./BudgetBars.jsx";
@@ -82,6 +83,23 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
     localRunDiff(diffRun.id).then((row) => { if (!cancelled) setDiffLive(row); }).catch(() => { if (!cancelled) setDiffLive(null); });
     return () => { cancelled = true; };
   }, [diffRun?.id, diffRun?.status, state?.source, state?.adapter?.id, state?.generatedAt]);
+
+  const canDeleteIssue = Boolean(
+    issue &&
+    (state?.source === "local" || state?.adapter?.id === "local" || state?.mode === "demo" || state?.demo) &&
+    issue.status !== "in_progress" &&
+    !(state.runs || []).some((r) => r.issueId === issue.id && ["running", "queued", "starting"].includes(r.status))
+  );
+  const removeIssue = async () => {
+    if (!issue) return;
+    try {
+      await deleteIssue(issue.id);
+      pushToast({ ok: true, text: "Deleted " + (issue.identifier || "issue") });
+      onClose();
+    } catch (e) {
+      pushToast({ ok: false, text: e.message || "Could not delete issue" });
+    }
+  };
 
   const sendSteer = async () => {
     if (!issueId || !steer.trim()) return;

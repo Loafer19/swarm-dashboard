@@ -1334,6 +1334,18 @@ export function createLocalCliAdapter({ memory } = {}) {
     return { id, status: "rejected", decisionNote: approval.decisionNote };
   }
 
+  function deleteIssue(issueId) {
+    loadState();
+    const issue = state.issues.find((x) => x.id === issueId);
+    if (!issue) fail(404, "issue not found");
+    if (issue.status === "in_progress") fail(409, "cannot delete an in-progress issue");
+    const active = state.runs.some((r) => r.issueId === issueId && ["running", "queued", "starting"].includes(r.status));
+    if (active) fail(409, "cannot delete an issue with an active run");
+    state.issues = state.issues.filter((x) => x.id !== issueId);
+    saveState();
+    return { id: issueId };
+  }
+
   async function closeIssue(id, status = "cancelled") {
     const issue = mustIssue(id);
     if (!["done", "cancelled"].includes(issue.status)) {
@@ -1651,6 +1663,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     getComments,
     approveIssue,
     closeIssue,
+    deleteIssue,
     peekRuns,
     history,
   });
