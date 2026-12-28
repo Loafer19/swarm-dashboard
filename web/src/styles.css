@@ -2764,7 +2764,6 @@ button.kpi-tile:hover {
 .copy-host:hover .copy-on-hover,
 .copy-host:focus-within .copy-on-hover,
 .agent-card:hover .copy-on-hover,
-.nodes-card:hover .copy-on-hover,
 .copy-on-hover:focus-visible {
   opacity: 1;
 }
@@ -3565,4 +3564,28 @@ button.kpi-tile:hover {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: auto;
+}
+
+/* Nodes: title/hostname copy icons appear only when that field is hovered or focused. */
+.nodes-copy-host .copy-on-hover { opacity: 0; }
+.nodes-copy-host:hover .copy-on-hover,
+.nodes-copy-host:focus-within .copy-on-hover { opacity: 1; }
+.nodes-chip-btn {
+  cursor: pointer;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.nodes-chip-btn:hover,
+.nodes-chip-btn:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  outline: none;
+}
+.nodes-chip-btn.is-copied { color: var(--status-idle); }
+@media (hover: none) {
+  .nodes-copy-host .copy-on-hover { opacity: 0; }
+  .nodes-copy-host:focus-within .copy-on-hover { opacity: 1; }
 }

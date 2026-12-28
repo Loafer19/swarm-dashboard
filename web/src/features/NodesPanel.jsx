@@ -24,18 +24,95 @@ function formatWhen(iso) {
   return Math.floor(s / 86400) + "d ago";
 }
 
-function ChipList({ items, empty, copyable = false }) {
+function ChipList({ items, empty }) {
   if (!items.length) return <span className="nodes-muted">{empty}</span>;
   return (
     <ul className="nodes-chips">
       {items.map((item, i) => (
-        <li key={item + ":" + i} className="nodes-chip copy-host inline-flex items-center gap-1">
-          <Hint content={item} side="top">
-            <span className="truncate max-w-[200px]">{item}</span>
-          </Hint>
-          {copyable && <CopyButton value={item} label={"Copy " + item} />}
+        <li key={item + ":" + i} className="nodes-chip inline-flex items-center">
+          <span className="truncate max-w-[200px]">{item}</span>
         </li>
       ))}
+    </ul>
+  );
+}
+
+// Repo chips show the repo name; the full path is kept for the tooltip and
+// click-to-copy. No copy icon is rendered, so chips stay clean at rest.
+function repoEntries(value) {
+  const list = Array.isArray(value) ? value : value == null || value === "" ? [] : [value];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (item == null || item === "") continue;
+    let label = "";
+    let full = "";
+    if (typeof item === "object") {
+      full = String(item.path || "").trim();
+      label = String(item.name || "").trim();
+    } else {
+      full = String(item).trim();
+    }
+    if (!label) label = full.split(/[\\/]/).filter(Boolean).pop() || full;
+    if (!full) full = label;
+    if (!label) continue;
+    const key = label + "\u0000" + full;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label, path: full });
+  }
+  return out;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard?.writeText(String(text));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function RepoChips({ items, empty }) {
+  const [copiedKey, setCopiedKey] = useState("");
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  if (!items.length) return <span className="nodes-muted">{empty}</span>;
+  const onCopy = async (entry, key) => {
+    const ok = await copyText(entry.path);
+    if (!ok) {
+      pushToast({ ok: false, text: "Clipboard unavailable" });
+      return;
+    }
+    window.clearTimeout(timer.current);
+    setCopiedKey(key);
+    pushToast({ ok: true, text: "Copied " + entry.path });
+    timer.current = window.setTimeout(() => setCopiedKey(""), 1500);
+  };
+  return (
+    <ul className="nodes-chips">
+      {items.map((entry, i) => {
+        const key = entry.label + ":" + i;
+        const copied = copiedKey === key;
+        const extra = entry.path && entry.path !== entry.label ? entry.path : "";
+        const btn = (
+          <button
+            type="button"
+            className={"nodes-chip nodes-chip-btn inline-flex items-center gap-1" + (copied ? " is-copied" : "")}
+            onClick={() => onCopy(entry, key)}
+            aria-label={"Copy repo path " + entry.path}
+            data-action="copy-repo"
+          >
+            <span className="truncate max-w-[200px]">{entry.label}</span>
+            {copied && <Check size={11} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />}
+          </button>
+        );
+        return (
+          <li key={key} className="inline-flex max-w-full">
+            {extra ? <Hint content={extra} side="top">{btn}</Hint> : btn}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -113,9 +190,9 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
   const name = nodeDisplayName(node);
   const slots = slotCounts(node);
   const clis = textList(node.clis);
-  const rawRepos = textList(node.repos);
+  const ownRepos = repoEntries(node.repos);
   const isLocalHub = String(node.id) === "local";
-  const repos = rawRepos.length > 0 ? rawRepos : (isLocalHub ? hubRepos : []);
+  const repos = ownRepos.length > 0 ? ownRepos : (isLocalHub ? repoEntries(hubRepos) : []);
   const hostname = String(node.hostname || "").trim() || "—";
   const os = String(node.os || "").trim() || "—";
   const repoEmpty = isLocalHub
@@ -127,17 +204,15 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
       as="article"
       hover
       role="listitem"
-      className={"nodes-card copy-host" + (online ? " is-online" : " is-offline") + (node.draining ? " is-draining" : "")}
+      className={"nodes-card" + (online ? " is-online" : " is-offline") + (node.draining ? " is-draining" : "")}
       data-node-id={node.id}
       data-status={status}
       data-draining={node.draining ? "1" : "0"}
       aria-label={name + ", " + status + (node.draining ? ", draining" : "")}
     >
       <div className="nodes-card-head">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Hint content={name} side="top">
-            <h3 className="nodes-name">{name}</h3>
-          </Hint>
+        <div className="nodes-copy-host flex items-center gap-1.5 min-w-0">
+          <h3 className="nodes-name">{name}</h3>
           <CopyButton value={String(node.id)} label={"Copy node ID (" + node.id + ")"} />
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -168,20 +243,16 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
             <dd aria-label={"Active runs " + slots.active + " of " + slots.max + " slots"}>{slots.active} / {slots.max} busy</dd>
           </Hint>
         </div>
-        <div className="copy-host">
+        <div className="nodes-copy-host">
           <dt>Hostname</dt>
           <dd className="flex items-center gap-1 min-w-0">
-            <Hint content={hostname} side="top">
-              <span className="truncate">{hostname}</span>
-            </Hint>
+            <span className="truncate">{hostname}</span>
             {hostname !== "—" && <CopyButton value={hostname} label="Copy hostname" />}
           </dd>
         </div>
         <div>
           <dt>OS</dt>
-          <Hint content={os} side="top">
-            <dd>{os}</dd>
-          </Hint>
+          <dd>{os}</dd>
         </div>
         <div>
           <dt>Heartbeat</dt>
@@ -194,7 +265,7 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
       </div>
       <div className="nodes-block">
         <div className="nodes-k">Repos</div>
-        <ChipList items={repos} empty={repoEmpty} copyable />
+        <RepoChips items={repos} empty={repoEmpty} />
       </div>
       <div className="nodes-actions">
         <Button
