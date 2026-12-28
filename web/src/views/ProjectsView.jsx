@@ -11,6 +11,7 @@ import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Input, Modal, Select, Textarea } from "../ui/index.js";
 import WorkGrid from "../features/WorkGrid.jsx";
+import MemoryManager from "../features/MemoryManager.jsx";
 
 const COLORS = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
 
@@ -953,63 +954,11 @@ export default function ProjectsView({
 
       {/* === MEMORY TAB === */}
       {tab === "memory" && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <section className="lg:col-span-8 glass p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Linked Project Scope</div>
-                <div className="text-sm font-semibold text-white/90 mt-0.5">{linkedScope ? linkedScope.name : "Not linked"}</div>
-              </div>
-              {!linkedScope && <Button variant="ghost" size="sm" onClick={() => setTab("settings")}>Link in Settings</Button>}
-            </div>
-            {linkedScope ? (
-              <>
-                <div className="space-y-2">
-                  {(linkedScope.items || []).length === 0 ? (
-                    <div className="text-xs text-white/40">This memory scope has no entries yet.</div>
-                  ) : (
-                    (linkedScope.items || []).map((it) => (
-                      <div key={it.id} className="p-2.5 rounded border border-white/[0.07] bg-white/[0.02]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="mono text-[10px] uppercase tracking-wider text-accent">{it.key || "note"}</span>
-                          <span className="mono text-[10px] text-white/35">{ago(it.updatedAt)}</span>
-                        </div>
-                        <p className="text-xs text-white/85 mt-1 leading-relaxed">{it.text}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
-                <form onSubmit={addMemoryNote} className="pt-2 border-t border-white/[0.06] space-y-2">
-                  <div className="mono text-[10px] uppercase tracking-widest text-white/40">Add project note</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                    <Input value={noteKey} onChange={(e) => setNoteKey(e.target.value)} placeholder="key (e.g. deploy)" className="mono" />
-                    <Input value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Fact or rule for this project" className="sm:col-span-3" />
-                  </div>
-                  <Button variant="primary" size="sm" type="submit" disabled={noteBusy || !noteText.trim()}>{noteBusy ? "Adding…" : "Add note"}</Button>
-                </form>
-              </>
-            ) : (
-              <p className="text-xs text-white/45">Link an existing project memory scope in Project › Settings to inspect and edit its notes here.</p>
-            )}
-          </section>
-
-          <section className="lg:col-span-4 glass p-4 space-y-3">
-            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Other Active Scopes</div>
-            <div className="space-y-2 text-xs">
-              <div className="p-2.5 rounded border border-white/[0.07] bg-white/[0.02]">
-                <div className="font-medium text-white/90">Global Memory</div>
-                <div className="mono text-[10px] text-white/45 mt-0.5">{globalScope?.items?.length || 0} rules · read-only across all projects</div>
-              </div>
-              {domainScopes.map((d) => (
-                <div key={d.id} className="p-2.5 rounded border border-white/[0.07] bg-white/[0.02]">
-                  <div className="font-medium text-white/90">{d.name}</div>
-                  <div className="mono text-[10px] text-white/45 mt-0.5">{d.items?.length || 0} items · domain scope</div>
-                </div>
-              ))}
-            </div>
-            <p className="text-[11px] text-white/40 pt-1">Layered agent handbooks, dynamic retrieval, and mission retro promotion queue are scheduled for the Memory PR.</p>
-          </section>
-        </div>
+        <MemoryManager
+          scopes={scopes}
+          project={activeProject}
+          onRefresh={loadAll}
+        />
       )}
 
       {/* === ARTIFACTS TAB === */}
