@@ -9,6 +9,7 @@ import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
+import { buildSupervisorMemoryContext, buildWorkerMemoryContext, resolveActorScopes, supportsMemoryTools } from "./memory-context.js";
 import {
   pc, fetchLogs, PAPERCLIP_API_KEY,
   meaningfulLogText, runResultText, fetchPaperclipRunResult, fetchPaperclipIssueComments, agentCommentText,
@@ -160,7 +161,7 @@ function policyOf(m) {
 }
 
 function emptyBlackboard() {
-  return { decisions: [], contracts: [], lockedFiles: [], findings: [], updatedAt: null };
+  return { decisions: [], contracts: [], lockedFiles: [], fileLocks: [], findings: [], updatedAt: null };
 }
 
 function emptyIntegrationGate(baseRef = "HEAD") {
@@ -196,31 +197,184 @@ function bbList(value) {
   return arr.map(bbItemText).filter(Boolean);
 }
 
+function bbRawList(value) {
+  if (value == null) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function bbNoteKey(item) {
+  if (item && typeof item === "object" && item.key) return String(item.key).trim().toLowerCase().slice(0, 60) || null;
+  if (typeof item === "string") {
+    const m = item.trim().match(/^\[([a-zA-Z0-9_.-]{2,40})\]\s+/);
+    if (m) return m[1].toLowerCase();
+  }
+  return null;
+}
+
+function bbFormatItem(item) {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object") {
+    const k = item.key ? "[" + item.key + "] " : "";
+    return (k + bbItemText(item)).trim();
+  }
+  return String(item || "").trim();
+}
+
+function normalizeTypedNote(raw, section, via) {
+  const typeMap = { decisions: "decision", contracts: "contract", findings: "finding" };
+  if (raw && typeof raw === "object") {
+    const text = bbItemText(raw);
+    if (!text) return null;
+    const key = raw.key ? String(raw.key).trim().slice(0, 60) : null;
+    return {
+      id: raw.id ? String(raw.id).slice(0, 80) : uid("bb"),
+      key,
+      type: raw.type ? String(raw.type).slice(0, 32) : (typeMap[section] || "note"),
+      text,
+      author: raw.author ? String(raw.author).slice(0, 80) : via,
+      updatedAt: nowIso(),
+    };
+  }
+  const text = bbItemText(raw);
+  if (!text) return null;
+  const keyMatch = text.match(/^\[([a-zA-Z0-9_.-]{2,40})\]\s+(.+)$/);
+  if (keyMatch) {
+    return {
+      id: uid("bb"),
+      key: keyMatch[1],
+      type: typeMap[section] || "note",
+      text: keyMatch[2].trim(),
+      author: via,
+      updatedAt: nowIso(),
+    };
+  }
+  return text;
+}
+
 function ensureBlackboard(m) {
   const bb = m.blackboard && typeof m.blackboard === "object" ? m.blackboard : emptyBlackboard();
   for (const k of BLACKBOARD_KEYS) if (!Array.isArray(bb[k])) bb[k] = [];
+  if (!Array.isArray(bb.fileLocks)) {
+    bb.fileLocks = [];
+    for (const raw of bb.lockedFiles) {
+      const parsed = parseLockEntry(raw);
+      if (parsed && !bb.fileLocks.some((l) => l.norm === parsed.norm)) {
+        bb.fileLocks.push({
+          file: parsed.file,
+          norm: parsed.norm,
+          owner: parsed.owner || "mission",
+          workerId: null,
+          acquiredAt: bb.updatedAt || nowIso(),
+        });
+      }
+    }
+  }
   if (bb.updatedAt === undefined) bb.updatedAt = null;
   m.blackboard = bb;
   return bb;
 }
 
-// Merge + dedupe (case-insensitive) the provided blackboard sections. Returns number of new items.
+function syncLockedFilesStrings(bb) {
+  bb.lockedFiles = (bb.fileLocks || []).map((l) => l.owner ? (l.file + " (" + l.owner + ")") : l.file);
+}
+
+// Atomic all-or-nothing file lock acquisition on a mission blackboard.
+function acquireLocksAtomic(m, { files = [], owner = "mission", workerId = null } = {}) {
+  const bb = ensureBlackboard(m);
+  const reqs = [];
+  for (const raw of (Array.isArray(files) ? files : [files])) {
+    const parsed = parseLockEntry(raw);
+    if (!parsed) continue;
+    const effOwner = parsed.owner || owner || "mission";
+    reqs.push({ file: parsed.file, norm: parsed.norm, owner: effOwner, workerId: workerId || null });
+  }
+  if (!reqs.length) return { ok: true, acquired: [], conflicts: [], locks: bb.fileLocks };
+  const conflicts = [];
+  for (const r of reqs) {
+    const existing = bb.fileLocks.find((l) => l.norm === r.norm);
+    if (existing && normStr(existing.owner) !== normStr(r.owner) && (!r.workerId || existing.workerId !== r.workerId)) {
+      conflicts.push({ file: r.file, heldBy: existing.owner, requestedBy: r.owner });
+    }
+  }
+  if (conflicts.length) {
+    return { ok: false, acquired: [], conflicts, locks: bb.fileLocks };
+  }
+  const acquired = [];
+  const ts = nowIso();
+  for (const r of reqs) {
+    const existing = bb.fileLocks.find((l) => l.norm === r.norm);
+    if (existing) {
+      existing.acquiredAt = ts;
+      if (r.workerId) existing.workerId = r.workerId;
+      acquired.push(existing);
+    } else {
+      const lock = { file: r.file, norm: r.norm, owner: r.owner, workerId: r.workerId, acquiredAt: ts };
+      bb.fileLocks.push(lock);
+      acquired.push(lock);
+    }
+  }
+  syncLockedFilesStrings(bb);
+  bb.updatedAt = ts;
+  return { ok: true, acquired, conflicts: [], locks: bb.fileLocks };
+}
+
+function releaseLocksAtomic(m, { files = [], owner = null, workerId = null } = {}) {
+  const bb = ensureBlackboard(m);
+  const norms = new Set(
+    (Array.isArray(files) ? files : [files])
+      .map((f) => normFilePath(typeof f === "string" ? f : f?.file))
+      .filter(Boolean)
+  );
+  const before = bb.fileLocks.length;
+  bb.fileLocks = bb.fileLocks.filter((l) => {
+    if (norms.size && !norms.has(l.norm)) return true;
+    if (workerId && l.workerId && l.workerId !== workerId) return true;
+    if (owner && !workerId && normStr(l.owner) !== normStr(owner)) return true;
+    return false;
+  });
+  const released = before - bb.fileLocks.length;
+  if (released > 0) {
+    syncLockedFilesStrings(bb);
+    bb.updatedAt = nowIso();
+  }
+  return { ok: true, released, locks: bb.fileLocks };
+}
+
+// Merge + upsert-by-key (for typed mission notes) + atomic file locks for lockedFiles.
 function mergeBlackboard(m, patch = {}, via = "supervisor") {
   const bb = ensureBlackboard(m);
   let added = 0;
   const src = { ...patch };
   if (src.locked_files && !src.lockedFiles) src.lockedFiles = src.locked_files;
-  if (src.note) src.findings = [...bbList(src.findings), ...bbList(src.note)];
-  if (src.notes) src.findings = [...bbList(src.findings), ...bbList(src.notes)];
+  if (src.note) src.findings = [...bbRawList(src.findings), ...bbRawList(src.note)];
+  if (src.notes) src.findings = [...bbRawList(src.findings), ...bbRawList(src.notes)];
   for (const k of BLACKBOARD_KEYS) {
-    const items = bbList(src[k]);
-    if (!items.length) continue;
-    const seen = new Set(bb[k].map((x) => String(x).toLowerCase()));
-    for (const item of items) {
-      const key = item.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      bb[k].push(item);
+    if (k === "lockedFiles") {
+      const lockItems = bbRawList(src.lockedFiles);
+      if (!lockItems.length) continue;
+      for (const raw of lockItems) {
+        const res = acquireLocksAtomic(m, { files: [raw], owner: via });
+        if (res.ok && res.acquired.length) added += 1;
+      }
+      continue;
+    }
+    const rawItems = bbRawList(src[k]);
+    if (!rawItems.length) continue;
+    for (const rawItem of rawItems) {
+      const normalized = normalizeTypedNote(rawItem, k, via);
+      if (!normalized) continue;
+      const noteKey = bbNoteKey(normalized);
+      if (noteKey) {
+        const existingIdx = bb[k].findIndex((x) => bbNoteKey(x) === noteKey);
+        if (existingIdx >= 0) {
+          bb[k][existingIdx] = normalized;
+          added += 1;
+          continue;
+        }
+      }
+      const textLow = bbFormatItem(normalized).toLowerCase();
+      if (bb[k].some((x) => bbFormatItem(x).toLowerCase() === textLow)) continue;
+      bb[k].push(normalized);
       added += 1;
     }
     if (bb[k].length > BLACKBOARD_MAX_ITEMS) bb[k] = bb[k].slice(-BLACKBOARD_MAX_ITEMS);
@@ -244,7 +398,7 @@ function blackboardText(m) {
   for (const k of BLACKBOARD_KEYS) {
     if (!bb[k].length) continue;
     lines.push(k + ":");
-    for (const item of bb[k]) lines.push("  - " + item);
+    for (const item of bb[k]) lines.push("  - " + bbFormatItem(item));
   }
   return lines.join("\n");
 }
@@ -262,7 +416,7 @@ function cappedBlackboardText(m, maxChars = SUPERVISOR_BLACKBOARD_CAP) {
     used += k.length + 2;
     const items = bb[k].slice().reverse();
     for (const item of items) {
-      const line = "  - " + String(item).slice(0, 240);
+      const line = "  - " + bbFormatItem(item).slice(0, 240);
       if (used + line.length + 1 > maxChars) { omitted += 1; continue; }
       lines.push(line);
       used += line.length + 1;
@@ -285,7 +439,7 @@ function balancedBlackboardText(m, maxChars) {
     progressed = false;
     for (const q of queues) {
       if (q.taken.length >= q.items.length) continue;
-      const line = "  - " + String(q.items[q.taken.length]).slice(0, 240);
+      const line = "  - " + bbFormatItem(q.items[q.taken.length]).slice(0, 240);
       if (used + line.length + 1 > maxChars) { omitted += q.items.length - q.taken.length; q.taken.length = q.items.length; q.exhausted = true; continue; }
       q.taken.push(line);
       used += line.length + 1;
@@ -593,7 +747,7 @@ function viewPr(url, cwd) {
   });
 }
 
-export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, projects = null }) {
+export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null }) {
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
   let missions = null;
@@ -722,34 +876,64 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return tag + "\n" + title + "\n" + body;
   }
 
-  // Null when no topology is bound, so legacy prompts keep the full blackboard.
-  function renderMemoryInjection(m, actor) {
+  function resolveScopesForActor(m, actor, textHint = "") {
     const topo = lookupTopology(m.topologyId);
-    if (!topo) return null;
-    const node = resolveAgentNode(topo, actor);
-    const described = describeNodeLinks(topo, node, { projectScopeId: m.projectScopeId, missionId: m.id });
+    let described = null;
+    if (topo) {
+      const node = resolveAgentNode(topo, actor);
+      described = describeNodeLinks(topo, node, { projectScopeId: m.projectScopeId, missionId: m.id });
+    }
+    const resolvedScopes = resolveActorScopes({
+      memoryScopes,
+      describedMemories: described?.node ? described.memories : null,
+      mission: m,
+      projects: projectsRef,
+      role: actor?.role || null,
+      textHint,
+    });
+    return { topo, described, resolvedScopes };
+  }
+
+  function allowedScopeIdsForActor(missionId, actor = {}) {
+    const m = load().find((x) => x.id === missionId);
+    if (!m) return null;
+    const { resolvedScopes } = resolveScopesForActor(m, actor);
+    return resolvedScopes.map((r) => r.scope.id);
+  }
+
+  function buildTopologyHeader(topo, described) {
+    if (!topo) return "";
     const lines = ["TOPOLOGY SUMMARY: " + (topo.name || topo.id)];
     const agents = (topo.nodes || []).filter((n) => n.kind === "agent").map((n) => n.label).join(", ");
     lines.push("Agents: " + (agents || "none"));
-    if (!described.node) {
-      lines.push("No topology node matched this role. No memory scopes are connected.");
-      lines.push("Control links: none");
-      lines.push("Peer channels: none");
-      lines.push("Allowed memory: none");
+    if (!described?.node) {
+      lines.push("No topology node matched this role.");
       return lines.join("\n");
     }
     lines.push("You are: " + described.node.label + " (" + (described.node.role || "agent") + ")");
     lines.push("Control links: " + (described.controls.length ? described.controls.map((c) => c.fromLabel + " → " + c.toLabel).join("; ") : "none"));
     lines.push("Peer channels: " + (described.peers.length ? described.peers.map((p) => p.aLabel + " ↔ " + p.bLabel).join("; ") : "none"));
-    lines.push("Allowed memory: " + (described.memories.length
-      ? described.memories.map((mem) => mem.scopeId + " [" + (mem.access === "RW" ? "READ/WRITE" : "READ-ONLY") + "]").join(", ")
-      : "none"));
-    if (described.memories.length) lines.push("");
-    for (const mem of described.memories) {
-      lines.push(formatMemoryBlock(m, mem));
-      lines.push("");
-    }
-    return lines.join("\n").trim();
+    return lines.join("\n");
+  }
+
+  // Strategy C (supervisor) / Strategy B+A (worker) context assembly.
+  function renderMemoryInjection(m, actor, { taskPrompt = "", toolsAvailable = null } = {}) {
+    if (!memoryScopes) return null;
+    const { topo, described, resolvedScopes } = resolveScopesForActor(m, actor, (m.title || "") + " " + (m.goal || "") + " " + taskPrompt);
+    const topoHeader = buildTopologyHeader(topo, described);
+    const isSupervisor = actor?.kind === "supervisor" || actor?.role === "supervisor";
+    const ctx = isSupervisor
+      ? buildSupervisorMemoryContext({ memoryScopes, resolvedScopes, mission: m })
+      : buildWorkerMemoryContext({
+          memoryScopes,
+          resolvedScopes,
+          role: actor?.role || "coder",
+          mission: m,
+          taskPrompt,
+          toolsAvailable: toolsAvailable != null ? toolsAvailable : supportsMemoryTools(m.adapterMode || "local"),
+        });
+    const parts = [topoHeader, ctx.text].filter(Boolean);
+    return parts.length ? parts.join("\n\n") : null;
   }
 
   function isMissionScopeId(scopeId, m) {
@@ -817,7 +1001,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return { denied: true };
     } else {
       try {
-        memoryScopes.appendItem(scopeId, { key: act.key || "note", text });
+        memoryScopes.appendItem(scopeId, { key: act.key || "note", type: act.entryType || act.noteType || null, text, author: { kind: "agent", name: who }, source: { missionId: m.id, prUrl: missionPrUrl(m) }, projectId: (m.projectIds && m.projectIds[0]) || null });
       } catch (e) {
         recordDecision(m, {
           action: "write_memory_denied",
@@ -863,7 +1047,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       role: w.role,
       label: w.title,
       nodeId: w.topologyNodeId || null,
-    });
+    }, { taskPrompt: w.prompt || "" });
     const bb = ensureBlackboard(m);
     const bbBlock = blackboardText(m);
     const hasBbInInjected = injected && injected.includes("BLACKBOARD");
@@ -895,7 +1079,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       ] : []),
       "---",
       "Mission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.",
-    ].join("\n").slice(0, 8000);
+    ].join("\n").slice(0, 18000);
   }
 
   function workerMatchesOwner(w, owner) {
@@ -1477,8 +1661,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
     save();
     broadcast(m);
-    if (status === "done" && m.parentMissionId) {
-      try { rollupToParent(m); } catch {}
+    if (status === "done") {
+      if (m.parentMissionId) {
+        try { rollupToParent(m); } catch {}
+      }
+      try { memoryScopes?.recordMissionCompleted?.(m.id); } catch {}
+      try { memoryRetro?.generateForMission?.(m); } catch {}
     }
     if (memory.telegram && typeof memory.telegram.onMissionFinish === "function") {
       Promise.resolve(memory.telegram.onMissionFinish(present(m))).catch(() => {});
@@ -1961,9 +2149,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       : '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"send_peer_message"|"spawn_sub_mission"|"update_blackboard"|"escalate_to_human"|"complete"';
     // Blackboard summary: newest entries first, capped per section so a bloated blackboard
     // (this mission reached 128 entries) cannot crowd out the state.
+    const bbSummary = balancedBlackboardText(m, SUPERVISOR_BLACKBOARD_CAP * 2);
     const memoryText = injected
-      ? summarizeInjectedMemory(m, injected)
-      : balancedBlackboardText(m, SUPERVISOR_BLACKBOARD_CAP * 2);
+      ? (injected.includes("BLACKBOARD") ? summarizeInjectedMemory(m, injected) : injected + "\n\n" + bbSummary)
+      : bbSummary;
 
     const head = [
       "You are the Supervisor Orchestrator for a Swarm Mission. Observe the current state and decide the next concrete actions.",
@@ -3327,6 +3516,42 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return { removed };
   }
 
+  function listFileLocks(id) {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const bb = ensureBlackboard(m);
+    return (bb.fileLocks || []).slice();
+  }
+
+  function acquireFileLock(id, body = {}) {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const files = body.files || (body.file ? [body.file] : []);
+    if (!files.length) { const e = new Error("file or files is required"); e.status = 400; throw e; }
+    const owner = String(body.owner || body.workerId || "worker").trim().slice(0, 80);
+    const res = acquireLocksAtomic(m, { files, owner, workerId: body.workerId || null });
+    if (!res.ok) {
+      const e = new Error("file lock conflict: " + res.conflicts.map((c) => c.file + " held by " + c.heldBy).join(", "));
+      e.status = 409;
+      throw e;
+    }
+    save();
+    broadcast(m);
+    return { ok: true, acquired: res.acquired, locks: res.locks };
+  }
+
+  function releaseFileLock(id, body = {}) {
+    const m = load().find((x) => x.id === id);
+    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const files = body.files || (body.file ? [body.file] : []);
+    const res = releaseLocksAtomic(m, { files, owner: body.owner || null, workerId: body.workerId || null });
+    if (res.released > 0) {
+      save();
+      broadcast(m);
+    }
+    return res;
+  }
+
   function boot() {
     if (load().some((m) => m.status === "running")) ensureTimer();
   }
@@ -3345,6 +3570,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     remove,
     clearFinished,
     updateBlackboard,
+    listFileLocks,
+    acquireFileLock,
+    releaseFileLock,
+    allowedScopeIdsForActor,
     findBlackboardEntry,
     notePromotion,
     promoteBlackboardItem,
