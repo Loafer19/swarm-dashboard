@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/swarm-dashboard
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:%h/.nvm/current/bin:/usr/local/bin:/usr/bin:/bin
 Environment=SWARM_REPOS_DIR=%h/repos
 EnvironmentFile=-%h/.config/swarm/worker.env
 ExecStart=/usr/bin/env node %h/swarm-dashboard/worker/index.js

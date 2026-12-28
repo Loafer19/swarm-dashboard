@@ -5,7 +5,9 @@ import crypto from "node:crypto";
 import { detectClis, discoverRepos, hostFacts } from "./node-inventory.js";
 
 export const HEARTBEAT_TIMEOUT_MS = 30000;
+export const DISCONNECT_GRACE_MS = 20000;
 const SWEEP_MS = 5000;
+const RESERVED_IDS = new Set(["local", "auto"]);
 
 const nodes = new Map();
 const inflight = new Map();
@@ -166,24 +168,52 @@ function findBySocket(socket) {
   return null;
 }
 
-function idTaken(id, socket) {
-  if (!id || id === "local") return true;
-  const existing = nodes.get(id);
-  if (!existing) return false;
-  return Boolean(
-    existing.socket
-    && existing.socket !== socket
-    && existing.socket.readyState === 1
-    && existing.status === "online"
-  );
+function hasNodeHandlers(nodeId) {
+  for (const handler of handlers.values()) {
+    if (handler.nodeId === nodeId) return true;
+  }
+  return false;
 }
 
-function allocateId(requested, socket) {
+function clearDisconnectTimer(node) {
+  if (node?.disconnectTimer) {
+    clearTimeout(node.disconnectTimer);
+    node.disconnectTimer = null;
+  }
+}
+
+export function isNodeOnline(nodeId) {
+  const id = sanitizeNodeId(nodeId);
+  if (!id || id === "local") return true;
+  const node = nodes.get(id);
+  return Boolean(node && node.status === "online" && node.socket && node.socket.readyState === 1);
+}
+
+function canReclaimNode(existing, incoming, socket) {
+  if (!existing) return true;
+  if (!existing.socket || existing.socket === socket || existing.socket.readyState !== 1) return true;
+  if (existing.status !== "online") return true;
+  const lastAt = Date.parse(existing.lastHeartbeatAt || "");
+  if (!Number.isFinite(lastAt) || Date.now() - lastAt > HEARTBEAT_TIMEOUT_MS / 2) return true;
+  const incomingHost = String(incoming?.hostname || "").trim().toLowerCase();
+  const existingHost = String(existing.hostname || "").trim().toLowerCase();
+  if (incomingHost && existingHost && incomingHost === existingHost) return true;
+  return false;
+}
+
+function idTaken(id, socket, incoming) {
+  if (!id || RESERVED_IDS.has(id)) return true;
+  const existing = nodes.get(id);
+  if (!existing) return false;
+  return !canReclaimNode(existing, incoming, socket);
+}
+
+function allocateId(requested, socket, incoming) {
   let id = sanitizeNodeId(requested);
-  if (idTaken(id, socket)) {
+  if (idTaken(id, socket, incoming)) {
     do {
       id = "node-" + crypto.randomBytes(4).toString("hex");
-    } while (idTaken(id, socket));
+    } while (idTaken(id, socket, null));
   }
   return id;
 }
@@ -226,6 +256,7 @@ export function sweepHeartbeats(now = Date.now()) {
     if (node.status !== "online") continue;
     const at = Date.parse(node.lastHeartbeatAt || "");
     if (!Number.isFinite(at) || now - at > HEARTBEAT_TIMEOUT_MS) {
+      clearDisconnectTimer(node);
       const sock = node.socket;
       node.socket = null;
       node.status = "offline";
@@ -240,7 +271,8 @@ export function sweepHeartbeats(now = Date.now()) {
 // is the hub's existing at-capacity behavior. A specific unknown or offline id
 // returns { error: "node_offline" }.
 export function selectTarget(targetNode) {
-  const requested = String(targetNode == null || String(targetNode).trim() === "" ? "auto" : targetNode).trim();
+  const raw = String(targetNode == null ? "" : targetNode).trim();
+  const requested = raw === "" ? "auto" : sanitizeNodeId(raw);
   if (requested === "auto") {
     const local = hubNode();
     if (local.activeRuns < local.maxSlots) return { mode: "local", nodeId: "local" };
@@ -293,12 +325,14 @@ function onRegister(ws, msg) {
     send(ws, { type: "register.error", error: "node required" });
     return;
   }
-  const id = allocateId(msg.node.id, ws);
+  const id = allocateId(msg.node.id, ws, msg.node);
   const prev = nodes.get(id);
+  if (prev) clearDisconnectTimer(prev);
   if (prev?.socket && prev.socket !== ws) {
     const old = prev.socket;
     prev.socket = null;
-    failNodeRuns(id, "worker disconnected");
+    // Reconnect of the same node replaces the stale/zombie socket while keeping
+    // live run handlers attached so buffered run.log / run.done frames flush cleanly.
     closeSocket(old);
   }
   const node = {
@@ -307,6 +341,7 @@ function onRegister(ws, msg) {
     socket: ws,
     status: "online",
     lastHeartbeatAt: nowIso(),
+    disconnectTimer: null,
   };
   nodes.set(id, node);
   send(ws, { type: "register.ok", id });
@@ -328,7 +363,8 @@ function onRunMessage(msg) {
   if (!runId) return;
   const handler = handlers.get(runId);
   if (!handler) return;
-  if (msg.type === "run.log") handler.onLog?.(msg);
+  if (msg.type === "run.started") handler.onStarted?.(msg);
+  else if (msg.type === "run.log") handler.onLog?.(msg);
   else if (msg.type === "run.usage") handler.onUsage?.(msg);
   else if (msg.type === "run.done") {
     handlers.delete(runId);
@@ -344,14 +380,22 @@ export function acceptWorkerConnection(ws) {
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "register") onRegister(ws, msg);
     else if (msg.type === "heartbeat") onHeartbeat(ws, msg);
-    else if (msg.type === "run.log" || msg.type === "run.usage" || msg.type === "run.done") onRunMessage(msg);
+    else if (msg.type === "run.started" || msg.type === "run.log" || msg.type === "run.usage" || msg.type === "run.done") onRunMessage(msg);
   });
   ws.on("close", () => {
     const node = findBySocket(ws);
     if (!node) return;
     node.socket = null;
     node.status = "offline";
-    failNodeRuns(node.id, "worker disconnected");
+    clearDisconnectTimer(node);
+    if (!hasNodeHandlers(node.id)) return;
+    // Give the worker a grace window to reconnect and flush its buffered frames.
+    node.disconnectTimer = setTimeout(() => {
+      node.disconnectTimer = null;
+      if (node.socket && node.socket.readyState === 1) return;
+      failNodeRuns(node.id, "worker disconnected");
+    }, DISCONNECT_GRACE_MS);
+    node.disconnectTimer.unref?.();
   });
 }
 

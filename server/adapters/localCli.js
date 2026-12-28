@@ -12,7 +12,7 @@ import { attachBudgets } from "../store/budgets.js";
 import { deriveHandoffs } from "../store/handoffs.js";
 import { dataDir, readJson, writeJson } from "../store/data-dir.js";
 import { DAILY_BUDGET_USD, DASHBOARD_PASSWORD, SWARM_LOCAL_ENABLED } from "../config.js";
-import { bindRun, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
+import { bindRun, isNodeOnline, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
 import { createAdapter } from "./base.js";
 
 const REMOTE_SKIP = new Set(["issue", "issueId", "prompt", "source", "reuse", "model", "modelTier", "targetNode"]);
@@ -41,7 +41,13 @@ export class RemoteNodeRunner {
     const { bindRun: bind, sendToNode: send, emit, noteUsage, settle } = this.deps;
     this.unbind = bind(this.run.id, {
       nodeId: this.deps.nodeId,
-      onLog: (msg) => emit(this.run, msg?.stream === "stderr" ? "stderr" : "stdout", msg?.line),
+      onStarted: (msg) => {
+        if (msg?.worktreePath) this.run.worktreePath = String(msg.worktreePath).slice(0, 500);
+        if (msg?.branch) this.run.branch = String(msg.branch).slice(0, 200);
+        if (msg?.cwd) this.run.cwd = String(msg.cwd).slice(0, 500);
+        this.deps.flush?.();
+      },
+      onLog: (msg) => emit(this.run, msg?.stream === "stderr" ? "stderr" : "stdout", msg?.line, { skipUsage: Boolean(msg?.hasUsage) }),
       onUsage: (msg) => noteUsage(this.run, msg?.usage),
       onDone: (msg) => this.finish(msg),
       onDisconnect: (error) => {
@@ -66,10 +72,12 @@ export class RemoteNodeRunner {
   finish(msg) {
     if (this.run._settled) return;
     if (msg?.branch) this.run.branch = String(msg.branch).slice(0, 200);
+    if (msg?.worktreePath) this.run.worktreePath = String(msg.worktreePath).slice(0, 500);
     if (msg?.diffSummary && typeof msg.diffSummary === "object") {
       this.run.diffSummary = msg.diffSummary;
       this.run._diffFromWorker = true;
       if (!this.run.branch && msg.diffSummary.branch) this.run.branch = String(msg.diffSummary.branch).slice(0, 200);
+      if (!this.run.worktreePath && msg.diffSummary.worktreePath) this.run.worktreePath = String(msg.diffSummary.worktreePath).slice(0, 500);
     }
     const numeric = msg?.exitCode == null || msg.exitCode === "" ? null : Number(msg.exitCode);
     const exitCode = Number.isFinite(numeric) ? numeric : null;
@@ -583,7 +591,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     return "";
   }
 
-  function emit(run, stream, message) {
+  function emit(run, stream, message, opts = {}) {
     const text = String(message ?? "").replace(/\r$/, "");
     if (!text.trim()) return;
     run._seq = (run._seq || 0) + 1;
@@ -616,7 +624,7 @@ export function createLocalCliAdapter({ memory } = {}) {
           }
           const encoded = JSON.stringify(obj);
           if (encoded.length <= 8000) row.payload = obj;
-          noteUsage(run, obj);
+          if (!opts.skipUsage) noteUsage(run, obj);
         }
       } catch { /* raw text is enough */ }
     }
@@ -931,6 +939,7 @@ export function createLocalCliAdapter({ memory } = {}) {
       note: null,
       prompt: null,
       targetNode: null,
+      requestedTargetNode: null,
       diffSummary: null,
       elapsedMs: null,
       _seq: 0,
@@ -952,6 +961,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     const requestedTarget = source === "mission_supervisor"
       ? "local"
       : (opts.targetNode == null || String(opts.targetNode).trim() === "" ? "auto" : String(opts.targetNode).trim());
+    run.requestedTargetNode = requestedTarget;
     run.targetNode = requestedTarget;
     const decision = selectTarget(requestedTarget);
     if (decision.error) {
@@ -1002,6 +1012,7 @@ export function createLocalCliAdapter({ memory } = {}) {
         emit,
         noteUsage,
         settle,
+        flush,
       });
       remoteRuns.set(run.id, runner);
       try {
@@ -1178,13 +1189,28 @@ export function createLocalCliAdapter({ memory } = {}) {
     return { runId, status: "cancelled" };
   }
 
+  function resolveReuseAndTarget(prev) {
+    if (!prev) return { reuse: null, targetNode: "auto" };
+    const assigned = prev._nodeId || prev.targetNode || "local";
+    const requested = prev.requestedTargetNode || prev.targetNode || "auto";
+    if (assigned && assigned !== "local") {
+      // Remote run: do not probe the hub filesystem for the worker's worktree.
+      if (prev.worktreePath && isNodeOnline(assigned)) {
+        return { reuse: prev, targetNode: assigned };
+      }
+      return { reuse: null, targetNode: requested === "auto" ? "auto" : requested };
+    }
+    const reuse = prev.worktreePath && fs.existsSync(prev.worktreePath) ? prev : null;
+    return { reuse, targetNode: requested };
+  }
+
   async function retryRun(runId) {
     const prev = mustRun(runId);
     if (ACTIVE.has(prev.status)) fail(409, "run is still active");
     const agent = mustAgent(prev.agentId);
     const issue = prev.issueId ? state.issues.find((i) => i.id === prev.issueId) || null : null;
-    const reuse = prev.worktreePath && fs.existsSync(prev.worktreePath) ? prev : null;
-    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry", reuse, model: prev.model || null, targetNode: prev.targetNode || "auto" });
+    const { reuse, targetNode } = resolveReuseAndTarget(prev);
+    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry", reuse, model: prev.model || null, targetNode });
     pushActivity({ action: "run.retried", entityType: "heartbeat_run", entityId: woke.runId, agentId: agent.id, runId: woke.runId });
     flush();
     return woke;
@@ -1205,20 +1231,17 @@ export function createLocalCliAdapter({ memory } = {}) {
     const agent = mustAgent(id);
     const latest = newestRun(id);
     let prompt = text;
-    let reuse = null;
     if (latest && ACTIVE.has(latest.status)) {
       prompt = (latest.instruction ? latest.instruction + "\n\nFollow-up instruction:\n" : "") + text;
-      if (latest.worktreePath && fs.existsSync(latest.worktreePath)) reuse = latest;
       await stopRun(latest.id);
-    } else if (latest?.worktreePath && fs.existsSync(latest.worktreePath)) {
-      reuse = latest;
     }
+    const { reuse, targetNode } = resolveReuseAndTarget(latest);
     const woke = await startRun(agent, {
       issue: issue || (latest?.issueId ? state.issues.find((i) => i.id === latest.issueId) || null : null),
       prompt,
       source: "steer",
       reuse,
-      targetNode: latest?.targetNode || "auto",
+      targetNode,
     });
     flush();
     return woke;
@@ -1269,7 +1292,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     let branch = null;
     let worktreePath = null;
     if (wake && assignee) {
-      const reuse = payload.reuseWorktreePath && fs.existsSync(String(payload.reuseWorktreePath))
+      const reuse = payload.reuseWorktreePath
         ? { worktreePath: String(payload.reuseWorktreePath), branch: payload.reuseBranch ? String(payload.reuseBranch) : null }
         : null;
       const woke = await startRun(assignee, {

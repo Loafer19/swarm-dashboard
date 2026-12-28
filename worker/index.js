@@ -16,6 +16,7 @@ const KILL_MS = 5000;
 
 const jobs = new Map();
 const pendingCancels = new Set();
+const finishing = new Set();
 let ws = null;
 let registered = false;
 let nodeId = "";
@@ -523,36 +524,44 @@ async function killGroup(child) {
 
 function emitLine(runId, stream, line) {
   const text = String(line || "").slice(0, 16000);
-  sendOrBuffer({ type: "run.log", runId, stream, line: text });
   const trimmed = text.trim();
+  let parsedUsage = null;
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
     try {
       const obj = JSON.parse(trimmed);
-      if (obj && typeof obj === "object") sendOrBuffer({ type: "run.usage", runId, usage: obj });
+      if (obj && typeof obj === "object") parsedUsage = obj;
     } catch { /* the raw line is enough */ }
   }
+  sendOrBuffer({ type: "run.log", runId, stream, line: text, ...(parsedUsage ? { hasUsage: true } : {}) });
+  if (parsedUsage) sendOrBuffer({ type: "run.usage", runId, usage: parsedUsage });
 }
 
-async function finishJob(job, code, signal) {
-  if (job.finished) return;
+function finishJob(job, code, signal) {
+  if (job.finished) return job.finishPromise || Promise.resolve();
   job.finished = true;
   jobs.delete(job.runId);
-  let diffSummary = null;
-  try { diffSummary = await captureDiff(job); } catch { diffSummary = null; }
-  let error = null;
-  if (job.cancelled) error = job.error || "cancelled";
-  else if (job.error) error = job.error;
-  else if (signal) error = "exited on " + signal;
-  else if (code != null && code !== 0) error = "exit " + code;
-  sendOrBuffer({
-    type: "run.done",
-    runId: job.runId,
-    exitCode: code == null ? null : code,
-    diffSummary,
-    branch: diffSummary?.branch || job.branch || null,
-    error,
-  });
-  sendHeartbeat().catch(() => {});
+  const p = (async () => {
+    let diffSummary = null;
+    try { diffSummary = await captureDiff(job); } catch { diffSummary = null; }
+    let error = null;
+    if (job.cancelled) error = job.error || "cancelled";
+    else if (job.error) error = job.error;
+    else if (signal) error = "exited on " + signal;
+    else if (code != null && code !== 0) error = "exit " + code;
+    sendOrBuffer({
+      type: "run.done",
+      runId: job.runId,
+      exitCode: code == null ? null : code,
+      diffSummary,
+      branch: diffSummary?.branch || job.branch || null,
+      worktreePath: diffSummary?.worktreePath || job.worktreePath || null,
+      error,
+    });
+    sendHeartbeat().catch(() => {});
+  })().finally(() => finishing.delete(p));
+  finishing.add(p);
+  job.finishPromise = p;
+  return p;
 }
 
 async function startJob(msg) {
@@ -560,7 +569,7 @@ async function startJob(msg) {
   if (!runId) throw new Error("runId required");
   if (jobs.has(runId)) return;
   const agent = msg.agent && typeof msg.agent === "object" ? { ...msg.agent } : {};
-  if (msg.model && !agent.model) agent.model = msg.model;
+  if (msg.model) agent.model = msg.model;
   const prompt = String(msg.prompt || msg.instruction || "").slice(0, 100000);
   const snap = await currentInventory(false);
   const workspace = await resolveCwd(msg, snap.repos);
@@ -595,6 +604,13 @@ async function startJob(msg) {
   }
   job.child = child;
   jobs.set(runId, job);
+  sendOrBuffer({
+    type: "run.started",
+    runId,
+    worktreePath: workspace.worktreePath || null,
+    branch: workspace.branch || null,
+    cwd: workspace.cwd || null,
+  });
   const out = makeSplitter((line) => emitLine(runId, "stdout", line));
   const err = makeSplitter((line) => emitLine(runId, "stderr", line));
   child.stdout.setEncoding("utf8");
@@ -645,8 +661,14 @@ async function shutdown(signal) {
     job.error = "worker shutting down";
     try { await killGroup(job.child); } catch { /* exit handler finishes the job */ }
   }
+  if (finishing.size > 0) {
+    await Promise.race([
+      Promise.allSettled([...finishing]),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]);
+  }
   try { ws?.close(); } catch { /* already closed */ }
-  setTimeout(() => process.exit(0), 400);
+  setTimeout(() => process.exit(0), 250);
 }
 
 function main() {
