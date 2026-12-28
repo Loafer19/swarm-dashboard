@@ -10,6 +10,7 @@ import { buildAnalytics, buildAttention } from "../store/analytics.js";
 import { annotateStuck, ACTIVE } from "../store/stuck.js";
 import { attachBudgets } from "../store/budgets.js";
 import { deriveHandoffs } from "../store/handoffs.js";
+import { capDescription } from "../store/prompt-cap.js";
 import { dataDir, readJson, writeJson } from "../store/data-dir.js";
 import { DAILY_BUDGET_USD, DASHBOARD_PASSWORD, SWARM_LOCAL_ENABLED } from "../config.js";
 import { askRunDiff, bindRun, isNodeOnline, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
@@ -1320,7 +1321,8 @@ export function createLocalCliAdapter({ memory } = {}) {
     const title = String(payload.title || "").trim();
     if (!title) fail(400, "title required");
     if (title.length > 300) fail(400, "title too long");
-    const description = String(payload.description || "").slice(0, 8000);
+    // Structural cap: drops whole lines from the least important sections with an "N omitted" marker.
+    const description = capDescription(payload.description || "");
     const priority = payload.priority || "medium";
     const status = payload.status || "todo";
     if (!PRIOS.includes(priority)) fail(400, "bad priority");
