@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
-import { detectClis, discoverRepos, hostFacts } from "../server/store/node-inventory.js";
+import { detectClis, discoverRepos, hostFacts, hostMetrics } from "../server/store/node-inventory.js";
 
 const HEARTBEAT_MS = 10000;
 const BUFFER_MAX = 200;
@@ -161,6 +161,7 @@ function stopHeartbeat() {
 async function sendHeartbeat() {
   if (!registered) return;
   const snap = await currentInventory(false);
+  const metrics = hostMetrics();
   sendOrBuffer({
     type: "heartbeat",
     id: nodeId,
@@ -168,6 +169,11 @@ async function sendHeartbeat() {
     maxSlots: maxSlots(),
     clis: snap.clis,
     repos: snap.repos,
+    reposAt: snap.at || Date.now(),
+    cpuPercent: metrics.cpuPercent,
+    loadAvg: metrics.loadAvg,
+    memUsedGb: metrics.memUsedGb,
+    memTotalGb: metrics.memTotalGb,
   });
 }
 
@@ -191,6 +197,7 @@ function scheduleReconnect() {
 async function sendRegister(socket) {
   const facts = hostFacts();
   const snap = await currentInventory(true);
+  const metrics = hostMetrics();
   if (socket !== ws || socket.readyState !== 1) return;
   const preferred = sanitizeId(process.env.SWARM_WORKER_ID || facts.hostname) || "worker";
   sendRaw(socket, {
@@ -206,6 +213,10 @@ async function sendRegister(socket) {
       repos: snap.repos,
       maxSlots: maxSlots(),
       tags: tags(),
+      cpuPercent: metrics.cpuPercent,
+      loadAvg: metrics.loadAvg,
+      memUsedGb: metrics.memUsedGb,
+      memTotalGb: metrics.memTotalGb,
     },
   });
 }
@@ -271,6 +282,20 @@ function handleHub(socket, raw) {
     return;
   }
   if (msg.type === "run.cancel") cancelJob(msg.runId ? String(msg.runId) : "");
+  if (msg.type === "repos.refresh") {
+    currentInventory(true).then((snap) => {
+      sendOrBuffer({ type: "repos", id: nodeId, repos: snap.repos, reposAt: snap.at || Date.now() });
+    }).catch(() => {
+      sendOrBuffer({ type: "repos", id: nodeId, repos: [], reposAt: Date.now() });
+    });
+    return;
+  }
+  if (msg.type === "run.diff") {
+    const runId = msg.runId ? String(msg.runId) : "";
+    reportRunDiff(runId).catch(() => {
+      sendOrBuffer({ type: "run.diff.result", runId, diffSummary: null, branch: null, prUrl: null });
+    });
+  }
 }
 
 function tokenize(input) {
@@ -342,6 +367,8 @@ function buildInvocation(agent, prompt, clis) {
   throw new Error("unsupported cli");
 }
 
+const PR_URL_RE = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/i;
+
 function git(cwd, args) {
   return new Promise((resolve, reject) => {
     execFile("git", args, {
@@ -352,6 +379,22 @@ function git(cwd, args) {
     }, (err, stdout, stderr) => {
       if (err) reject(new Error(String(stderr || err.message || "git failed").trim().slice(0, 300)));
       else resolve(String(stdout || ""));
+    });
+  });
+}
+
+function ghPr(cwd) {
+  return new Promise((resolve) => {
+    if (!cwd || !fs.existsSync(cwd)) return resolve(null);
+    execFile("gh", ["pr", "view", "--json", "url", "-q", ".url"], {
+      cwd,
+      timeout: 2000,
+      maxBuffer: 64 * 1024,
+      env: { ...childEnv(), GH_PROMPT_DISABLED: "1" },
+    }, (err, stdout) => {
+      if (err) return resolve(null);
+      const match = String(stdout || "").match(PR_URL_RE);
+      resolve(match ? match[0] : null);
     });
   });
 }
@@ -536,6 +579,26 @@ function emitLine(runId, stream, line) {
   if (parsedUsage) sendOrBuffer({ type: "run.usage", runId, usage: parsedUsage });
 }
 
+async function reportRunDiff(runId) {
+  const job = jobs.get(runId);
+  if (!job) {
+    sendOrBuffer({ type: "run.diff.result", runId, diffSummary: null, branch: null, prUrl: null });
+    return;
+  }
+  let diffSummary = null;
+  try { diffSummary = await captureDiff(job); } catch { diffSummary = null; }
+  let prUrl = null;
+  try { prUrl = await ghPr(job.cwd || job.worktreePath); } catch { prUrl = null; }
+  sendOrBuffer({
+    type: "run.diff.result",
+    runId,
+    diffSummary,
+    branch: diffSummary?.branch || job.branch || null,
+    worktreePath: diffSummary?.worktreePath || job.worktreePath || null,
+    prUrl,
+  });
+}
+
 function finishJob(job, code, signal) {
   if (job.finished) return job.finishPromise || Promise.resolve();
   job.finished = true;
@@ -543,6 +606,8 @@ function finishJob(job, code, signal) {
   const p = (async () => {
     let diffSummary = null;
     try { diffSummary = await captureDiff(job); } catch { diffSummary = null; }
+    let prUrl = null;
+    try { prUrl = await ghPr(job.cwd || job.worktreePath); } catch { prUrl = null; }
     let error = null;
     if (job.cancelled) error = job.error || "cancelled";
     else if (job.error) error = job.error;
@@ -555,6 +620,7 @@ function finishJob(job, code, signal) {
       diffSummary,
       branch: diffSummary?.branch || job.branch || null,
       worktreePath: diffSummary?.worktreePath || job.worktreePath || null,
+      prUrl,
       error,
     });
     sendHeartbeat().catch(() => {});

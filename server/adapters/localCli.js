@@ -12,7 +12,9 @@ import { attachBudgets } from "../store/budgets.js";
 import { deriveHandoffs } from "../store/handoffs.js";
 import { dataDir, readJson, writeJson } from "../store/data-dir.js";
 import { DAILY_BUDGET_USD, DASHBOARD_PASSWORD, SWARM_LOCAL_ENABLED } from "../config.js";
-import { bindRun, isNodeOnline, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
+import { askRunDiff, bindRun, isNodeOnline, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
+import { capTail, detectPrUrl, diffStatOf, TAIL_LINES } from "../store/run-preview.js";
+import { resolveTask } from "../store/tasks.js";
 import { createAdapter } from "./base.js";
 
 const REMOTE_SKIP = new Set(["issue", "issueId", "prompt", "source", "reuse", "model", "modelTier", "targetNode"]);
@@ -78,6 +80,10 @@ export class RemoteNodeRunner {
       this.run._diffFromWorker = true;
       if (!this.run.branch && msg.diffSummary.branch) this.run.branch = String(msg.diffSummary.branch).slice(0, 200);
       if (!this.run.worktreePath && msg.diffSummary.worktreePath) this.run.worktreePath = String(msg.diffSummary.worktreePath).slice(0, 500);
+    }
+    if (typeof msg?.prUrl === "string") {
+      const found = detectPrUrl(msg.prUrl);
+      if (found) this.run.prUrl = found;
     }
     const numeric = msg?.exitCode == null || msg.exitCode === "" ? null : Number(msg.exitCode);
     const exitCode = Number.isFinite(numeric) ? numeric : null;
@@ -519,6 +525,55 @@ export function createLocalCliAdapter({ memory } = {}) {
     return rows;
   }
 
+  function ensureTails(run) {
+    if (!run || run._tailsReady) return;
+    run._tailsReady = true;
+    const out = [];
+    const err = [];
+    for (const row of bufferFor(run.id)) {
+      const text = String(row?.message ?? "");
+      if (row?.stream === "stderr" || row?.type === "stderr") err.push(text);
+      else out.push(text);
+    }
+    run._stdoutLines = out.slice(-TAIL_LINES);
+    run._stderrLines = err.slice(-TAIL_LINES);
+    run._stdoutTail = capTail(run._stdoutLines);
+    run._stderrTail = capTail(run._stderrLines);
+  }
+
+  function appendTail(run, stream, message) {
+    ensureTails(run);
+    const lines = stream === "stderr" ? run._stderrLines : run._stdoutLines;
+    lines.push(String(message ?? ""));
+    if (lines.length > TAIL_LINES) lines.splice(0, lines.length - TAIL_LINES);
+    if (stream === "stderr") run._stderrTail = capTail(lines);
+    else run._stdoutTail = capTail(lines);
+  }
+
+  function ghPrUrl(cwd) {
+    return new Promise((resolve) => {
+      if (!cwd) return resolve(null);
+      execFile("gh", ["pr", "view", "--json", "url", "-q", ".url"], {
+        cwd,
+        timeout: 2000,
+        maxBuffer: 64 * 1024,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+      }, (err, stdout) => {
+        if (err) return resolve(null);
+        resolve(detectPrUrl(stdout));
+      });
+    });
+  }
+
+  // Records the routing rejection and throws 409. Active runs already on the
+  // node are left alone; only this new run is refused.
+  function rejectTarget(run, decision) {
+    if (!decision?.error) return;
+    const code = decision.error === "worker_draining" ? "worker_draining" : "node_offline";
+    settle(run, "failed", code, null);
+    fail(409, code);
+  }
+
   function appendLogFile(runId, row) {
     const file = logPath(runId);
     const line = JSON.stringify(row) + "\n";
@@ -628,6 +683,7 @@ export function createLocalCliAdapter({ memory } = {}) {
         }
       } catch { /* raw text is enough */ }
     }
+    appendTail(run, stream, row.message);
     const list = bufferFor(run.id);
     list.push(row);
     if (list.length > LOG_RING) list.splice(0, list.length - LOG_RING);
@@ -941,6 +997,7 @@ export function createLocalCliAdapter({ memory } = {}) {
       targetNode: null,
       requestedTargetNode: null,
       diffSummary: null,
+      prUrl: null,
       elapsedMs: null,
       _seq: 0,
       _settled: false,
@@ -964,12 +1021,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     run.requestedTargetNode = requestedTarget;
     run.targetNode = requestedTarget;
     const decision = selectTarget(requestedTarget);
-    if (decision.error) {
-      const err = new Error("node_offline");
-      err.status = 409;
-      settle(run, "failed", "node_offline", null);
-      throw err;
-    }
+    if (decision.error) rejectTarget(run, decision);
     run.targetNode = decision.nodeId;
     run._nodeId = decision.nodeId;
     reserveRun(decision.nodeId, run.id);
@@ -1092,10 +1144,23 @@ export function createLocalCliAdapter({ memory } = {}) {
     };
   }
 
-  function publicRun(run) {
+  function publicRun(run, opts = {}) {
     const elapsed = run.elapsedMs != null
       ? run.elapsedMs
       : (run.startedAt ? Math.max(0, (run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now()) - new Date(run.startedAt).getTime()) : null);
+    const withTails = Boolean(opts.detail || ACTIVE.has(run.status) || run._tailsReady);
+    if (withTails) ensureTails(run);
+    let prUrl = run.prUrl || null;
+    if (!prUrl && withTails) {
+      const found = detectPrUrl(run.note, run.result, run._stderrTail, run._stdoutTail);
+      if (found) {
+        prUrl = found;
+        if (run.prUrl !== found) {
+          run.prUrl = found;
+          scheduleSave();
+        }
+      }
+    }
     return {
       id: run.id,
       agentId: run.agentId,
@@ -1127,6 +1192,10 @@ export function createLocalCliAdapter({ memory } = {}) {
       targetNode: run.targetNode || null,
       note: run.note || null,
       diffSummary: run.diffSummary || null,
+      diffStat: diffStatOf(run.diffSummary),
+      stdoutTail: withTails ? (run._stdoutTail || "") : "",
+      stderrTail: withTails ? (run._stderrTail || "") : "",
+      prUrl,
       elapsedMs: elapsed,
     };
   }
@@ -1420,10 +1489,80 @@ export function createLocalCliAdapter({ memory } = {}) {
     return rows.filter((row) => row.seq > since);
   }
 
+  async function attachLiveDiff(run) {
+    const nodeId = run._nodeId || null;
+    const remote = Boolean(nodeId && nodeId !== "local");
+    if (remote && isNodeOnline(nodeId) && ACTIVE.has(run.status)) {
+      const now = Date.now();
+      if (!run._diffAskAt || now - run._diffAskAt > 5000) {
+        run._diffAskAt = now;
+        const msg = await askRunDiff(nodeId, run.id);
+        if (msg?.diffSummary && typeof msg.diffSummary === "object") {
+          run.diffSummary = msg.diffSummary;
+          run._diffFromWorker = true;
+          if (msg.branch) run.branch = String(msg.branch).slice(0, 200);
+          if (msg.worktreePath) run.worktreePath = String(msg.worktreePath).slice(0, 500);
+        }
+        if (typeof msg?.prUrl === "string") {
+          const found = detectPrUrl(msg.prUrl);
+          if (found) run.prUrl = found;
+        }
+      }
+    } else if (!remote && run.worktreePath && fs.existsSync(run.worktreePath)) {
+      await captureDiff(run);
+      if (!run.prUrl) {
+        const now = Date.now();
+        if (!run._ghAt || now - run._ghAt > 15000) {
+          run._ghAt = now;
+          const fromGh = await ghPrUrl(run.worktreePath);
+          if (fromGh) run.prUrl = fromGh;
+        }
+      }
+    } else if (!run.diffSummary) {
+      await captureDiff(run);
+    }
+    ensureTails(run);
+    if (!run.prUrl) {
+      const found = detectPrUrl(run.note, run.result, run._stderrTail, run._stdoutTail);
+      if (found) run.prUrl = found;
+    }
+  }
+
+  function detailPayload(run) {
+    const view = publicRun(run, { detail: true });
+    return {
+      ...view,
+      runId: run.id,
+    };
+  }
+
+  async function getRunDetail(runId) {
+    const run = mustRun(runId);
+    await attachLiveDiff(run);
+    scheduleSave();
+    return detailPayload(run);
+  }
+
+  async function getTaskDetail(rawId) {
+    const resolved = resolveTask({ runs: state.runs, issues: state.issues }, rawId);
+    if (resolved.error) fail(resolved.status || 400, resolved.error);
+    return getRunDetail(resolved.run.id);
+  }
+
+  function getRunPreview(ids) {
+    const want = new Set((ids || []).filter(Boolean).map(String));
+    const out = new Map();
+    if (!want.size) return out;
+    for (const run of state.runs) {
+      if (!want.has(run.id)) continue;
+      out.set(run.id, publicRun(run, { detail: true }));
+    }
+    return out;
+  }
+
   async function getRunDiff(runId) {
     const run = mustRun(runId);
-    if (run.worktreePath && fs.existsSync(run.worktreePath)) await captureDiff(run);
-    else if (!run.diffSummary) await captureDiff(run);
+    await attachLiveDiff(run);
     scheduleSave();
     return {
       runId: run.id,
@@ -1432,6 +1571,10 @@ export function createLocalCliAdapter({ memory } = {}) {
       worktreePath: run.worktreePath || run.diffSummary?.worktreePath || null,
       note: run.note || run.diffSummary?.note || null,
       diffSummary: run.diffSummary || null,
+      diffStat: diffStatOf(run.diffSummary),
+      stdoutTail: run._stdoutTail || "",
+      stderrTail: run._stderrTail || "",
+      prUrl: run.prUrl || null,
     };
   }
 
@@ -1660,6 +1803,9 @@ export function createLocalCliAdapter({ memory } = {}) {
     updateAgent,
     deleteAgent,
     getRunDiff,
+    getRunDetail,
+    getTaskDetail,
+    getRunPreview,
     getComments,
     approveIssue,
     closeIssue,
