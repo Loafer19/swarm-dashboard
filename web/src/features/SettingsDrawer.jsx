@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, createLocalAgent, deleteLocalAgent, localAgents, localStatus, setLocalAdapter, updateLocalAgent } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Button, Drawer, Input, Select, Textarea, Toggle } from "../ui/index.js";
+import { Settings } from "lucide-react";
+import { Button, DrawerShell, Input, Select, Textarea, Toggle } from "../ui/index.js";
 import { PLUGINS } from "../plugins.js";
 
 const DEFAULT_ALERTS = {
@@ -223,11 +224,115 @@ function LocalRunner() {
   );
 }
 
-export default function SettingsDrawer({ onClose, container, plugins = {}, onTogglePlugin, focus, notifyOn = false, notifyErr = "", onToggleNotify }) {
+
+function AgentCapRow({ agent }) {
+  const budget = agent?.budget || {};
+  const [daily, setDaily] = useState(budget.dailyUsd ?? "");
+  const [monthly, setMonthly] = useState(budget.monthlyUsd ?? "");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDaily(budget.dailyUsd ?? "");
+    setMonthly(budget.monthlyUsd ?? "");
+  }, [agent?.id, budget.dailyUsd, budget.monthlyUsd]);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api("/api/budgets/" + encodeURIComponent(agent.id), {
+        method: "PUT",
+        body: JSON.stringify({
+          dailyUsd: daily === "" ? null : Number(daily),
+          monthlyUsd: monthly === "" ? null : Number(monthly),
+        }),
+      });
+      pushToast({ ok: true, text: "Saved budget for " + agent.name });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message || "Could not save agent budget" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_80px_80px_auto] items-center gap-1.5 py-1.5 border-t border-white/[0.06]" data-budget-agent-row={agent.id}>
+      <div className="text-xs font-medium truncate" title={agent.name}>{agent.name}</div>
+      <Input type="number" min="0" step="0.5" value={daily} onChange={(e) => setDaily(e.target.value)} placeholder="none" aria-label={agent.name + " daily USD cap"} className="h-7 text-xs mono" />
+      <Input type="number" min="0" step="1" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="none" aria-label={agent.name + " monthly USD cap"} className="h-7 text-xs mono" />
+      <Button variant="secondary" size="sm" disabled={busy} onClick={save}>{busy ? "…" : "Save"}</Button>
+    </div>
+  );
+}
+
+function BudgetsSection({ agents = [], dailyBudgetUsd = null }) {
+  const [globalDaily, setGlobalDaily] = useState(dailyBudgetUsd != null ? String(dailyBudgetUsd) : "");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/budgets").then((d) => {
+      if (cancelled) return;
+      const c = d?.company || {};
+      const v = c.stored ? c.dailyUsd : c.effectiveUsd;
+      setGlobalDaily(v != null ? String(v) : "");
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const saveGlobal = async () => {
+    if (globalDaily !== "" && (!Number.isFinite(Number(globalDaily)) || Number(globalDaily) < 0)) {
+      pushToast({ ok: false, text: "Enter a positive USD amount" });
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("/api/budgets/company", {
+        method: "PUT",
+        body: JSON.stringify({ dailyUsd: globalDaily === "" ? null : Number(globalDaily) }),
+      });
+      pushToast({ ok: true, text: "Global daily budget saved" });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message || "Could not save daily budget" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3" data-settings-section="budgets">
+      <div className="drawer-section-title">Budgets &amp; Spend Caps</div>
+      <div className="flex items-end gap-2">
+        <label className="flex-1 min-w-0">
+          <div className="mono text-[10px] text-white/50 mb-1">Global Daily Budget (USD)</div>
+          <Input type="number" min="0" step="1" value={globalDaily} onChange={(e) => setGlobalDaily(e.target.value)} placeholder="unset" aria-label="Global Daily Budget USD" />
+        </label>
+        <Button variant="primary" size="md" disabled={busy} onClick={saveGlobal} data-action="save-global-budget">{busy ? "…" : "Save"}</Button>
+      </div>
+      {agents.length > 0 && (
+        <div className="pt-1">
+          <div className="grid grid-cols-[minmax(0,1fr)_80px_80px_auto] items-center gap-1.5 pb-1 mono text-[10px] uppercase tracking-wider text-white/45">
+            <span>Agent</span>
+            <span>Daily $</span>
+            <span>Month $</span>
+            <span className="w-[46px]" />
+          </div>
+          <div>
+            {agents.map((a) => <AgentCapRow key={a.id} agent={a} />)}
+          </div>
+        </div>
+      )}
+      <div className="mono text-[10px] text-white/40">Empty clears a cap · warns at 80% / 100%.</div>
+    </div>
+  );
+}
+
+export default function SettingsDrawer({ onClose, container, plugins = {}, onTogglePlugin, focus, notifyOn = false, notifyErr = "", onToggleNotify, agents = [], dailyBudgetUsd = null }) {
   const pluginsRef = useRef(null);
+  const budgetsRef = useRef(null);
   const [pluginErr, setPluginErr] = useState("");
   useEffect(() => {
     if (focus === "plugins") setTimeout(() => pluginsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
+    if (focus === "budgets") setTimeout(() => budgetsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
   }, [focus]);
   const onPlugin = async (id, on) => {
     setPluginErr("");
@@ -321,7 +426,7 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
     : "";
 
   return (
-    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings" label="Settings" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }}>
+    <DrawerShell open onClose={onClose} icon={<Settings size={16} strokeWidth={1.75} />} title="Settings" subtitle="Dashboard, alerts & integrations" label="Settings" size="md" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }}>
       <div className="space-y-4">
         <section ref={pluginsRef} id="settings-plugins" aria-labelledby="settings-plugins-title" className="glass p-3">
           <div id="settings-plugins-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Plugins</div>
@@ -351,6 +456,9 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
             {notifyErr && <div className="mono text-[10px] text-yellow-300">{notifyErr}</div>}
           </section>
         )}
+        <section ref={budgetsRef} id="settings-budgets" className="glass p-3" aria-label="Budgets">
+          <BudgetsSection agents={agents} dailyBudgetUsd={dailyBudgetUsd} />
+        </section>
         <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-1">Telegram bridge</div>
         <div className="glass p-3 space-y-1 mono text-[11px]">
           <div className="flex items-center gap-2">
@@ -408,6 +516,6 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
           <Button variant="ghost" size="md" disabled={busy || !status?.tokenSet} onClick={clearToken}>Clear token</Button>
         </div>
       </div>
-    </Drawer>
+    </DrawerShell>
   );
 }

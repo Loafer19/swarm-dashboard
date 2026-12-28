@@ -5,7 +5,7 @@ import {
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryItem, HistoryToolbar, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
@@ -1124,14 +1124,6 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
-          {finishedMissionsCount > 0 && (
-            <ConfirmDeleteButton
-              label={"Clear finished (" + finishedMissionsCount + ")"}
-              tooltip="Remove all completed, failed, and stopped missions"
-              dataAction="clear-finished-missions"
-              onConfirm={clearFinished}
-            />
-          )}
           <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setCloneSource(null); setNewOpen(true); }} data-action="new-mission">
             <Plus size={14} strokeWidth={1.75} /> New Mission
           </Button>
@@ -1139,31 +1131,72 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       </div>
 
       {missions.length > 0 && (
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="seg" role="tablist" aria-label="Filter missions by status">
-            {[["all", "All"], ["active", "Active"], ["done", "Done"], ["failed", "Failed"]].map(([id, label]) => (
-              <button key={id} type="button" role="tab" aria-selected={missionFilter === id} data-on={missionFilter === id ? "1" : "0"} onClick={() => setMissionFilter(id)} data-mission-filter={id}>{label}</button>
-            ))}
+        <Panel className="msn-history-panel">
+          <HistoryToolbar
+            title="Mission History"
+            count={filteredMissions.length}
+            totalCount={missions.length}
+            filter={missionFilter}
+            onFilterChange={setMissionFilter}
+            filterAriaLabel="Filter missions by status"
+            filterAttr="mission"
+            finishedCount={finishedMissionsCount}
+            onClearFinished={clearFinished}
+            clearTooltip="Remove all completed, failed, and stopped missions"
+            clearDataAction="clear-finished-missions"
+          />
+          <div className="history-list history-list-compact scroll-thin" role="list" aria-label="Missions history">
+            {filteredMissions.slice(0, 20).map((m) => {
+              const isActive = ACTIVE_STATUS.has(m.status);
+              const workerCount = Array.isArray(m.workers) ? m.workers.length : 0;
+              const startedTime = (m.startedAt || m.createdAt)
+                ? new Date(m.startedAt || m.createdAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
+                : "";
+              return (
+                <HistoryItem
+                  key={m.id}
+                  id={m.id}
+                  selected={shown?.id === m.id}
+                  onSelect={() => { setSelectedId(m.id); setSelectedWorker(null); }}
+                  status={m.status}
+                  title={m.title}
+                  tooltip={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status}
+                  meta={[
+                    startedTime,
+                    "C" + (m.cycle || 0) + "/" + (m.maxCycles || 0),
+                    workerCount + (workerCount === 1 ? " worker" : " workers"),
+                    m.topologyName || m.targetNodeId || null,
+                    m.costUsd != null ? fmtUsd(m.costUsd) : null,
+                  ]}
+                  copyId={m.id}
+                  copyLabel="Copy mission ID"
+                  dataAttr={{ "data-mission-history-item": m.id }}
+                  actions={
+                    <>
+                      <Hint content="Clone mission goal & settings into New Mission" side="top">
+                        <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); openClone(m); }} aria-label={"Clone " + m.title} data-action="clone-mission-row">
+                          <Copy size={14} strokeWidth={1.75} />
+                        </Button>
+                      </Hint>
+                      {!isActive && (
+                        <ConfirmDeleteButton
+                          iconOnly
+                          tooltip="Delete mission"
+                          ariaLabel={"Delete mission " + m.title}
+                          dataAction="delete-mission-row"
+                          onConfirm={() => removeMission(m)}
+                        />
+                      )}
+                    </>
+                  }
+                />
+              );
+            })}
+            {filteredMissions.length === 0 && (
+              <div className="mono text-[11px] text-white/50 px-2 py-3 text-center">No missions match this filter.</div>
+            )}
           </div>
-          <div className="msn-tabs scroll-thin flex-1 min-w-0" role="tablist" aria-label="Missions">
-            {filteredMissions.slice(0, 12).map((m) => (
-            <Hint key={m.id} content={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status} side="bottom">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={shown?.id === m.id}
-                className={"msn-tab" + (shown?.id === m.id ? " msn-tab-on" : "")}
-                onClick={() => { setSelectedId(m.id); setSelectedWorker(null); }}
-              >
-                <span className="truncate max-w-[160px]">{m.title}</span>
-                <span className="mono text-[10px] opacity-65">C{m.cycle}/{m.maxCycles}</span>
-                <MissionStatusPill status={m.status} />
-              </button>
-            </Hint>
-          ))}
-          {filteredMissions.length === 0 && <span className="mono text-[11px] text-white/45 px-2">No missions match this filter.</span>}
-          </div>
-        </div>
+        </Panel>
       )}
 
       {!shown && initialLoading ? (

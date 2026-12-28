@@ -3,6 +3,8 @@ export { Badge } from "./Badge.jsx";
 export { ConfirmDeleteButton } from "./ConfirmDeleteButton.jsx";
 export { CopyButton } from "./CopyButton.jsx";
 export { Drawer, Modal } from "./Drawer.jsx";
+export { DrawerShell } from "./DrawerShell.jsx";
+export { HistoryToolbar, HistoryItem } from "./RunHistory.jsx";
 export { Input, Textarea } from "./Input.jsx";
 export { Select } from "./Select.jsx";
 export { Panel } from "./Panel.jsx";

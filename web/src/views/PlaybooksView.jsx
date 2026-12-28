@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { api, clearFinishedPlaybookRuns, deletePlaybookRun } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryItem, HistoryToolbar, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import MissionsPanel from "../features/MissionsPanel.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
@@ -1014,65 +1014,80 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
           )}
 
           <Panel className="pb-history">
-            <div className="pb-section-head flex-wrap gap-2">
-              <span className="mono text-[10px] tracking-[0.2em] text-white/60">RECENT RUNS · {filteredRuns.length}{runFilter !== "all" ? "/" + runs.length : ""}</span>
-              <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-                <div className="seg" role="tablist" aria-label="Filter runs by status">
-                  {[["all", "All"], ["active", "Active"], ["done", "Done"], ["failed", "Failed"]].map(([id, label]) => (
-                    <button key={id} type="button" role="tab" aria-selected={runFilter === id} data-on={runFilter === id ? "1" : "0"} onClick={() => setRunFilter(id)} data-run-filter={id}>{label}</button>
-                  ))}
-                </div>
-                {finishedRunsCount > 0 && (
-                  <ConfirmDeleteButton
-                    label={"Clear finished (" + finishedRunsCount + ")"}
-                    tooltip="Remove all completed, failed, and stopped runs"
-                    dataAction="clear-finished-runs"
-                    onConfirm={clearFinished}
-                  />
-                )}
-              </div>
-            </div>
-            <div className="pb-history-list scroll-thin">
+            <HistoryToolbar
+              title="Recent Runs"
+              count={filteredRuns.length}
+              totalCount={runs.length}
+              filter={runFilter}
+              onFilterChange={setRunFilter}
+              filterAriaLabel="Filter runs by status"
+              filterAttr="run"
+              finishedCount={finishedRunsCount}
+              onClearFinished={clearFinished}
+              clearTooltip="Remove all completed, failed, and stopped runs"
+              clearDataAction="clear-finished-runs"
+            />
+            <div className="history-list scroll-thin">
               {filteredRuns.map((r) => {
                 const isActive = ACTIVE.has(r.status);
+                const startedTime = r.startedAt
+                  ? new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
+                  : "";
+                const stepCount = Array.isArray(r.steps) ? r.steps.length : 0;
+                const stepBar = stepCount > 0 ? (
+                  <span className="pb-history-mini mono" title="Share of time per step">
+                    {r.steps.map((s, i) => {
+                      const tot = r.steps.reduce((a, x) => a + (x.elapsedSec || 0), 0);
+                      const w = tot ? ((s.elapsedSec || 0) / tot) * 100 : 100 / r.steps.length;
+                      return <i key={i} style={{ width: w + "%", background: SEG_COLORS[i % SEG_COLORS.length], opacity: s.elapsedSec ? 1 : 0.25 }} />;
+                    })}
+                  </span>
+                ) : null;
                 return (
-                  <div key={r.id} className="pb-history-item hover-reveal-host" data-history-item={r.id}>
-                    <button type="button" className={"pb-history-row" + (shownRun?.id === r.id ? " on" : "")} onClick={() => setSelectedRunId(r.id)} data-history={r.id}>
-                      <StatusPill status={r.status} />
-                      <span className="pb-history-name truncate"><b>{r.playbookName}</b> · {r.task}</span>
-                      <span className="pb-history-mini mono" title="Share of time per step">
-                        {r.steps.map((s, i) => {
-                          const tot = r.steps.reduce((a, x) => a + (x.elapsedSec || 0), 0);
-                          const w = tot ? ((s.elapsedSec || 0) / tot) * 100 : 100 / r.steps.length;
-                          return <i key={i} style={{ width: w + "%", background: SEG_COLORS[i % SEG_COLORS.length], opacity: s.elapsedSec ? 1 : 0.25 }} />;
-                        })}
-                      </span>
-                      <span className="mono pb-history-stat">{fmtSecs(r.elapsedSec)}</span>
-                      <span className="mono pb-history-stat">{fmtTokens(r.tokens)} tok</span>
-                      <span className="mono pb-history-stat">{fmtUsd(r.costUsd)}</span>
-                      <span className="mono pb-history-stat text-white/50">{new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })}</span>
-                    </button>
-                    <div className="pb-history-actions hover-reveal-actions">
-                      <Hint content="Re-run with same playbook & task" side="top">
-                        <Button variant="ghost" size="sm" onClick={() => rerun(r)} aria-label={"Re-run " + r.playbookName} data-action="rerun-playbook">
-                          <RotateCcw size={14} strokeWidth={1.75} />
-                        </Button>
-                      </Hint>
-                      {!isActive && (
-                        <ConfirmDeleteButton
-                          iconOnly
-                          tooltip="Delete run"
-                          ariaLabel={"Delete run " + r.id}
-                          dataAction="delete-run"
-                          onConfirm={() => removeRun(r)}
-                        />
-                      )}
-                    </div>
-                  </div>
+                  <HistoryItem
+                    key={r.id}
+                    id={r.id}
+                    selected={shownRun?.id === r.id}
+                    onSelect={() => setSelectedRunId(r.id)}
+                    status={r.status}
+                    title={r.playbookName}
+                    subtitle={r.task}
+                    tooltip={r.playbookName + (r.task ? " · " + r.task : "") + " (" + r.status + ")"}
+                    meta={[
+                      startedTime,
+                      stepCount ? stepCount + " steps" : null,
+                      fmtSecs(r.elapsedSec),
+                      fmtTokens(r.tokens) + " tok",
+                      fmtUsd(r.costUsd),
+                    ]}
+                    bar={stepBar}
+                    copyId={r.id}
+                    copyLabel="Copy run ID"
+                    dataAttr={{ "data-history-item": r.id }}
+                    buttonDataAttr={{ "data-history": r.id }}
+                    actions={
+                      <>
+                        <Hint content="Re-run with same playbook & task" side="top">
+                          <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); rerun(r); }} aria-label={"Re-run " + r.playbookName} data-action="rerun-playbook">
+                            <RotateCcw size={14} strokeWidth={1.75} />
+                          </Button>
+                        </Hint>
+                        {!isActive && (
+                          <ConfirmDeleteButton
+                            iconOnly
+                            tooltip="Delete run"
+                            ariaLabel={"Delete run " + r.id}
+                            dataAction="delete-run"
+                            onConfirm={() => removeRun(r)}
+                          />
+                        )}
+                      </>
+                    }
+                  />
                 );
               })}
               {!filteredRuns.length && !initialLoading && (
-                <div className="mono text-[11px] text-white/50 px-1 py-2">
+                <div className="mono text-[11px] text-white/50 px-2 py-3 text-center">
                   {runs.length ? "No runs match this filter." : "No runs yet."}
                 </div>
               )}
