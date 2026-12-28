@@ -186,6 +186,14 @@ export function mountLocal(app) {
     }
   });
 
+  app.get("/api/local/runs/:runId", async (req, res) => {
+    try {
+      res.json(await local().getRunDetail(req.params.runId));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message });
+    }
+  });
+
   app.get("/api/local/runs/:runId/diff", async (req, res) => {
     try {
       res.json(await local().getRunDiff(req.params.runId));

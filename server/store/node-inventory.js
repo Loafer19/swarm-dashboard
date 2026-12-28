@@ -25,6 +25,75 @@ export function hostFacts() {
   };
 }
 
+let prevCpu = null;
+
+function clampPercent(value) {
+  if (!Number.isFinite(value)) return null;
+  return Math.round(Math.max(0, Math.min(100, value)) * 10) / 10;
+}
+
+function sampleCpuPercent() {
+  let cpus = [];
+  try { cpus = os.cpus() || []; } catch { cpus = []; }
+  if (!cpus.length) return null;
+  let idle = 0;
+  let total = 0;
+  for (const cpu of cpus) {
+    const times = cpu && cpu.times ? cpu.times : {};
+    for (const key of ["user", "nice", "sys", "idle", "irq"]) {
+      const part = times[key];
+      if (Number.isFinite(part) && part > 0) total += part;
+    }
+    if (Number.isFinite(times.idle) && times.idle > 0) idle += times.idle;
+  }
+  if (total <= 0) return null;
+  if (!prevCpu || total < prevCpu.total) {
+    prevCpu = { idle, total };
+    let load1 = null;
+    try { load1 = os.loadavg()[0]; } catch { load1 = null; }
+    if (!Number.isFinite(load1)) return null;
+    return clampPercent((load1 / cpus.length) * 100);
+  }
+  const idleDelta = idle - prevCpu.idle;
+  const totalDelta = total - prevCpu.total;
+  prevCpu = { idle, total };
+  if (totalDelta <= 0) return null;
+  return clampPercent((1 - idleDelta / totalDelta) * 100);
+}
+
+function roundGb(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return null;
+  return Math.round((bytes / (1024 ** 3)) * 10) / 10;
+}
+
+// Live host metrics for heartbeats and the built-in local node.
+// cpuPercent, loadAvg, memUsedGb, or memTotalGb is null when it cannot be read.
+export function hostMetrics() {
+  let loadAvg = null;
+  try {
+    const load = os.loadavg();
+    if (Array.isArray(load) && load.length >= 3 && load.slice(0, 3).every((n) => Number.isFinite(n) && n >= 0)) {
+      loadAvg = load.slice(0, 3).map((n) => Math.round(n * 100) / 100);
+    }
+  } catch {
+    loadAvg = null;
+  }
+  let memTotalGb = null;
+  let memUsedGb = null;
+  try {
+    const total = os.totalmem();
+    const free = os.freemem();
+    memTotalGb = roundGb(total);
+    memUsedGb = memTotalGb == null || !Number.isFinite(free) ? null : roundGb(Math.max(0, total - free));
+  } catch {
+    memTotalGb = null;
+    memUsedGb = null;
+  }
+  let cpuPercent = null;
+  try { cpuPercent = sampleCpuPercent(); } catch { cpuPercent = null; }
+  return { cpuPercent, loadAvg, memUsedGb, memTotalGb };
+}
+
 function candidateBins(name) {
   const home = process.env.HOME || os.homedir();
   return [

@@ -3,6 +3,7 @@ import { pc, uuid, optId } from "../adapters/paperclip.js";
 import { applyDemoControl, createDemoIssue, deleteDemoIssue, materializeDemo } from "../adapters/demo.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { resolveTask } from "../store/tasks.js";
+import { detectPrUrl, diffStatOf, tailsFromRows } from "../store/run-preview.js";
 import { ACTIVE } from "../store/stuck.js";
 import { DASHBOARD_PASSWORD, DAILY_BUDGET_USD } from "../config.js";
 
@@ -302,6 +303,33 @@ export function createControl({ memory, demoStore, refresh }) {
       await pc("POST", "/issues/" + req.params.id + "/comments", { body: "✅ " + note });
       return pc("PATCH", "/issues/" + req.params.id, { status: "done" });
     }));
+    app.get("/api/tasks/:id", async (req, res) => {
+      try {
+        const adapter = getActiveAdapter();
+        if (adapter.id === "local" && typeof adapter.getTaskDetail === "function") {
+          return res.json(await adapter.getTaskDetail(req.params.id));
+        }
+        if (!memory.state) await refresh(false);
+        const resolved = resolveTask(memory.state, req.params.id);
+        if (resolved.error) return res.status(resolved.status || 400).json({ error: resolved.error });
+        const run = resolved.run;
+        let logs = [];
+        try { logs = await adapter.getRunLog(run.id, {}); } catch { logs = []; }
+        const tails = tailsFromRows(logs);
+        const prUrl = run.prUrl || detectPrUrl(run.result, tails.stderrTail, tails.stdoutTail, run.error) || null;
+        res.json({
+          ...run,
+          stdoutTail: tails.stdoutTail,
+          stderrTail: tails.stderrTail,
+          branch: run.branch || null,
+          prUrl,
+          diffSummary: run.diffSummary ?? null,
+          diffStat: run.diffStat || diffStatOf(run.diffSummary),
+        });
+      } catch (e) {
+        res.status(e.status || 500).json({ error: e.message || "task detail failed" });
+      }
+    });
     app.post("/api/tasks/:id/stop", taskRoute("stop"));
     app.post("/api/tasks/:id/retry", taskRoute("retry"));
     app.post("/api/control/issues/:id/steer", ctl(async (req) => {
