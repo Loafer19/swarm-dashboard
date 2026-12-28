@@ -731,7 +731,7 @@ export default function App() {
           </div>
         ) : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
-          : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} />
+          : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />
           : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}

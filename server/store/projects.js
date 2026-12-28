@@ -134,6 +134,7 @@ function repoBasename(p) {
 
 export function createProjects({ memoryScopes = null, topologies = null, missions = null } = {}) {
   let projects = null;
+  let seeding = false;
   let missionsRef = missions;
   const healthCache = new Map();
 
@@ -152,8 +153,11 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
   }
 
   function seedInitial() {
+    seeding = true;
+    try {
     const scopes = memoryScopes?.list?.() || [];
-    const missionList = missionsRef?.list?.() || [];
+    const rawMissions = readJson("missions.json", []);
+    const missionList = Array.isArray(rawMissions) ? rawMissions : [];
     const now = nowIso();
     const out = [];
     const claimedPaths = new Set();
@@ -240,6 +244,9 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     }
 
     return out;
+    } finally {
+      seeding = false;
+    }
   }
 
   function load() {
@@ -272,7 +279,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
   }
 
   function inferProjectIdsForMission(m) {
-    if (!m || typeof m !== "object") return [];
+    if (seeding || !m || typeof m !== "object") return [];
     const list = load();
     const validIds = new Set(list.map((p) => p.id));
     if (Array.isArray(m.projectIds) && m.projectIds.length) {
@@ -307,6 +314,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
   }
 
   function list() {
+    if (seeding) return [];
     return copy(load());
   }
 

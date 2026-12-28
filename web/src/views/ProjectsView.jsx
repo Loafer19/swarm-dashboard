@@ -457,7 +457,7 @@ export default function ProjectsView({
       <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-projects-view="list">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-base font-semibold text-white/95 flex items-center gap-2">
+            <h1 className="text-base font-semibold text-[var(--text)] flex items-center gap-2">
               <Folder size={16} strokeWidth={1.75} className="text-accent" /> Projects
             </h1>
             <p className="text-xs text-white/50 mt-0.5">Repositories, memory scopes, environments, default topologies, and missions grouped by project.</p>
@@ -500,7 +500,7 @@ export default function ProjectsView({
                       {initials(p.name)}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-white/95 truncate">{p.name}</div>
+                      <div className="text-sm font-semibold text-[var(--text)] truncate">{p.name}</div>
                       {p.repos?.[0] && (
                         <div className="mono text-[10px] text-white/45 truncate">{p.repos[0].slug || p.repos[0].path}</div>
                       )}
@@ -607,7 +607,7 @@ export default function ProjectsView({
             {initials(activeProject.name)}
           </span>
           <div className="min-w-0">
-            <h1 className="text-lg font-semibold text-white/95 leading-tight">{activeProject.name}</h1>
+            <h1 className="text-lg font-semibold text-[var(--text)] leading-tight">{activeProject.name}</h1>
             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
               {(activeProject.repos || []).slice(0, 2).map((r, i) => (
                 <span key={i} className="proj-chip mono">
@@ -930,7 +930,7 @@ export default function ProjectsView({
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <FolderGit2 size={15} className="text-accent shrink-0" />
-                      <span className="text-sm font-semibold text-white/95">{r.slug || r.path}</span>
+                      <span className="text-sm font-semibold text-[var(--text)]">{r.slug || r.path}</span>
                       {r.isDefault && <Badge variant="running">default</Badge>}
                     </div>
                     <div className="mono text-xs text-white/55 flex items-center gap-1.5">

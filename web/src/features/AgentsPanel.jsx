@@ -69,7 +69,7 @@ function UsageBar({ label, rightText, pct, warn = false, bad = false }) {
   );
 }
 
-function AgentDrawer({ mode, agent, localConfig, runs, onClose, onSaved, onSelectRun }) {
+function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSaved, onSelectRun }) {
   const isNew = mode === "create";
   const [tab, setTab] = useState(isNew ? "runtime" : "limits");
   const [daily, setDaily] = useState(agent?.budget?.dailyUsd ?? "");
@@ -196,6 +196,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, onClose, onSaved, onSelec
       subtitle={isNew ? "Configure CLI runner and worktree defaults" : ([agent?.role || localConfig?.role, localConfig?.cli].filter(Boolean).join(" · ") || "Agent settings")}
       label="Agent configuration"
       size="md"
+      container={container}
     >
       <div className="space-y-4">
         {!isNew && (
@@ -354,7 +355,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, onClose, onSaved, onSelec
   );
 }
 
-export default function AgentsPanel({ state, setSelected }) {
+export default function AgentsPanel({ state, setSelected, container }) {
   const [status, setStatus] = useState(null);
   const [localAgentsList, setLocalAgentsList] = useState([]);
   const [drawer, setDrawer] = useState(null);
@@ -441,7 +442,7 @@ export default function AgentsPanel({ state, setSelected }) {
     <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-agents-panel="1">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-base font-semibold text-white/95 flex items-center gap-2">
+          <h1 className="text-base font-semibold text-[var(--text)] flex items-center gap-2">
             <Bot size={16} strokeWidth={1.75} className="text-accent" /> Agents
           </h1>
           <p className="text-xs text-white/50 mt-0.5">CLI runtime, repo defaults, and spend caps live on each agent card. Click Configure to open the drawer.</p>
@@ -495,7 +496,7 @@ export default function AgentsPanel({ state, setSelected }) {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="work-grid-avatar mono shrink-0">{initials(agent.name)}</span>
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-white/95 truncate">{agent.name}</div>
+                      <div className="text-sm font-semibold text-[var(--text)] truncate">{agent.name}</div>
                       <div className="mono text-[10px] text-white/45 truncate">{agent.role || "agent"}</div>
                     </div>
                   </div>
@@ -589,6 +590,7 @@ export default function AgentsPanel({ state, setSelected }) {
           agent={activeDrawerRow?.agent || null}
           localConfig={activeDrawerRow?.local || null}
           runs={activeDrawerRow ? (runsByAgent.get(activeDrawerRow.agent.id) || []) : []}
+          container={container}
           onClose={() => setDrawer(null)}
           onSaved={loadLocal}
           onSelectRun={(runId) => { setDrawer(null); setSelected?.({ kind: "run", id: runId }); }}
