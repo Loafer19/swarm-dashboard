@@ -2181,6 +2181,7 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     buildMissionCard,
     registerCommands,
     registerApprovalSource: projectsPanel.registerApprovalSource,
+    sourceButton: projectsPanel.sourceButton,
     checkEnvironments: projectsPanel.checkEnvironments,
     handleUpdate,
   };

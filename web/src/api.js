@@ -24,6 +24,28 @@ export const createMemoryScope = (body) => api("/api/memory-scopes", { method: "
 export const updateMemoryScope = (id, body) => api("/api/memory-scopes/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(body) });
 export const deleteMemoryScope = (id) => api("/api/memory-scopes/" + encodeURIComponent(id), { method: "DELETE" });
 export const promoteMemory = (body) => api("/api/memory-scopes/promote", { method: "POST", body: JSON.stringify(body) });
+export const addMemoryItem = (scopeId, body) => api("/api/memory-scopes/" + encodeURIComponent(scopeId) + "/items", { method: "POST", body: JSON.stringify(body) });
+export const updateMemoryItem = (scopeId, itemId, body) => api("/api/memory-scopes/" + encodeURIComponent(scopeId) + "/items/" + encodeURIComponent(itemId), { method: "PATCH", body: JSON.stringify(body) });
+export const supersedeMemoryItem = (scopeId, itemId, body) => api("/api/memory-scopes/" + encodeURIComponent(scopeId) + "/items/" + encodeURIComponent(itemId) + "/supersede", { method: "POST", body: JSON.stringify(body) });
+export const deleteMemoryItem = (scopeId, itemId) => api("/api/memory-scopes/" + encodeURIComponent(scopeId) + "/items/" + encodeURIComponent(itemId), { method: "DELETE" });
+export const searchMemory = (params = {}) => {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== "") qs.set(k, String(v));
+  return api("/api/memory-scopes/search?" + qs.toString());
+};
+export const getMemoryEvents = (params = {}) => {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== "") qs.set(k, String(v));
+  return api("/api/memory-scopes/events?" + qs.toString());
+};
+export const listMemoryRetro = (params = {}) => {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== "") qs.set(k, String(v));
+  return api("/api/memory-scopes/retro?" + qs.toString());
+};
+export const approveMemoryRetro = (id) => api("/api/memory-scopes/retro/" + encodeURIComponent(id) + "/approve", { method: "POST", body: "{}" });
+export const rejectMemoryRetro = (id, reason = "") => api("/api/memory-scopes/retro/" + encodeURIComponent(id) + "/reject", { method: "POST", body: JSON.stringify({ reason }) });
+export const generateMemoryRetro = (missionId) => api("/api/memory-scopes/retro/generate", { method: "POST", body: JSON.stringify({ missionId }) });
 
 export const runMissionGate = (id, body = {}) => api("/api/missions/" + encodeURIComponent(id) + "/integration-gate", { method: "POST", body: JSON.stringify(body) });
 export const postMissionMailbox = (id, body = {}) => api("/api/missions/" + encodeURIComponent(id) + "/mailbox", { method: "POST", body: JSON.stringify(body) });

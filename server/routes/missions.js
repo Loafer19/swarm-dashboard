@@ -24,6 +24,9 @@ export function mountMissions(app, engine) {
   app.post("/api/missions/:id/reject", wrap((req) => ({ ok: true, mission: engine.reject(req.params.id, req.body?.reason || "", "ui") })));
   app.post("/api/missions/:id/nudge", wrap((req) => ({ ok: true, mission: engine.nudge(req.params.id, req.body?.message || "", "ui") })));
   app.post("/api/missions/:id/blackboard", wrap((req) => ({ ok: true, mission: engine.updateBlackboard(req.params.id, req.body || {}, "ui") })));
+  app.get("/api/missions/:id/locks", wrap((req) => ({ locks: engine.listFileLocks(req.params.id) })));
+  app.post("/api/missions/:id/locks", wrap((req) => engine.acquireFileLock(req.params.id, req.body || {})));
+  app.delete("/api/missions/:id/locks", wrap((req) => engine.releaseFileLock(req.params.id, req.body || {})));
   app.post("/api/missions/:id/integration-gate", wrap((req) => engine.runGate(req.params.id, req.body || {})));
   app.post("/api/missions/:id/mailbox", wrap((req) => engine.postMailbox(req.params.id, req.body || {}, "ui")));
   app.post("/api/missions/:id/stop", wrap((req) => ({ ok: true, mission: engine.stop(req.params.id, "ui") })));
