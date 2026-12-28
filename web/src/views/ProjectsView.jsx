@@ -180,7 +180,7 @@ function NewProjectModal({ scopes, topologies, onClose, onCreated }) {
   );
 }
 
-function ProjectSettingsTab({ project, scopes, topologies, onSaved, onDeleted }) {
+function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scopes, topologies, onSaved, onDeleted, onMerged }) {
   const [name, setName] = useState(project.name || "");
   const [description, setDescription] = useState(project.description || "");
   const [color, setColor] = useState(project.color || COLORS[0]);
@@ -191,6 +191,11 @@ function ProjectSettingsTab({ project, scopes, topologies, onSaved, onDeleted })
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [delErr, setDelErr] = useState("");
+  const otherProjects = useMemo(() => (allProjects || []).filter((p) => p.id !== project.id), [allProjects, project.id]);
+  const [mergeTargetId, setMergeTargetId] = useState(() => (allProjects || []).find((p) => p.id !== project.id)?.id || "");
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [mergeConfirm, setMergeConfirm] = useState(false);
+  const [mergeErr, setMergeErr] = useState("");
 
   useEffect(() => {
     setName(project.name || "");
@@ -343,6 +348,69 @@ function ProjectSettingsTab({ project, scopes, topologies, onSaved, onDeleted })
           ))}
         </div>
       </section>
+
+      {otherProjects.length > 0 && (
+        <section className="glass p-4 space-y-3 border-amber-400/20" data-project-merge="1">
+          <div>
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-amber-300">Merge into another project</div>
+            <p className="text-[11px] text-white/55 mt-0.5">
+              Move all repositories ({(project.repos || []).length}), environments ({(project.environments || []).length}), missions ({missionCount}), and memory scope from <strong>{project.name}</strong> into the target project, then remove <strong>{project.name}</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-[200px] flex-1 max-w-xs">
+              <Select
+                ariaLabel="Target project for merge"
+                value={mergeTargetId}
+                onValueChange={(v) => { setMergeTargetId(v); setMergeConfirm(false); setMergeErr(""); }}
+                options={otherProjects.map((p) => ({ value: p.id, label: p.name }))}
+              />
+            </div>
+            {!mergeConfirm ? (
+              <Button
+                variant="secondary"
+                size="md"
+                disabled={!mergeTargetId || mergeBusy}
+                onClick={() => setMergeConfirm(true)}
+                data-action="merge-project-arm"
+              >
+                Merge into selected…
+              </Button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="primary"
+                  size="md"
+                  disabled={!mergeTargetId || mergeBusy}
+                  data-action="merge-project-confirm"
+                  onClick={async () => {
+                    setMergeBusy(true);
+                    setMergeErr("");
+                    try {
+                      const res = await mergeProject(project.id, mergeTargetId);
+                      const m = res.merged || {};
+                      pushToast({
+                        ok: true,
+                        text: "Merged " + project.name + " → " + (m.targetName || mergeTargetId) + " (" + (m.missionsMoved || 0) + " missions, " + (m.reposMoved || 0) + " repos)",
+                      });
+                      onMerged?.(res.project || { id: mergeTargetId });
+                    } catch (e) {
+                      setMergeErr(e.message || "Merge failed");
+                    } finally {
+                      setMergeBusy(false);
+                      setMergeConfirm(false);
+                    }
+                  }}
+                >
+                  {mergeBusy ? "Merging…" : "Confirm merge"}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setMergeConfirm(false)}>Cancel</Button>
+              </div>
+            )}
+          </div>
+          {mergeErr && <div className="mono text-[11px] text-red-400">{mergeErr}</div>}
+        </section>
+      )}
 
       {err && <div className="mono text-[11px] text-red-400">{err}</div>}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1105,10 +1173,22 @@ export default function ProjectsView({
       {tab === "settings" && (
         <ProjectSettingsTab
           project={activeProject}
+          allProjects={projects}
+          missionCount={pMissions.length}
           scopes={scopes}
           topologies={topologies}
           onSaved={() => loadAll()}
           onDeleted={() => { loadAll(); onSubView?.("all"); }}
+          onMerged={(targetProj) => {
+            loadAll();
+            if (targetProj?.id) {
+              onSelectProject?.(targetProj.id);
+              setTab("overview");
+              onSubView?.("overview");
+            } else {
+              onSubView?.("all");
+            }
+          }}
         />
       )}
     </div>

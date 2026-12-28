@@ -3329,6 +3329,31 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return { removed };
   }
 
+  function reassignProject(sourceId, targetId, { targetMemoryScopeId = null, sourceMemoryScopeId = null, matchedMissionIds = null } = {}) {
+    const all = load();
+    const matchSet = Array.isArray(matchedMissionIds) ? new Set(matchedMissionIds.map(String)) : null;
+    let moved = 0;
+    for (const m of all) {
+      const explicit = Array.isArray(m.projectIds) ? m.projectIds.map(String) : [];
+      const hasExplicit = explicit.includes(sourceId);
+      const isMatched = matchSet ? matchSet.has(m.id) : false;
+      const scopeMatch = Boolean(sourceMemoryScopeId && m.projectScopeId === sourceMemoryScopeId);
+      if (!hasExplicit && !isMatched && !scopeMatch) continue;
+
+      const nextIds = explicit.filter((id) => id !== sourceId);
+      if (!nextIds.includes(targetId)) nextIds.push(targetId);
+      m.projectIds = nextIds;
+
+      if (targetMemoryScopeId && (!m.projectScopeId || m.projectScopeId === sourceMemoryScopeId)) {
+        m.projectScopeId = targetMemoryScopeId;
+      }
+      moved++;
+      try { memory.sendAll?.({ type: "mission", mission: decorateMission(m) }); } catch {}
+    }
+    if (moved > 0) save();
+    return { moved };
+  }
+
   function boot() {
     if (load().some((m) => m.status === "running")) ensureTimer();
   }
@@ -3346,6 +3371,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     resume,
     remove,
     clearFinished,
+    reassignProject,
     updateBlackboard,
     findBlackboardEntry,
     notePromotion,
