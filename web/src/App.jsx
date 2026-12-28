@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, Bot, ChartColumn, Check, Command, Cpu, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow, Waypoints } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints } from "lucide-react";
 import ProjectsView from "./views/ProjectsView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
 import AgentsPanel from "./features/AgentsPanel.jsx";
@@ -16,7 +16,7 @@ import SandboxMenu from "./features/SandboxMenu.jsx";
 import { api, listProjects, listWorkers } from "./api.js";
 import { pushToast, subscribeToast } from "./toast.js";
 import { emitWsMessage } from "./wsBus.js";
-import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
+import { Button, Hint, Input, MenuPopover, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
 import NodesPanel from "./features/NodesPanel.jsx";
@@ -162,7 +162,7 @@ function initialScene() {
 }
 
 function readDeepLink() {
-  const empty = { mode: null, sub: null, projectId: null, runId: null, tab: "dag", missionId: null, selected: null };
+  const empty = { mode: null, sub: null, projectId: null, runId: null, tab: "dag", missionTab: "overview", missionId: null, selected: null };
   if (typeof window === "undefined") return empty;
   try {
     const sp = new URLSearchParams(window.location.search);
@@ -171,6 +171,8 @@ function readDeepLink() {
     const projectId = sp.get("project");
     const runId = sp.get("run");
     const missionId = sp.get("mission");
+    const rawTab = sp.get("tab");
+    const missionTab = ["overview", "artifacts", "feed", "blackboard", "telemetry"].includes(rawTab) ? rawTab : "overview";
     const agentId = sp.get("agent");
     const issueId = sp.get("issue");
     const selected = agentId ? { kind: "agent", id: agentId } : issueId ? { kind: "issue", id: issueId } : null;
@@ -187,7 +189,7 @@ function readDeepLink() {
     else if (viewParam === "workspace") { mode = "projects"; sub = "all"; }
     else if (viewParam === "topology") { mode = "playbooks"; tab = "topology"; }
     else if (viewParam && KNOWN_MODES.has(viewParam)) mode = viewParam;
-    return { mode, sub, projectId: projectId || null, runId: runId || null, tab, missionId: missionId || null, selected };
+    return { mode, sub, projectId: projectId || null, runId: runId || null, tab, missionTab, missionId: missionId || null, selected };
   } catch {
     return empty;
   }
@@ -231,9 +233,12 @@ export default function App() {
   const [selectedProjectId, setSelectedProjectId] = useState(initialNav.projectId || null);
   const [storeProjects, setStoreProjects] = useState([]);
   const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
+  const [missionTab, setMissionTab] = useState(() => initialLink.missionTab || "overview");
   const [missionLaunch, setMissionLaunch] = useState(null);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [nodeStats, setNodeStats] = useState({ online: null, total: null });
-  const [project, setProject] = useState(() => localStorage.getItem("swarm.project") || "all");
+  const [project, setProject] = useState(() => initialLink.projectId || localStorage.getItem("swarm.project") || "all");
+  const syncingFromPop = useRef(false);
   const [selected, setSelected] = useState(() => initialLink.selected); // { kind: 'agent'|'issue'|'run', id }
   const [palette, setPalette] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -281,8 +286,69 @@ export default function App() {
   useEffect(() => { localStorage.setItem("swarm.mode", mode); }, [mode]);
   useEffect(() => {
     if (!session?.authed) return;
-    listProjects().then((r) => setStoreProjects(r.projects || [])).catch(() => {});
+    listProjects().then((r) => {
+      const list = r.projects || [];
+      setStoreProjects(list);
+      setProject((cur) => (cur !== "all" && list.length > 0 && !list.some((p) => p.id === cur) ? "all" : cur));
+    }).catch(() => {});
   }, [session?.authed]);
+
+  // URL routing sync
+  useEffect(() => {
+    if (syncingFromPop.current) {
+      syncingFromPop.current = false;
+      return;
+    }
+    try {
+      const sp = new URLSearchParams();
+      sp.set("view", mode);
+      if (mode === "projects" && projectsSub && projectsSub !== "all") sp.set("sub", projectsSub);
+      if (mode === "nodes" && nodesSub && nodesSub !== "nodes") sp.set("sub", nodesSub);
+      if (mode === "analytics" && analyticsSub && analyticsSub !== "overview") sp.set("sub", analyticsSub);
+      const activeProj = mode === "projects" && projectsSub === "overview"
+        ? (selectedProjectId || (project !== "all" ? project : null))
+        : (project !== "all" ? project : null);
+      if (activeProj) sp.set("project", activeProj);
+      if (mode === "missions" && missionFocus) {
+        sp.set("mission", missionFocus);
+        if (missionTab && missionTab !== "overview") sp.set("tab", missionTab);
+      }
+      const nextSearch = "?" + sp.toString();
+      if (window.location.search !== nextSearch) {
+        window.history.pushState(null, "", window.location.pathname + nextSearch);
+      }
+    } catch {}
+  }, [mode, projectsSub, nodesSub, analyticsSub, selectedProjectId, project, missionFocus, missionTab]);
+
+  // Browser Back / Forward support
+  useEffect(() => {
+    const onPop = () => {
+      syncingFromPop.current = true;
+      const link = readDeepLink();
+      const nav = resolveInitialNav(link);
+      setMode(nav.mode);
+      setProjectsSub(nav.projectsSub);
+      setNodesSub(nav.nodesSub);
+      setAnalyticsSub(nav.analyticsSub);
+      setSelectedProjectId(link.projectId || null);
+      setProject(link.projectId || "all");
+      setMissionFocus(link.missionId || null);
+      setMissionTab(link.missionTab || "overview");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  // Reset scroll position when switching section, mission, or mission tab
+  useEffect(() => {
+    const root = mainRef.current;
+    if (!root) return;
+    root.scrollTop = 0;
+    const scrollers = root.querySelectorAll(".pb-view, .scroll-thin");
+    for (const el of scrollers) {
+      if (el.scrollTop > 0) el.scrollTop = 0;
+    }
+  }, [mode, projectsSub, nodesSub, analyticsSub, missionFocus, missionTab]);
   useEffect(() => {
     if (mode === "3d" && !plugins["swarm-3d"]) setMode("projects");
   }, [mode, plugins]);
@@ -515,10 +581,29 @@ export default function App() {
     }
     setMode(id);
   };
-  const openMission = (id) => {
+  const openMission = (id, tab = "overview") => {
     setSelected(null);
-    if (id) setMissionFocus(String(id));
+    setMissionFocus(id ? String(id) : null);
+    setMissionTab(tab || "overview");
     setMode("missions");
+  };
+  const launchNewMission = (extra = {}) => {
+    const activeProjId = extra.projectIds?.length
+      ? extra.projectIds[0]
+      : (project !== "all" ? project : (mode === "projects" && projectsSub === "overview" ? selectedProjectId : null));
+    const proj = activeProjId ? storeProjects.find((p) => p.id === activeProjId) : null;
+    setMissionLaunch({
+      projectIds: extra.projectIds || (proj ? [proj.id] : []),
+      repoPath: extra.repoPath || proj?.repos?.[0]?.path || "",
+      topologyId: extra.topologyId || proj?.defaultTopologyId || "",
+      projectScopeId: extra.projectScopeId || proj?.memoryScopeId || "",
+      nonce: Date.now(),
+    });
+    setMode("missions");
+  };
+  const handleTopProjectChange = (nextId) => {
+    setProject(nextId);
+    if (nextId !== "all") setSelectedProjectId(nextId);
   };
 
   const props = { state: view, logs, selected, setSelected, loadLogs };
@@ -528,8 +613,13 @@ export default function App() {
   const companyTitle = state?.company?.name || "Paperclip";
   const openSettings = (focus = null) => { setInboxOpen(false); setSettingsFocus(typeof focus === "string" ? focus : null); setSettingsOpen(true); };
   const toggleInbox = () => { setSettingsOpen(false); setInboxFilter("all"); setInboxOpen((v) => !v); };
-  const projectOptions = [{ value: "all", label: "All projects" }, ...(state?.projects || []).map((p) => ({ value: p.id, label: p.name }))];
-  if (!projectOptions.some((o) => o.value === project)) projectOptions.push({ value: project, label: project });
+  const projectOptions = [
+    { value: "all", label: "All projects" },
+    ...storeProjects.map((p) => ({ value: p.id, label: p.name })),
+  ];
+  if (project !== "all" && !projectOptions.some((o) => o.value === project)) {
+    projectOptions.push({ value: project, label: project });
+  }
   const alertTitle = notifyErr || (notifyOn ? "Browser alerts on" : "Enable browser alerts");
   const toggleNotify = () => { if (notifyOn) { setNotifyOn(false); setNotifyErr(""); } else enableNotify(); };
 
@@ -563,19 +653,74 @@ export default function App() {
           </div>
 
           <div className="hidden sm:block max-w-[200px] min-w-[140px]">
-            <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass bg-transparent" />
+            <Select ariaLabel="Project" value={project} onValueChange={handleTopProjectChange} options={projectOptions} className="glass bg-transparent" />
           </div>
 
           <div className="header-actions ml-auto flex items-center justify-end gap-1.5 min-w-0 flex-wrap">
             {(state?.mode === "demo" || state?.demo) && <SandboxMenu />}
-            <Button variant="primary" size="md" onClick={() => setTaskOpen(true)}><Plus size={14} strokeWidth={1.75} /> <span className="hidden min-[420px]:inline">New </span>Task</Button>
+            <MenuPopover
+              open={createMenuOpen}
+              onOpenChange={setCreateMenuOpen}
+              align="end"
+              trigger={
+                <Button variant="primary" size="md" data-action="global-create">
+                  <Plus size={14} strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Create</span>
+                  <ChevronDown size={12} strokeWidth={1.75} className="hidden sm:inline opacity-80" />
+                </Button>
+              }
+            >
+              <div className="p-1.5 min-w-[210px] space-y-0.5" role="menu" aria-label="Create menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-create-item="mission"
+                  onClick={() => { setCreateMenuOpen(false); launchNewMission(); }}
+                  className="create-menu-item"
+                >
+                  <Cpu size={14} className="text-accent shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-semibold">New Mission</div>
+                    <div className="mono text-[10px] text-white/45">Supervisor + parallel workers</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-create-item="task"
+                  onClick={() => { setCreateMenuOpen(false); setTaskOpen(true); }}
+                  className="create-menu-item"
+                >
+                  <ListChecks size={14} className="text-white/70 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-semibold">New Task</div>
+                    <div className="mono text-[10px] text-white/45">Single agent assignment</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-create-item="playbook"
+                  onClick={() => { setCreateMenuOpen(false); setMode("playbooks"); }}
+                  className="create-menu-item"
+                >
+                  <Workflow size={14} className="text-white/70 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-semibold">Playbook / Topology</div>
+                    <div className="mono text-[10px] text-white/45">Run DAG or edit topology</div>
+                  </div>
+                </button>
+              </div>
+            </MenuPopover>
             {paletteEnabled && <Hint content="Command palette (Ctrl+K or ⌘K)">
               <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control px-2 glass mono text-[11px] text-white/70 hover:text-white" aria-label="Command palette"><Command size={14} strokeWidth={1.75} />K</button>
             </Hint>}
-            <ThemeSwitcher />
-            <Hint content="Keyboard shortcuts (?)">
-              <button type="button" onClick={() => setShortcutsOpen((v) => !v)} className={"inline-flex h-control h-control-icon glass hover:text-white " + (shortcutsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Keyboard shortcuts" aria-expanded={shortcutsOpen}><HelpCircle size={16} strokeWidth={1.75} /></button>
-            </Hint>
+            <div className="hidden sm:inline-flex items-center gap-1.5">
+              <ThemeSwitcher />
+              <Hint content="Keyboard shortcuts (?)">
+                <button type="button" onClick={() => setShortcutsOpen((v) => !v)} className={"inline-flex h-control h-control-icon glass hover:text-white " + (shortcutsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Keyboard shortcuts" aria-expanded={shortcutsOpen}><HelpCircle size={16} strokeWidth={1.75} /></button>
+              </Hint>
+            </div>
             <Hint content="Settings & alerts">
               <button type="button" onClick={() => openSettings()} className={"inline-flex h-control h-control-icon glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
             </Hint>
@@ -591,10 +736,10 @@ export default function App() {
 
         <div className="mt-2 flex flex-col gap-1.5 min-w-0 select-none sm:flex-row sm:items-center">
           <div className="flex items-center gap-1.5 min-w-0 sm:hidden">
-            <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass min-w-0 flex-1 bg-transparent" />
+            <Select ariaLabel="Project" value={project} onValueChange={handleTopProjectChange} options={projectOptions} className="glass min-w-0 flex-1 bg-transparent" />
           </div>
-          <div className="flex items-center gap-2 min-w-0 overflow-x-auto scroll-thin max-sm:flex-wrap max-sm:overflow-visible">
-            <div className="view-tabs glass p-0.5 flex gap-0.5 shrink-0" role="tablist" aria-label="Views">
+          <div className="nav-row flex items-center gap-2 min-w-0 overflow-x-auto scroll-thin">
+            <div className="view-tabs hidden sm:flex glass p-0.5 gap-0.5 shrink-0" role="tablist" aria-label="Views">
               {modes.map((m) => {
                 const Icon = m.icon;
                 return (
@@ -733,7 +878,7 @@ export default function App() {
             selectedProjectId={selectedProjectId}
             onSelectProject={setSelectedProjectId}
             onOpenMission={openMission}
-            onLaunchMission={(req) => { setMissionLaunch({ ...req, nonce: Date.now() }); setMode("missions"); }}
+            onLaunchMission={(req) => launchNewMission(req)}
             onOpenTopology={() => setMode("playbooks")}
             onProjectsChanged={setStoreProjects}
           />
@@ -743,7 +888,13 @@ export default function App() {
               <MissionsPanel
                 state={state}
                 container={mainRef.current}
+                projects={storeProjects}
+                projectFilter={project}
+                onProjectFilterChange={handleTopProjectChange}
                 initialMissionId={missionFocus}
+                onSelectMission={(id) => { setMissionFocus(id || null); if (!id) setMissionTab("overview"); }}
+                initialTab={missionTab}
+                onTabChange={setMissionTab}
                 launchRequest={missionLaunch}
                 onOpenProject={(pid) => { setSelectedProjectId(pid); setProjectsSub("overview"); setMode("projects"); }}
               />
@@ -758,19 +909,41 @@ export default function App() {
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} filter={inboxFilter} onFilterChange={setInboxFilter} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
         {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} onOpenBudgets={() => { setAnalyticsSub("budgets"); setMode("analytics"); }} />}
       </main>
+      <nav className="mobile-bottom-nav sm:hidden" aria-label="Mobile navigation" data-mobile-nav="1">
+        {modes.map((m) => {
+          const Icon = m.icon;
+          const active = mode === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setMode(m.id)}
+              aria-current={active ? "page" : undefined}
+              data-mobile-tab={m.id}
+              className={"mobile-nav-btn" + (active ? " on" : "")}
+            >
+              <Icon size={16} strokeWidth={1.75} className="shrink-0" />
+              <span>{m.label}</span>
+            </button>
+          );
+        })}
+      </nav>
       {palette && paletteEnabled && (
         <CommandPalette
           state={state}
           modes={modes}
           mode={mode}
-          projects={storeProjects} onOpenProject={(pid) => { setSelectedProjectId(pid); setProjectsSub("overview"); setMode("projects"); }}
+          projects={storeProjects}
+          onOpenProject={(pid) => { setSelectedProjectId(pid); setProjectsSub("overview"); setMode("projects"); }}
+          onOpenMission={(mid) => openMission(mid)}
+          onNewMission={() => { setPalette(false); launchNewMission(); }}
           sceneMode={sceneMode}
           showLabels={showLabels}
           selected={selected}
           onClose={() => setPalette(false)}
           onNewTask={() => { setPalette(false); setTaskOpen(true); }}
           onMode={goMode}
-          onProject={(id) => setProject(id)}
+          onProject={(id) => handleTopProjectChange(id)}
           onSelect={(sel) => setSelected(sel)}
           onScene={(next) => setSceneMode(next)}
           heatmap={heatmap}

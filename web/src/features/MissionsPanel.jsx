@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowRight, BarChart3, Bot, ClipboardList, Database, Folder, FolderGit2, LayoutDashboard, Workflow, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bot, ClipboardList, Database, Folder, FolderGit2, Layers, LayoutDashboard, Search, SlidersHorizontal, Workflow, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
-import WorkGrid from "./WorkGrid.jsx";
 import LiveRunPanel from "./LiveRunPanel.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
@@ -98,7 +97,17 @@ function workerVisualStatus(s) {
   return "pending";
 }
 
-function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [], initialRepoPath = "", initialProjectScopeId = "", initialMission = null, supervisorApiConfigured = false, onClose, onCreated }) {
+function NewMissionModal({
+  agents,
+  initialTopologyId = "",
+  initialProjectIds = [],
+  initialRepoPath = "",
+  initialProjectScopeId = "",
+  initialMission = null,
+  supervisorApiConfigured = false,
+  onClose,
+  onCreated,
+}) {
   const [presetId, setPresetId] = useState("");
   const [title, setTitle] = useState(() => initialMission?.title ? (initialMission.title + " (copy)").slice(0, 100) : "");
   const [goal, setGoal] = useState(() => initialMission?.goal || "");
@@ -117,51 +126,98 @@ function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [
   const [topologies, setTopologies] = useState([]);
   const [projectScopes, setProjectScopes] = useState([]);
   const [repos, setRepos] = useState([]);
-  const [repoChoice, setRepoChoice] = useState("");
+  const [repoChoice, setRepoChoice] = useState(initialRepoPath || initialMission?.repoPath || "");
   const [customRepoPath, setCustomRepoPath] = useState("");
-  const [branchChoice, setBranchChoice] = useState("");
+  const [branchChoice, setBranchChoice] = useState(initialMission?.baseRef || "");
   const [customBranch, setCustomBranch] = useState("");
   const [targetNode, setTargetNode] = useState(() => initialMission?.targetNode || "auto");
   const [workerNodes, setWorkerNodes] = useState([]);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => { if (initialTopologyId) setTopologyId(initialTopologyId); }, [initialTopologyId]);
+
   useEffect(() => {
-    listProjects().then((r) => {
-      const list = r.projects || [];
-      setAllProjects(list);
-      if (initialProjectIds?.length) {
-        const first = list.find((p) => p.id === initialProjectIds[0]);
-        if (first) {
-          if (first.repos?.[0]?.path && !initialRepoPath) setRepoChoice(first.repos[0].path);
-          if (first.defaultTopologyId && !initialTopologyId) setTopologyId(first.defaultTopologyId);
-          if (first.memoryScopeId && !initialProjectScopeId) setProjectScopeId(first.memoryScopeId);
-        }
-      }
-    }).catch(() => {});
-    if (initialRepoPath) setRepoChoice(initialRepoPath);
-    listTopologies().then((r) => setTopologies(r.topologies || [])).catch(() => {});
-    listMemoryScopes().then((r) => {
-      const projects = (r.scopes || []).filter((s) => s.scopeType === "project");
-      setProjectScopes(projects);
-      setProjectScopeId((cur) => cur || projects.find((s) => s.id === "project-swarm-dashboard")?.id || projects[0]?.id || "");
-    }).catch(() => {});
-    listRepos().then((r) => {
-      const list = r.repos || [];
-      setRepos(list);
-      if (list.length) {
-        setRepoChoice((cur) => cur || list[0].path);
-        setBranchChoice((cur) => cur || list[0].currentBranch || list[0].branches?.[0] || "main");
-      }
-    }).catch(() => {});
     let cancelled = false;
-    listWorkers()
-      .then((r) => { if (!cancelled) setWorkerNodes(Array.isArray(r?.nodes) ? r.nodes : []); })
-      .catch(() => { if (!cancelled) setWorkerNodes([]); });
+    Promise.all([
+      listProjects().catch(() => ({ projects: [] })),
+      listRepos().catch(() => ({ repos: [] })),
+      listTopologies().catch(() => ({ topologies: [] })),
+      listMemoryScopes().catch(() => ({ scopes: [] })),
+      listWorkers().catch(() => ({ nodes: [] })),
+    ]).then(([projRes, repoRes, topoRes, scopeRes, nodeRes]) => {
+      if (cancelled) return;
+      const projList = projRes.projects || [];
+      const repoList = repoRes.repos || [];
+      const topoList = topoRes.topologies || [];
+      const scopeList = (scopeRes.scopes || []).filter((s) => s.scopeType === "project");
+      setAllProjects(projList);
+      setRepos(repoList);
+      setTopologies(topoList);
+      setProjectScopes(scopeList);
+      setWorkerNodes(Array.isArray(nodeRes?.nodes) ? nodeRes.nodes : []);
+
+      // Determine preselected project: explicit initialProjectIds -> cloned mission -> first project
+      const pickedIds = initialProjectIds?.length
+        ? initialProjectIds
+        : (initialMission?.projectIds?.length ? initialMission.projectIds : (projList[0]?.id ? [projList[0].id] : []));
+      if (pickedIds.length) setProjectIds(pickedIds);
+      const primary = pickedIds.length ? projList.find((p) => p.id === pickedIds[0]) : null;
+
+      // Default repo strictly from the preselected project's repos (never blindly repos[0] like platform)
+      const explicitRepo = initialRepoPath || initialMission?.repoPath || "";
+      const projectDefaultRepo = primary?.repos?.find((r) => r.isDefault)?.path || primary?.repos?.[0]?.path || "";
+      const desiredRepo = explicitRepo || projectDefaultRepo;
+
+      if (desiredRepo) {
+        const match = repoList.find((r) => r.path === desiredRepo);
+        if (match) {
+          setRepoChoice(match.path);
+          setBranchChoice((cur) => cur || match.currentBranch || match.branches?.[0] || "main");
+        } else {
+          setRepoChoice("__custom__");
+          setCustomRepoPath(desiredRepo);
+          const defBr = primary?.repos?.[0]?.baseBranch?.replace(/^origin\//, "") || "main";
+          setBranchChoice("__custom__");
+          setCustomBranch((cur) => cur || defBr);
+        }
+      } else {
+        setRepoChoice("");
+        setBranchChoice("");
+      }
+
+      if (primary?.defaultTopologyId && !initialTopologyId && !initialMission?.topologyId) {
+        setTopologyId(primary.defaultTopologyId);
+      }
+      if (primary?.memoryScopeId && !initialProjectScopeId && !initialMission?.projectScopeId) {
+        setProjectScopeId(primary.memoryScopeId);
+      } else if (!initialProjectScopeId && !initialMission?.projectScopeId && scopeList[0]?.id) {
+        setProjectScopeId((cur) => cur || scopeList[0].id);
+      }
+    });
     return () => { cancelled = true; };
   }, []);
 
   const selectedRepo = useMemo(() => repos.find((r) => r.path === repoChoice) || null, [repos, repoChoice]);
+
+  const applyProjectDefaults = (p) => {
+    if (!p) return;
+    const defRepo = p.repos?.find((r) => r.isDefault)?.path || p.repos?.[0]?.path || "";
+    if (defRepo) {
+      const match = repos.find((r) => r.path === defRepo);
+      if (match) {
+        setRepoChoice(match.path);
+        setBranchChoice(match.currentBranch || match.branches?.[0] || "main");
+      } else {
+        setRepoChoice("__custom__");
+        setCustomRepoPath(defRepo);
+        setBranchChoice("__custom__");
+        setCustomBranch(p.repos?.[0]?.baseBranch?.replace(/^origin\//, "") || "main");
+      }
+    }
+    if (p.defaultTopologyId) setTopologyId(p.defaultTopologyId);
+    if (p.memoryScopeId) setProjectScopeId(p.memoryScopeId);
+  };
 
   const handleRepoChange = (val) => {
     setRepoChoice(val);
@@ -179,17 +235,12 @@ function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [
     setProjectIds((prev) => {
       const exists = prev.includes(pid);
       const next = exists ? prev.filter((x) => x !== pid) : [...prev, pid];
-      if (!exists && prev.length === 0) {
+      if (!exists && (prev.length === 0 || !repoChoice)) {
         const p = allProjects.find((x) => x.id === pid);
-        if (p) {
-          if (p.repos?.[0]?.path) {
-            const rp = p.repos[0].path;
-            if (repos.some((r) => r.path === rp)) setRepoChoice(rp);
-            else { setRepoChoice("__custom__"); setCustomRepoPath(rp); }
-          }
-          if (p.defaultTopologyId) setTopologyId(p.defaultTopologyId);
-          if (p.memoryScopeId) setProjectScopeId(p.memoryScopeId);
-        }
+        applyProjectDefaults(p);
+      } else if (exists && next.length > 0 && prev[0] === pid) {
+        const p = allProjects.find((x) => x.id === next[0]);
+        applyProjectDefaults(p);
       }
       return next;
     });
@@ -212,11 +263,27 @@ function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [
     ...(agents || []).map((a) => ({ value: a.id, label: a.name + (a.role ? " · " + a.role : "") })),
   ], [agents]);
 
-  const repoOptions = useMemo(() => [
-    { value: "", label: "None / agent default" },
-    ...repos.map((r) => ({ value: r.path, label: r.name + (r.currentBranch ? " (" + r.currentBranch + ")" : "") })),
-    { value: "__custom__", label: "Custom path…" },
-  ], [repos]);
+  // Prioritize repos belonging to selected projects at the top of the picker
+  const repoOptions = useMemo(() => {
+    const projRepoPaths = new Set();
+    for (const pid of projectIds) {
+      const p = allProjects.find((x) => x.id === pid);
+      for (const r of p?.repos || []) if (r.path) projRepoPaths.add(r.path);
+    }
+    const sorted = [...repos].sort((a, b) => {
+      const aHit = projRepoPaths.has(a.path) ? 0 : 1;
+      const bHit = projRepoPaths.has(b.path) ? 0 : 1;
+      return aHit - bHit;
+    });
+    return [
+      { value: "", label: "None / agent default" },
+      ...sorted.map((r) => ({
+        value: r.path,
+        label: (projRepoPaths.has(r.path) ? "★ " : "") + r.name + (r.currentBranch ? " (" + r.currentBranch + ")" : ""),
+      })),
+      { value: "__custom__", label: "Custom path…" },
+    ];
+  }, [repos, projectIds, allProjects]);
 
   const branchOptions = useMemo(() => {
     const list = selectedRepo?.branches || [];
@@ -268,10 +335,18 @@ function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [
     }
   };
 
+  const advancedSummary = [
+    POLICY_LABEL[autonomyPolicy] || autonomyPolicy,
+    maxWorkers + "w",
+    maxCycles + "c",
+    "$" + (Number(budgetCapUsd) || 15),
+    targetNode && targetNode !== "auto" ? targetNode : "Auto node",
+  ].join(" · ");
+
   return (
-    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="New Supervisor Mission" className="pb-launch">
-      <form onSubmit={submit} className="p-4 space-y-3">
-        <div className="flex items-start justify-between gap-2">
+    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="New Supervisor Mission" className="pb-launch msn-launch-modal">
+      <form onSubmit={submit} className="msn-modal-form" data-new-mission-form="1">
+        <div className="msn-modal-head">
           <div className="min-w-0">
             <div className="mono text-[10px] tracking-[0.2em] text-accent">NEW SUPERVISOR MISSION</div>
             <div className="text-[15px] font-semibold">Launch an active orchestrator loop</div>
@@ -279,168 +354,197 @@ function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [
           <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
         </div>
 
-        <MissionModeHint />
+        <div className="msn-modal-body scroll-thin">
+          <MissionModeHint />
 
-        <div className="msn-presets" role="group" aria-label="Mission presets" data-mission-presets="1">
-          <span className="mono text-[10px] uppercase tracking-wider text-white/45 mr-1">Presets</span>
-          {MISSION_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={"msn-preset-chip mono" + (presetId === p.id ? " on" : "")}
-              data-preset={p.id}
-              onClick={() => applyPreset(p)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {allProjects.length > 0 && (
-          <div className="pb-field" data-field="project-multi-select">
-            <span>Projects (multi-select — first project auto-fills repo &amp; topology)</span>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {allProjects.map((p) => {
-                const on = projectIds.includes(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => toggleProject(p.id)}
-                    className={"msn-preset-chip mono inline-flex items-center gap-1.5" + (on ? " on" : "")}
-                    data-project-pick={p.id}
-                  >
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
-                    {p.name}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <label className="pb-field">
-          <span>Title (optional)</span>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship OAuth2 PKCE login flow" />
-        </label>
-
-        <label className="pb-field">
-          <span>Mission Goal</span>
-          <Textarea
-            rows={4}
-            value={goal}
-            onChange={(e) => { setGoal(e.target.value); setGoalDirty(true); }}
-            placeholder="Describe the outcome. The Supervisor will split work across parallel workers, steer stuck branches, run Coder↔Reviewer loops, and escalate before completion."
-            required
-            autoFocus
-          />
-        </label>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label className="pb-field">
-            <span>Repository</span>
-            <Select ariaLabel="Repository" value={repoChoice} onValueChange={handleRepoChange} options={repoOptions} data-field="repo-picker" />
-            {repoChoice === "__custom__" && (
-              <Input className="mt-1.5" value={customRepoPath} onChange={(e) => setCustomRepoPath(e.target.value)} placeholder="/data/repos/my-repo" aria-label="Custom repository path" />
-            )}
-          </label>
-          <label className="pb-field">
-            <span>Base Branch (baseRef)</span>
-            {selectedRepo && branchChoice !== "__custom__" ? (
-              <Select ariaLabel="Base branch" value={branchChoice} onValueChange={setBranchChoice} options={branchOptions} data-field="branch-picker" />
-            ) : (
-              <Input
-                value={customBranch}
-                onChange={(e) => setCustomBranch(e.target.value)}
-                placeholder={selectedRepo?.currentBranch || "main"}
-                aria-label="Base branch"
-              />
-            )}
-          </label>
-        </div>
-
-        <label className="pb-field" data-field="target-node">
-          <span>Target Node</span>
-          <Select ariaLabel="Target Node" value={targetNode} onValueChange={setTargetNode} options={nodeOptions} />
-        </label>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label className="pb-field">
-            <span>Supervisor Agent</span>
-            <Select ariaLabel="Supervisor Agent" value={supervisorAgentId} onValueChange={setSupervisorAgentId} options={agentOptions} />
-          </label>
-          <label className="pb-field">
-            <span>Budget Cap ($)</span>
-            <Input type="number" min="0.5" step="0.5" value={budgetCapUsd} onChange={(e) => setBudgetCapUsd(e.target.value)} />
-          </label>
-          <label className="pb-field">
-            <span>Token Budget (uncached, optional)</span>
-            <Input type="number" min="1000" step="10000" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} placeholder="e.g. 500000 · excludes cache reads" data-field="max-tokens" />
-          </label>
-          <label className="pb-field">
-            <span>Supervisor Mode</span>
-            <Select
-              ariaLabel="Supervisor mode"
-              value={supervisorMode}
-              onValueChange={setSupervisorMode}
-              options={[
-                { value: "auto", label: "Auto · " + (supervisorApiConfigured ? "API (key configured)" : "Agent / CLI") },
-                { value: "agent", label: "Agent · CLI supervisor issue per cycle" },
-                { value: "api", label: supervisorApiConfigured ? "API · one JSON call per cycle" : "API · needs SUPERVISOR_API_KEY (falls back to Agent)" },
-              ]}
-            />
-          </label>
-          <label className="pb-field">
-            <span>Max Parallel Workers (1–8)</span>
-            <Input type="number" min="1" max="8" step="1" value={maxWorkers} onChange={(e) => setMaxWorkers(e.target.value)} />
-          </label>
-          <label className="pb-field">
-            <span>Max Cycles (1–15)</span>
-            <Input type="number" min="1" max="50" step="1" value={maxCycles} onChange={(e) => setMaxCycles(e.target.value)} />
-          </label>
-          <label className="pb-field">
-            <span>Topology</span>
-            <Select
-              ariaLabel="Topology"
-              value={topologyId}
-              onValueChange={setTopologyId}
-              options={[
-                { value: "", label: "No topology" },
-                ...topologies.map((t) => ({ value: t.id, label: t.name })),
-                ...(topologyId && !topologies.some((t) => t.id === topologyId) ? [{ value: topologyId, label: "Selected topology" }] : []),
-              ]}
-            />
-          </label>
-          <label className="pb-field">
-            <span>Project Memory</span>
-            <Select ariaLabel="Project memory" value={projectScopeId} onValueChange={setProjectScopeId} options={[{ value: "", label: "None" }, ...projectScopes.map((s) => ({ value: s.id, label: s.name }))]} />
-          </label>
-        </div>
-
-        <div className="pb-field pt-1">
-          <span>Autonomy Policy</span>
-          <div className="msn-policy-seg" role="radiogroup" aria-label="Autonomy policy">
-            {AUTONOMY_OPTIONS.map((opt) => (
+          <div className="msn-presets" role="group" aria-label="Mission presets" data-mission-presets="1">
+            <span className="mono text-[10px] uppercase tracking-wider text-white/45 mr-1">Presets</span>
+            {MISSION_PRESETS.map((p) => (
               <button
-                key={opt.id}
+                key={p.id}
                 type="button"
-                role="radio"
-                aria-checked={autonomyPolicy === opt.id}
-                className={"msn-policy-btn" + (autonomyPolicy === opt.id ? " on" : "")}
-                data-policy={opt.id}
-                onClick={() => setAutonomyPolicy(opt.id)}
+                className={"msn-preset-chip mono" + (presetId === p.id ? " on" : "")}
+                data-preset={p.id}
+                onClick={() => applyPreset(p)}
               >
-                {opt.label}
+                {p.label}
               </button>
             ))}
           </div>
-          <div className="mono text-[10px] text-white/45">{AUTONOMY_OPTIONS.find((o) => o.id === autonomyPolicy)?.hint}</div>
+
+          {allProjects.length > 0 && (
+            <div className="pb-field" data-field="project-multi-select">
+              <span>Projects (preselected — first project sets default repo &amp; topology)</span>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {allProjects.map((p) => {
+                  const on = projectIds.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => toggleProject(p.id)}
+                      className={"msn-preset-chip mono inline-flex items-center gap-1.5" + (on ? " on" : "")}
+                      data-project-pick={p.id}
+                      aria-pressed={on}
+                    >
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
+                      {p.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <label className="pb-field">
+            <span>Mission Goal</span>
+            <Textarea
+              rows={4}
+              value={goal}
+              onChange={(e) => { setGoal(e.target.value); setGoalDirty(true); }}
+              placeholder="Describe the outcome. The Supervisor will split work across parallel workers, steer stuck branches, run Coder↔Reviewer loops, and escalate before completion."
+              required
+              autoFocus
+            />
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="pb-field">
+              <span>Repository</span>
+              <Select ariaLabel="Repository" value={repoChoice} onValueChange={handleRepoChange} options={repoOptions} data-field="repo-picker" />
+              {repoChoice === "__custom__" && (
+                <Input className="mt-1.5" value={customRepoPath} onChange={(e) => setCustomRepoPath(e.target.value)} placeholder="/data/repos/my-repo" aria-label="Custom repository path" />
+              )}
+            </label>
+            <label className="pb-field">
+              <span>Base Branch (baseRef)</span>
+              {selectedRepo && branchChoice !== "__custom__" ? (
+                <Select ariaLabel="Base branch" value={branchChoice} onValueChange={setBranchChoice} options={branchOptions} data-field="branch-picker" />
+              ) : (
+                <Input
+                  value={customBranch}
+                  onChange={(e) => setCustomBranch(e.target.value)}
+                  placeholder={selectedRepo?.currentBranch || "main"}
+                  aria-label="Base branch"
+                />
+              )}
+            </label>
+          </div>
+
+          {topologies.length > 0 && (
+            <label className="pb-field">
+              <span>Topology</span>
+              <Select
+                ariaLabel="Topology"
+                value={topologyId && topologies.some((t) => t.id === topologyId) ? topologyId : "__default__"}
+                onValueChange={(v) => setTopologyId(v === "__default__" ? "" : v)}
+                options={[
+                  { value: "__default__", label: "Default (Hub & Spoke)" },
+                  ...topologies.map((t) => ({ value: t.id, label: t.name })),
+                ]}
+              />
+            </label>
+          )}
+
+          <div className="msn-adv-box">
+            <button
+              type="button"
+              className="msn-adv-toggle"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+              data-action="toggle-advanced"
+            >
+              <span className="inline-flex items-center gap-1.5 mono text-[11px] font-semibold">
+                <SlidersHorizontal size={12} /> Advanced settings
+              </span>
+              <span className="mono text-[10px] text-white/45 truncate">{advancedSummary}</span>
+              {showAdvanced ? <ChevronUp size={13} className="shrink-0" /> : <ChevronDown size={13} className="shrink-0" />}
+            </button>
+
+            {showAdvanced && (
+              <div className="msn-adv-body space-y-2.5" data-advanced-section="1">
+                <label className="pb-field">
+                  <span>Title (optional)</span>
+                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Auto-generated from goal if left blank" />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="pb-field" data-field="target-node">
+                    <span>Target Node</span>
+                    <Select ariaLabel="Target Node" value={targetNode} onValueChange={setTargetNode} options={nodeOptions} />
+                  </label>
+                  <label className="pb-field">
+                    <span>Supervisor Agent</span>
+                    <Select ariaLabel="Supervisor Agent" value={supervisorAgentId} onValueChange={setSupervisorAgentId} options={agentOptions} />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="pb-field">
+                    <span>Autonomy Policy</span>
+                    <Select
+                      ariaLabel="Autonomy Policy"
+                      value={autonomyPolicy}
+                      onValueChange={setAutonomyPolicy}
+                      options={AUTONOMY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                    />
+                  </label>
+                  <label className="pb-field">
+                    <span>Supervisor Mode</span>
+                    <Select
+                      ariaLabel="Supervisor Mode"
+                      value={supervisorMode}
+                      onValueChange={setSupervisorMode}
+                      options={[
+                        { value: "auto", label: "Auto · Agent / CLI" },
+                        ...(supervisorApiConfigured ? [{ value: "api", label: "Direct API" }] : []),
+                      ]}
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <label className="pb-field">
+                    <span>Max Workers</span>
+                    <Input type="number" min={1} max={8} value={maxWorkers} onChange={(e) => setMaxWorkers(e.target.value)} />
+                  </label>
+                  <label className="pb-field">
+                    <span>Max Cycles</span>
+                    <Input type="number" min={1} max={50} value={maxCycles} onChange={(e) => setMaxCycles(e.target.value)} />
+                  </label>
+                  <label className="pb-field">
+                    <span>Budget Cap ($)</span>
+                    <Input type="number" min={0.5} step="0.5" value={budgetCapUsd} onChange={(e) => setBudgetCapUsd(e.target.value)} />
+                  </label>
+                  <label className="pb-field">
+                    <span>Token Cap</span>
+                    <Input type="number" min={0} placeholder="optional" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} />
+                  </label>
+                </div>
+
+                {projectScopes.length > 0 && (
+                  <label className="pb-field">
+                    <span>Project Memory Scope</span>
+                    <Select
+                      ariaLabel="Project Memory Scope"
+                      value={projectScopeId || "__none__"}
+                      onValueChange={(v) => setProjectScopeId(v === "__none__" ? "" : v)}
+                      options={[
+                        { value: "__none__", label: "None" },
+                        ...projectScopes.map((s) => ({ value: s.id, label: s.name })),
+                      ]}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" disabled={busy || !goal.trim()} data-action="start-mission">
-            <Play size={14} strokeWidth={1.75} /> {busy ? "Starting…" : "Launch Mission"}
+        <div className="msn-modal-foot" data-new-mission-footer="1">
+          <Button type="button" variant="ghost" size="md" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" size="md" disabled={busy || !goal.trim()} data-action="launch-mission-submit">
+            <Play size={14} strokeWidth={1.75} /> {busy ? "Launching…" : "Launch Mission"}
           </Button>
         </div>
       </form>
@@ -449,108 +553,47 @@ function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [
 }
 
 function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onAction, busy }) {
-  const wrapRef = useRef(null);
-  const hubRef = useRef(null);
-  const workerRefs = useRef(new Map());
-  const [edges, setEdges] = useState([]);
-  const [reviewEdges, setReviewEdges] = useState([]);
-  const [svgSize, setSvgSize] = useState({ w: 0, h: 0 });
   const [nudgeText, setNudgeText] = useState("");
   const [goalExpanded, setGoalExpanded] = useState(false);
-  useEffect(() => { setGoalExpanded(false); }, [mission?.id]);
+  const [roleFilter, setRoleFilter] = useState("all");
+  const workers = mission.workers || [];
+  const spendPct = mission.budgetCapUsd > 0 ? Math.min(100, Math.round((Number(mission.costUsd || 0) / mission.budgetCapUsd) * 100)) : 0;
 
-  const workers = mission?.workers || [];
-  const active = ACTIVE_STATUS.has(mission?.status);
-  const lastDecision = (mission?.decisions || []).slice(-1)[0];
-
-  const recomputeEdges = useCallback(() => {
-    const wrap = wrapRef.current;
-    const hub = hubRef.current;
-    if (!wrap || !hub) return;
-    const wr = wrap.getBoundingClientRect();
-    const hr = hub.getBoundingClientRect();
-    const hx = hr.left - wr.left + hr.width / 2;
-    const hy = hr.bottom - wr.top;
-    const nextEdges = [];
-    const nextReview = [];
-    const centers = new Map();
-
+  const roles = useMemo(() => {
+    const counts = {};
     for (const w of workers) {
-      const el = workerRefs.current.get(w.id);
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      const tx = r.left - wr.left + r.width / 2;
-      const ty = r.top - wr.top;
-      centers.set(w.id, { cx: tx, cy: r.top - wr.top + r.height / 2, top: ty, left: r.left - wr.left, right: r.right - wr.left, bottom: r.bottom - wr.top });
-      const midY = hy + Math.max(20, (ty - hy) * 0.5);
-      nextEdges.push({
-        id: "hub>" + w.id,
-        status: workerVisualStatus(w.status),
-        d: "M " + hx + " " + hy + " C " + hx + " " + midY + ", " + tx + " " + midY + ", " + tx + " " + ty,
-      });
+      const r = w.role || "coder";
+      counts[r] = (counts[r] || 0) + 1;
     }
-
-    for (const w of workers) {
-      if (!w.parentWorkerId) continue;
-      const from = centers.get(w.parentWorkerId);
-      const to = centers.get(w.id);
-      if (!from || !to) continue;
-      const x1 = from.cx < to.cx ? from.right : from.left;
-      const y1 = from.cy;
-      const x2 = from.cx < to.cx ? to.left : to.right;
-      const y2 = to.cy;
-      const ctrlY = Math.min(y1, y2) - 22;
-      nextReview.push({
-        id: "rev:" + w.parentWorkerId + ">" + w.id,
-        d: "M " + x1 + " " + y1 + " Q " + ((x1 + x2) / 2) + " " + ctrlY + ", " + x2 + " " + y2,
-      });
-    }
-
-    setSvgSize({ w: wr.width, h: wr.height });
-    setEdges(nextEdges);
-    setReviewEdges(nextReview);
+    return counts;
   }, [workers]);
 
-  useLayoutEffect(() => {
-    recomputeEdges();
-    const wrap = wrapRef.current;
-    if (!wrap || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => recomputeEdges());
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, [recomputeEdges, mission?.id, mission?.status, workers.length]);
+  const visibleWorkers = useMemo(() => {
+    if (roleFilter === "all") return workers;
+    return workers.filter((w) => (w.role || "coder") === roleFilter);
+  }, [workers, roleFilter]);
 
-  const submitNudge = async (e) => {
-    e?.preventDefault();
+  const activeCount = workers.filter((w) => ACTIVE_WORKER_UI.has(w.status)).length;
+  const doneCount = workers.filter((w) => workerVisualStatus(w.status) === "succeeded").length;
+  const failCount = workers.filter((w) => workerVisualStatus(w.status) === "failed" || w.status === "stuck").length;
+
+  const sendNudge = (e) => {
+    e.preventDefault();
     if (!nudgeText.trim()) return;
-    const msg = nudgeText.trim();
+    onNudge(mission.id, nudgeText.trim());
     setNudgeText("");
-    await onNudge(mission.id, msg);
   };
 
-  const spendPct = mission.budgetCapUsd ? Math.min(100, Math.round((Number(mission.costUsd || 0) / Number(mission.budgetCapUsd)) * 100)) : 0;
-
   return (
-    <div className="msn-graph" ref={wrapRef} data-mission-graph={mission.id}>
-      <svg className="msn-svg" width={svgSize.w} height={svgSize.h} aria-hidden="true">
-        {edges.map((e) => (
-          <path key={e.id} d={e.d} className={"msn-edge msn-edge-" + e.status} />
-        ))}
-        {reviewEdges.map((e) => (
-          <path key={e.id} d={e.d} className="msn-edge-review" />
-        ))}
-      </svg>
-
-      {/* Supervisor Hub Node */}
-      <div className={"msn-hub msn-hub-" + mission.status} ref={hubRef} data-supervisor-hub="1">
+    <div className="msn-graph" data-mission-overview-body="1">
+      <div className={"msn-hub msn-hub-" + mission.status} data-mission-hub="1">
         <div className="msn-hub-head">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="msn-hub-badge mono"><Cpu size={12} strokeWidth={1.75} /> SUPERVISOR</span>
-            <span className="text-[14px] font-semibold truncate">{mission.supervisorAgentName || "Supervisor"}</span>
-            {mission.supervisorBusy && <span className="mono text-[10px] text-accent">thinking…</span>}
+            <span className="msn-role-badge msn-role-supervisor mono"><Cpu size={12} strokeWidth={1.75} /> SUPERVISOR</span>
+            <span className="font-semibold text-[13px] truncate">{mission.supervisorAgentName || "Supervisor"}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <span className="mono text-[11px] text-white/60">Cycle {mission.cycle}/{mission.maxCycles}</span>
+            <span className="mono text-[10px] text-white/55">Cycle {mission.cycle}/{mission.maxCycles}</span>
             <MissionStatusPill status={mission.status} />
           </div>
         </div>
@@ -578,7 +621,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
         <div className="msn-hub-stats mono">
           <span><Coins size={12} strokeWidth={1.75} /> {fmtUsd(mission.costUsd)} / {fmtUsd(mission.budgetCapUsd)} ({spendPct}%)</span>
           <span><Clock size={12} strokeWidth={1.75} /> {fmtSecs(mission.elapsedSec)}</span>
-          <span data-workers-live={workers.length}><Bot size={12} strokeWidth={1.75} /> {workers.length ? "×" + workers.length + " live · " : ""}{workers.length}/{mission.maxWorkers} workers</span>
+          <span data-workers-live={workers.length}><Bot size={12} strokeWidth={1.75} /> {activeCount > 0 ? activeCount + " running · " : ""}{workers.length} total (cap {mission.maxWorkers})</span>
           <span data-mission-tokens="1">
             {fmtTokens(mission.tokens)} tok
             {Number(mission.cachedTokens || 0) > 0 && <span className="text-white/45"> · {fmtTokens(mission.cachedTokens)} cached</span>}
@@ -590,157 +633,183 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
           )}
         </div>
 
-        {lastDecision && (
-          <div className="msn-hub-last mono">
-            <Sparkles size={12} strokeWidth={1.75} className="shrink-0 text-accent" />
-            <span className="truncate" title={cleanFeedText(lastDecision.summary)}>C{lastDecision.cycle} · {cleanFeedText(lastDecision.summary)}</span>
+        {mission.lastDecision && (
+          <div className="msn-hub-decision mono">
+            <Sparkles size={12} strokeWidth={1.75} className="text-accent shrink-0" />
+            <span className="truncate">C{mission.lastDecision.cycle} · {cleanFeedText(mission.lastDecision.summary || mission.lastDecision.action)}</span>
           </div>
         )}
 
-        {mission.lastSupervisorOutput && (mission.status !== "running" || workers.length === 0) && (
-          <details className="msn-sup-output" data-supervisor-output="1" open={mission.status === "waiting_human"}>
-            <summary className="mono text-[10px] uppercase tracking-wider text-white/55">Latest supervisor output</summary>
-            <pre className="msn-worker-log scroll-thin mono text-[11px] whitespace-pre-wrap break-words">{mission.lastSupervisorOutput}</pre>
+        {mission.supervisorOutput && (
+          <details className="msn-sup-out">
+            <summary className="mono text-[10px] text-white/50 cursor-pointer select-none">LATEST SUPERVISOR OUTPUT</summary>
+            <pre className="msn-sup-pre scroll-thin mono">{mission.supervisorOutput}</pre>
           </details>
         )}
 
-        {mission.status === "waiting_human" && mission.escalation && (
+        {mission.status === "waiting_human" && (
           <div className="msn-escalation" data-mission-escalation="1">
-            <div className="flex items-start gap-2 min-w-0">
-              <Hand size={14} strokeWidth={1.75} className="shrink-0 text-amber-300 mt-0.5" />
+            <div className="flex items-start gap-2">
+              <Hand size={15} className="text-amber-300 shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
-                <div className="mono text-[10px] uppercase tracking-wider text-amber-300">Human Approval Requested</div>
-                <div className="text-[12.5px] text-white/90 mt-0.5">{mission.escalation.question}</div>
+                <div className="text-[12px] font-semibold text-amber-200">{mission.escalation?.question || "Supervisor needs your decision"}</div>
+                {mission.escalation?.reason && <div className="mono text-[10px] text-white/55 mt-0.5">{mission.escalation.reason}</div>}
               </div>
             </div>
-            <div className="flex items-center gap-2 mt-2">
-              <Button variant="primary" disabled={busy} data-action="approve-mission" onClick={() => onAction(mission.id, "approve")}>
-                <Check size={14} strokeWidth={1.75} /> {(mission.escalation?.kind === "max_cycles" || mission.cycle >= mission.maxCycles) ? "Approve (+10 cycles)" : "Approve"}
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              <Button variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "approve")} data-action="approve-mission">
+                <Check size={13} /> Approve
               </Button>
-              <Button variant="danger" disabled={busy} data-action="reject-mission" onClick={() => onAction(mission.id, "reject")}>
-                <X size={14} strokeWidth={1.75} /> Reject
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "reject")} data-action="reject-mission">
+                <X size={13} /> Reject
               </Button>
             </div>
           </div>
+        )}
+
+        {ACTIVE_STATUS.has(mission.status) && (
+          <form onSubmit={sendNudge} className="msn-nudge-row">
+            <Input
+              value={nudgeText}
+              onChange={(e) => setNudgeText(e.target.value)}
+              placeholder="Steer Supervisor (queued for next cycle)…"
+              aria-label="Steer Supervisor"
+            />
+            <Button type="submit" variant="secondary" size="sm" disabled={busy || !nudgeText.trim()}>
+              <Send size={12} /> Nudge
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => onAction(mission.id, "stop")} data-action="stop-mission">
+              <Square size={12} /> Stop
+            </Button>
+          </form>
         )}
 
         {RESUMABLE_STATUS.has(mission.status) && (
-          <div className="msn-resume-bar" data-resume-bar="1">
-            <div className="mono text-[11px] text-white/65 truncate">
-              {mission.status === "budget_stopped"
-                ? "Stopped at budget cap — Resume keeps Blackboard, skips done workers & lifts cap."
-                : "Mission paused/stopped — Resume continues from Blackboard & current branch."}
-            </div>
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "resume")} data-action="resume-mission">
-              <RotateCcw size={12} strokeWidth={1.75} /> Resume Mission
-            </Button>
-          </div>
-        )}
-
-        {active && (
-          <div className="msn-hub-controls">
-            <form onSubmit={submitNudge} className="msn-nudge-form">
-              <Input
-                value={nudgeText}
-                onChange={(e) => setNudgeText(e.target.value)}
-                placeholder="Nudge supervisor (e.g. prioritize tests or add reviewer)…"
-                aria-label="Nudge supervisor"
-              />
-              <Button variant="ghost" type="submit" disabled={busy || !nudgeText.trim()} title="Send guidance to Supervisor">
-                <Send size={14} strokeWidth={1.75} /> Nudge
-              </Button>
-            </form>
-            <Button variant="danger" disabled={busy} onClick={() => onAction(mission.id, "stop")} data-action="stop-mission">
-              <Square size={12} strokeWidth={1.75} /> Stop
+          <div className="msn-resume-bar">
+            <span className="mono text-[11px] text-white/60">Mission paused/stopped — Resume continues from Blackboard &amp; current branch.</span>
+            <Button type="button" variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "resume")} data-action="resume-mission">
+              <RotateCcw size={12} /> Resume Mission
             </Button>
           </div>
         )}
       </div>
 
-      {/* Worker Spokes */}
-      <div className="msn-spokes" data-mission-spokes={workers.length}>
-        {workers.length === 0 ? (
-          <div className="msn-empty-spokes mono text-[11px] text-white/45">
-            {mission.lastSupervisorOutput
-              ? (mission.status === "waiting_human" ? "Supervisor replied without spawning workers — see its output above. Approve to complete or Nudge to continue." : "Supervisor replied without spawning workers — see its output above.")
-              : mission.status === "running" ? "Supervisor is planning initial worker branches…" : "No workers were spawned."}
+      {/* Single readable Workers section (handoffs live in MissionTopologyMap above) */}
+      <div className="msn-workers-section" data-mission-workers="1">
+        <div className="msn-workers-head">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="mono text-[11px] uppercase tracking-[0.14em] text-white/65 font-semibold">
+              Workers ({workers.length})
+            </span>
+            {workers.length > 0 && (
+              <span className="mono text-[10px] text-white/45">
+                {activeCount > 0 ? activeCount + " active · " : ""}{doneCount} done{failCount > 0 ? " · " + failCount + " failed/stuck" : ""}
+              </span>
+            )}
           </div>
-        ) : workers.map((w) => {
-          const st = workerVisualStatus(w.status);
-          const roleInfo = ROLE_META[w.role] || { label: w.role || "worker", cls: "msn-role-coder" };
-          const selected = selectedWorkerId === w.id;
-          return (
-            <div
-              key={w.id}
-              ref={(el) => { if (el) workerRefs.current.set(w.id, el); else workerRefs.current.delete(w.id); }}
-              role="button"
-              tabIndex={0}
-              className={"msn-worker msn-worker-" + st + (selected ? " msn-worker-selected" : "")}
-              data-worker={w.id}
-              data-worker-role={w.role}
-              data-worker-status={w.status}
-              onClick={() => onSelectWorker(w)}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectWorker(w); } }}
-            >
-              <div className="msn-worker-head">
-                <i className="pb-node-dot" />
-                <span className="msn-worker-title truncate" title={w.title}>{w.title}</span>
-              </div>
-              <div className="msn-worker-badges">
-                <span className={"msn-role mono " + roleInfo.cls}>{roleInfo.label}</span>
-                {(w.iteration || 1) > 1 && <span className="msn-iter mono">iter #{w.iteration}</span>}
-                {w.parentWorkerId && <span className="msn-iter mono" title="Linked review branch"><GitPullRequest size={12} /> review</span>}
-                {w.steeredCount > 0 && <span className="msn-iter mono">steered ×{w.steeredCount}</span>}
-                {(w.respawnCount || 0) > 0 && <span className="msn-iter mono" title="Watchdog fresh worktree respawns">respawn ×{w.respawnCount}</span>}
-              </div>
-              {(w.prUrl || (w.diffSummary && ((w.diffSummary.changedFiles || []).length > 0 || w.diffSummary.insertions > 0 || w.diffSummary.deletions > 0)) || (w.lockConflicts || []).length > 0) && (
-                <div className="msn-worker-chips mono">
-                  {w.prUrl && (
-                    <a
-                      href={w.prUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      className="msn-pr-chip"
-                      data-worker-pr={w.id}
-                      title={w.prUrl}
-                    >
-                      <GitPullRequest size={12} /> {prLabel(w.prUrl)}
-                    </a>
-                  )}
-                  {w.diffSummary && ((w.diffSummary.changedFiles || []).length > 0 || w.diffSummary.insertions > 0 || w.diffSummary.deletions > 0) && (
-                    <span className="msn-diff-chip" data-worker-diff={w.id} title={(w.diffSummary.changedFiles || []).join(", ")}>
-                      +{w.diffSummary.insertions || 0}/-{w.diffSummary.deletions || 0} · {(w.diffSummary.changedFiles || []).length}f
-                    </span>
-                  )}
-                  {(w.lockConflicts || []).length > 0 && (
-                    <span className="msn-lock-chip" data-worker-lock-conflict={w.id} title={w.lockConflicts.map((c) => c.file + " (locked by " + c.lockedBy + ")").join("; ")}>
-                      <Lock size={12} /> Lock conflict
-                    </span>
-                  )}
-                </div>
-              )}
-              <div className="msn-worker-agent mono">{w.agentName || "worker"}</div>
-              <div className="msn-worker-meta mono">
-                <span className="pb-node-status">{w.status === "stuck" ? "stuck" : st}</span>
-                {(w.status === "stuck" || ACTIVE_WORKER_UI.has(w.status)) && (
-                  <span className={"msn-heartbeat mono" + (w.status === "stuck" ? " msn-heartbeat-stuck" : "")} title={"Last heartbeat " + fmtSecs(w.heartbeatAgeSec || 0) + " ago" + (w.stuckCount ? " · stuck ×" + w.stuckCount : "")}>
-                    {w.status === "stuck" ? "Stuck · " : <HeartPulse size={12} strokeWidth={1.75} className="inline mr-0.5 shrink-0" />}
-                    {fmtSecs(w.heartbeatAgeSec || 0)}
-                  </span>
-                )}
-                <span>{fmtSecs(w.elapsedSec || 0)}</span>
-                <span>{fmtUsd(w.costUsd || 0)}</span>
-              </div>
-              {w.error && <div className="msn-worker-err mono truncate" title={w.error}>{w.error}</div>}
+          {workers.length > 3 && Object.keys(roles).length > 1 && (
+            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter workers by role">
+              <button
+                type="button"
+                onClick={() => setRoleFilter("all")}
+                className={"msn-preset-chip mono" + (roleFilter === "all" ? " on" : "")}
+              >
+                All ({workers.length})
+              </button>
+              {Object.entries(roles).map(([r, cnt]) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRoleFilter(r)}
+                  className={"msn-preset-chip mono" + (roleFilter === r ? " on" : "")}
+                >
+                  {(ROLE_META[r]?.label || r)} ({cnt})
+                </button>
+              ))}
             </div>
-          );
-        })}
+          )}
+        </div>
+
+        {workers.length === 0 ? (
+          <div className="msn-no-workers mono">
+            {ACTIVE_STATUS.has(mission.status)
+              ? "Supervisor is analyzing the goal and spawning parallel workers…"
+              : "No workers were spawned."}
+          </div>
+        ) : (
+          <div className="msn-workers-list">
+            {visibleWorkers.map((w) => {
+              const st = workerVisualStatus(w.status);
+              const rm = ROLE_META[w.role] || ROLE_META.coder;
+              const sel = selectedWorkerId === w.id;
+              const attempts = Math.max(1, Number(w.iteration || 1));
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => onSelectWorker(w)}
+                  className={"msn-worker-row msn-w-" + st + (w.status === "stuck" ? " msn-w-stuck" : "") + (sel ? " selected" : "")}
+                  data-mission-worker={w.id}
+                >
+                  <div className="msn-worker-row-top">
+                    <span className="pb-node-dot shrink-0 mt-1" />
+                    <div className="msn-worker-row-title">{w.title}</div>
+                    <span className={"msn-worker-status-pill mono msn-ws-" + (w.status === "stuck" ? "stuck" : st)}>
+                      {w.status === "stuck" ? "stuck" : st}
+                    </span>
+                  </div>
+
+                  <div className="msn-worker-row-meta mono">
+                    <span className={"msn-role-tag " + rm.cls}>{rm.label}</span>
+                    <span className="text-white/75">{w.agentName || "worker"}</span>
+                    <span>C{w.cycleSpawned || 1}</span>
+                    {attempts > 1 && <span className="msn-iter">Attempt #{attempts}</span>}
+                    <span>{fmtSecs(w.elapsedSec || 0)}</span>
+                    {(w.status === "stuck" || ACTIVE_WORKER_UI.has(w.status)) && (
+                      <span className={"msn-heartbeat" + (w.status === "stuck" ? " msn-heartbeat-stuck" : "")}>
+                        {w.status === "stuck" ? "Stuck · " : <HeartPulse size={11} className="inline mr-0.5" />}
+                        {fmtSecs(w.heartbeatAgeSec || 0)}
+                      </span>
+                    )}
+                    {w.branch && (
+                      <span className="msn-branch-chip" title={w.branch}>
+                        <GitBranch size={11} /> {w.branch}
+                      </span>
+                    )}
+                    {w.prUrl && (
+                      <a
+                        href={w.prUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="msn-pr-chip"
+                        data-worker-pr={w.id}
+                      >
+                        <GitPullRequest size={11} /> {prLabel(w.prUrl)}
+                      </a>
+                    )}
+                    {w.diffSummary && (w.diffSummary.changedFiles?.length > 0 || w.diffSummary.insertions > 0 || w.diffSummary.deletions > 0) && (
+                      <span className="msn-diff-chip" data-worker-diff={w.id} title={(w.diffSummary.changedFiles || []).join(", ")}>
+                        +{w.diffSummary.insertions || 0}/-{w.diffSummary.deletions || 0} · {(w.diffSummary.changedFiles || []).length}f
+                      </span>
+                    )}
+                    {(w.lockConflicts || []).length > 0 && (
+                      <span className="msn-lock-chip" data-worker-lock-conflict={w.id}>
+                        <Lock size={11} /> Lock conflict
+                      </span>
+                    )}
+                  </div>
+
+                  {w.error && <div className="msn-worker-err mono">{w.error}</div>}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
 }
-
 
 // Blackboard entries may be plain strings, JSON text, or typed note objects
 // ({ key, type, text, author }). Render all of them as readable text.
@@ -1312,17 +1381,58 @@ function MissionArtifactsPanel({ mission, state }) {
   );
 }
 
-export default function MissionsPanel({ state, container, initialMissionId, onActiveCountChange, launchRequest = null, onOpenProject = null }) {
+function normalizeMissionGroupKey(m) {
+  const raw = String(m?.title || m?.goal || m?.id || "")
+    .toLowerCase()
+    .replace(/\s*\(copy\)\s*$/i, "")
+    .replace(/[^a-z0-9\u0400-\u04ff]+/gi, " ")
+    .trim();
+  return raw.slice(0, 80) || m?.id || "mission";
+}
+
+function fmtMissionTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("en-GB", {
+      timeZone: "Europe/Kyiv",
+      hour12: false,
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+export default function MissionsPanel({
+  state,
+  container,
+  projects = [],
+  projectFilter = "all",
+  onProjectFilterChange = null,
+  initialMissionId = null,
+  onSelectMission = null,
+  initialTab = "overview",
+  onTabChange = null,
+  onActiveCountChange = null,
+  launchRequest = null,
+  onOpenProject = null,
+}) {
   const [missions, setMissions] = useState([]);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
   const [cloneSource, setCloneSource] = useState(null);
   const [missionFilter, setMissionFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [groupRuns, setGroupRuns] = useState(true);
+  const [expandedGroups, setExpandedGroups] = useState({});
   const [presetTopologyId, setPresetTopologyId] = useState("");
   const [presetLaunch, setPresetLaunch] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [feedTab, setFeedTab] = useState("overview");
+  const [feedTab, setFeedTab] = useState(initialTab || "overview");
   const loaded = useRef(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -1345,15 +1455,22 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   }, []);
 
   useEffect(() => { reload(); }, [reload]);
+
   useEffect(() => {
     if (!launchRequest?.nonce) return;
     setPresetTopologyId(launchRequest.topologyId || "");
+    setPresetLaunch(launchRequest);
+    setCloneSource(null);
     setNewOpen(true);
   }, [launchRequest]);
 
   useEffect(() => {
-    if (initialMissionId) setSelectedId(initialMissionId);
+    setSelectedId(initialMissionId || null);
   }, [initialMissionId]);
+
+  useEffect(() => {
+    if (initialTab) setFeedTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     const active = missions.filter((m) => ACTIVE_STATUS.has(m.status)).length;
@@ -1377,21 +1494,70 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       });
       setInitialLoading(false);
     }
-  }), []);
+  }), [reload]);
 
   useEffect(() => {
     const t = setInterval(reload, 8000);
     return () => clearInterval(t);
   }, [reload]);
 
+  const selectMission = (id) => {
+    setSelectedId(id);
+    setSelectedWorker(null);
+    setFeedTab("overview");
+    onSelectMission?.(id);
+    onTabChange?.("overview");
+  };
+
+  const switchTab = (nextTab) => {
+    setFeedTab(nextTab);
+    onTabChange?.(nextTab);
+  };
+
   const finishedMissionsCount = useMemo(() => countFinished(missions), [missions]);
-  const filteredMissions = useMemo(() => missions.filter((m) => matchesHistoryFilter(m.status, missionFilter)), [missions, missionFilter]);
+
+  const filteredMissions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return missions.filter((m) => {
+      if (!matchesHistoryFilter(m.status, missionFilter)) return false;
+      if (projectFilter && projectFilter !== "all") {
+        const pIds = new Set([...(m.projectIds || []), ...(m.projects || []).map((p) => p.id)]);
+        if (!pIds.has(projectFilter)) return false;
+      }
+      if (q) {
+        const hay = [
+          m.title,
+          m.goal,
+          m.id,
+          m.repoPath,
+          m.prUrl,
+          m.topologyName,
+          ...(m.projects || []).map((p) => p.name),
+        ].filter(Boolean).join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [missions, missionFilter, projectFilter, searchQuery]);
+
+  const groupedRows = useMemo(() => {
+    if (!groupRuns) {
+      return filteredMissions.map((m) => ({ key: m.id, latest: m, runs: [m] }));
+    }
+    const map = new Map();
+    for (const m of filteredMissions) {
+      const key = normalizeMissionGroupKey(m);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(m);
+    }
+    return [...map.entries()].map(([key, runs]) => ({ key, latest: runs[0], runs }));
+  }, [filteredMissions, groupRuns]);
 
   const removeMission = async (m) => {
     try {
       await deleteMission(m.id);
       setMissions((prev) => prev.filter((x) => x.id !== m.id));
-      if (selectedId === m.id) setSelectedId(null);
+      if (selectedId === m.id) selectMission(null);
       pushToast({ ok: true, text: "Mission deleted" });
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
@@ -1406,16 +1572,30 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
 
   const openClone = (m) => {
     setPresetTopologyId(m.topologyId || "");
+    setPresetLaunch(null);
     setCloneSource(m);
     setNewOpen(true);
     pushToast({ ok: true, text: "Cloned mission settings" });
   };
 
+  const openNewMission = () => {
+    const activeProj = projectFilter && projectFilter !== "all"
+      ? projects.find((p) => p.id === projectFilter)
+      : null;
+    setPresetTopologyId(activeProj?.defaultTopologyId || "");
+    setPresetLaunch(activeProj ? {
+      projectIds: [activeProj.id],
+      repoPath: activeProj.repos?.[0]?.path || "",
+      projectScopeId: activeProj.memoryScopeId || "",
+    } : null);
+    setCloneSource(null);
+    setNewOpen(true);
+  };
+
   const shown = useMemo(() => {
-    const pool = filteredMissions.length ? filteredMissions : missions;
-    if (selectedId) return pool.find((m) => m.id === selectedId) || pool[0] || null;
-    return pool.find((m) => ACTIVE_STATUS.has(m.status)) || pool[0] || null;
-  }, [missions, filteredMissions, selectedId]);
+    if (!selectedId) return null;
+    return missions.find((m) => m.id === selectedId) || null;
+  }, [missions, selectedId]);
 
   const liveSelectedWorker = useMemo(() => {
     if (!selectedWorker || !shown) return null;
@@ -1477,60 +1657,240 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   };
 
   const agents = state?.agents || [];
+  const projectFilterOptions = useMemo(() => [
+    { value: "all", label: "All projects" },
+    ...(projects || []).map((p) => ({ value: p.id, label: p.name })),
+  ], [projects]);
 
   return (
     <div className="msn-panel" data-missions-panel="1">
       <div className="msn-toolbar">
-        <div className="min-w-0">
-          <div className="text-[13px] font-semibold">Supervisor Orchestrator Missions</div>
-          <MissionModeHint />
+        <div className="min-w-0 flex items-center gap-2 flex-wrap">
+          {shown ? (
+            <Button variant="ghost" size="sm" onClick={() => selectMission(null)} data-action="back-to-missions-list">
+              <ArrowLeft size={14} strokeWidth={1.75} /> All Missions
+            </Button>
+          ) : (
+            <div className="min-w-0">
+              <div className="text-[14px] font-semibold">Missions</div>
+              <MissionModeHint />
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
-          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setCloneSource(null); setNewOpen(true); }} data-action="new-mission">
+          <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
             <Plus size={14} strokeWidth={1.75} /> New Mission
           </Button>
         </div>
       </div>
 
-      {!shown && initialLoading ? (
+      {initialLoading && missions.length === 0 ? (
         <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">
           <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin text-white/45" />
           <div className="mono text-[11px] text-white/50">Loading Supervisor Missions…</div>
         </Panel>
       ) : !shown && loadError ? (
         <LoadError title="missions" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
-      ) : !shown ? (
+      ) : missions.length === 0 ? (
         <Panel className="msn-empty">
           <Cpu size={16} strokeWidth={1.75} className="text-accent" />
           <div className="text-[14px] font-semibold">No Supervisor Missions yet</div>
           <p className="text-[12px] text-white/55 max-w-md text-center">
             Give a high-level goal and budget cap. The Supervisor spawns parallel workers, steers stuck agents, runs review iterations, and escalates to you in Inbox &amp; Telegram before finishing.
           </p>
-          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setNewOpen(true); }} data-action="new-mission-empty">
+          <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission-empty">
             <Plus size={14} strokeWidth={1.75} /> Launch First Mission
           </Button>
         </Panel>
+      ) : !shown ? (
+        /* === MISSIONS LIST VIEW === */
+        <Panel className="msn-list-card" data-missions-list="1">
+          <div className="msn-list-filters">
+            <div className="msn-list-search">
+              <Search size={13} className="text-white/40 shrink-0" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search missions, goals, repos, PRs…"
+                aria-label="Search missions"
+                data-missions-search="1"
+              />
+            </div>
+
+            {projects.length > 0 && onProjectFilterChange && (
+              <div className="min-w-[150px] max-w-[200px]">
+                <Select
+                  ariaLabel="Filter by project"
+                  value={projectFilter || "all"}
+                  onValueChange={onProjectFilterChange}
+                  options={projectFilterOptions}
+                />
+              </div>
+            )}
+
+            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter missions by status">
+              {[
+                { id: "all", label: "All" },
+                { id: "active", label: "Active" },
+                { id: "done", label: "Done" },
+                { id: "failed", label: "Failed" },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setMissionFilter(f.id)}
+                  data-mission-status-filter={f.id}
+                  className={"msn-preset-chip mono" + (missionFilter === f.id ? " on" : "")}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setGroupRuns((v) => !v)}
+              aria-pressed={groupRuns}
+              data-action="toggle-group-runs"
+              className={"msn-preset-chip mono inline-flex items-center gap-1" + (groupRuns ? " on" : "")}
+              title="Group repeated runs of the same mission goal"
+            >
+              <Layers size={11} /> Group runs
+            </button>
+
+            {finishedMissionsCount > 0 && (
+              <div className="ml-auto">
+                <ConfirmDeleteButton
+                  onConfirm={clearFinished}
+                  label={"Clear finished (" + finishedMissionsCount + ")"}
+                  confirmLabel="Confirm clear?"
+                  tooltip="Remove all completed, failed, and stopped missions"
+                  dataAction="clear-finished-missions"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="msn-list-summary mono text-[10px] text-white/45 px-1">
+            {groupedRows.length} {groupRuns ? "mission group" + (groupedRows.length === 1 ? "" : "s") : "mission" + (groupedRows.length === 1 ? "" : "s")}
+            {groupRuns && filteredMissions.length !== groupedRows.length ? " (" + filteredMissions.length + " total runs)" : ""}
+          </div>
+
+          {groupedRows.length === 0 ? (
+            <div className="py-10 text-center mono text-[11px] text-white/45">
+              No missions match the current filters.
+            </div>
+          ) : (
+            <div className="msn-list-rows" role="list" aria-label="Missions list">
+              {groupedRows.map(({ key, latest, runs }) => {
+                const isExpanded = Boolean(expandedGroups[key]);
+                const workerCount = Array.isArray(latest.workers) ? latest.workers.length : 0;
+                const projList = latest.projects || [];
+                return (
+                  <div key={key} className="msn-list-group" role="listitem" data-mission-list-item={latest.id}>
+                    <div
+                      className="msn-list-row"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => selectMission(latest.id)}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectMission(latest.id); } }}
+                    >
+                      <div className="msn-list-row-main">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <MissionStatusPill status={latest.status} />
+                          <span className="msn-list-title">{latest.title}</span>
+                          {runs.length > 1 && (
+                            <button
+                              type="button"
+                              className="msn-runs-pill mono"
+                              data-action="expand-mission-group"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+                              }}
+                              aria-expanded={isExpanded}
+                              title="Show previous runs of this mission"
+                            >
+                              ×{runs.length} runs {isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                            </button>
+                          )}
+                        </div>
+                        <div className="msn-list-meta mono">
+                          {projList.length > 0 ? projList.map((p) => (
+                            <span key={p.id} className="proj-chip">
+                              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
+                              {p.name}
+                            </span>
+                          )) : <span className="text-white/35">Unassigned</span>}
+                          <span>C{latest.cycle || 0}/{latest.maxCycles || 0}</span>
+                          <span>{workerCount} {workerCount === 1 ? "worker" : "workers"}</span>
+                          {latest.topologyName && <span>{latest.topologyName}</span>}
+                          {latest.prUrl && (
+                            <a
+                              href={latest.prUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="msn-pr-chip"
+                            >
+                              <GitPullRequest size={11} /> {prLabel(latest.prUrl)}
+                            </a>
+                          )}
+                          <span className="text-white/40">{fmtMissionTime(latest.startedAt || latest.createdAt)}</span>
+                        </div>
+                      </div>
+                      <div className="msn-list-actions" onClick={(e) => e.stopPropagation()}>
+                        <Button variant="ghost" size="sm" onClick={() => openClone(latest)} title="Clone mission" aria-label="Clone mission">
+                          <Copy size={13} />
+                        </Button>
+                        {!ACTIVE_STATUS.has(latest.status) && (
+                          <ConfirmDeleteButton
+                            onConfirm={() => removeMission(latest)}
+                            label=""
+                            confirmLabel="Del?"
+                            tooltip="Delete mission"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {isExpanded && runs.length > 1 && (
+                      <div className="msn-list-subruns">
+                        {runs.slice(1).map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            className="msn-subrun-row mono"
+                            onClick={() => selectMission(r.id)}
+                          >
+                            <MissionStatusPill status={r.status} />
+                            <span className="truncate text-white/75">{r.id}</span>
+                            <span>C{r.cycle || 0}/{r.maxCycles || 0}</span>
+                            <span>{(r.workers || []).length}w</span>
+                            {r.prUrl && <span className="text-accent">{prLabel(r.prUrl)}</span>}
+                            <span className="ml-auto text-white/45">{fmtMissionTime(r.startedAt || r.createdAt)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Panel>
       ) : (
+        /* === MISSION DETAIL VIEW === */
         <div className="msn-workspace">
           <Panel className="msn-graph-card msn-detail-card" data-mission-detail="1">
-            <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-white/10">
+            <div className="flex items-start justify-between gap-2 pb-2 mb-3 border-b border-white/10 flex-wrap">
               <div className="min-w-0">
-                <div className="text-[14px] font-semibold truncate">{shown.title}</div>
-                <div className="copy-host inline-flex items-center gap-1 mono text-[10px] text-white/45">
+                <div className="text-[15px] font-semibold">{shown.title}</div>
+                <div className="copy-host inline-flex items-center gap-1 mono text-[10px] text-white/45 mt-0.5">
                   <span>{shown.id} · mode: {shown.adapterMode} · {shown.requireHumanApproval ? "human gate on" : "auto-complete"}</span>
                   <CopyButton value={shown.id} label="Copy mission ID" />
                 </div>
-                {(shown.topologyName || (shown.memoryBadges || []).length > 0) && (
-                  <div className="msn-topo-badges">
-                    {shown.topologyName && <span className="msn-topo-badge" data-topology={shown.topologyId || ""}>{shown.topologyName}</span>}
-                    {(shown.memoryBadges || []).map((badge) => (
-                      <span key={badge.scopeId} className={"msn-topo-badge msn-topo-" + (badge.scopeType || "project")} data-scope={badge.scopeId}>
-                        {badge.label} <em>{badge.access}</em>
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                 <IntegrationGatePill gate={shown.integrationGate} />
@@ -1547,46 +1907,15 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 </Hint>
                 {!ACTIVE_STATUS.has(shown.status) && (
                   <ConfirmDeleteButton
-                    iconOnly
-                    tooltip="Delete mission"
-                    ariaLabel={"Delete mission " + shown.title}
-                    dataAction="delete-mission"
                     onConfirm={() => removeMission(shown)}
+                    label=""
+                    confirmLabel="Delete?"
+                    tooltip="Delete mission"
+                    dataAction="delete-mission"
                   />
                 )}
               </div>
-              {shown.summary && shown.status === "done" && (
-                <span className="mono text-[11px] text-green-300 hidden sm:inline truncate max-w-[260px]" title={shown.summary}>
-                  <ShieldCheck size={12} className="inline mr-1" />{shown.summary}
-                </span>
-              )}
-              {shown.error && shown.status !== "done" && (
-                <span className="mono text-[11px] text-red-300 hidden sm:inline truncate max-w-[260px]" title={shown.error}>
-                  <AlertTriangle size={12} className="inline mr-1" />{shown.error}
-                </span>
-              )}
             </div>
-
-            {(shown.parentMissionId || (shown.childMissionIds || []).length > 0 || (shown.mailbox || []).length > 0) && (
-              <div className="msn-hierarchy-links mono text-[11px]">
-                {shown.parentMissionId && (
-                  <button type="button" className="msn-link-chip" onClick={() => setSelectedId(shown.parentMissionId)} data-parent-link={shown.parentMissionId}>
-                    <GitBranch size={12} /> Parent: {missions.find((x) => x.id === shown.parentMissionId)?.title || shown.parentMissionId}
-                  </button>
-                )}
-                {shown.domain && <span className="msn-domain-chip">domain: {shown.domain}</span>}
-                {(shown.childMissionIds || []).map((cid) => (
-                  <button key={cid} type="button" className="msn-link-chip" onClick={() => setSelectedId(cid)} data-child-link={cid}>
-                    <GitBranch size={12} /> Sub: {missions.find((x) => x.id === cid)?.title || cid}
-                  </button>
-                ))}
-                {(shown.mailbox || []).length > 0 && (
-                  <button type="button" className="msn-link-chip" onClick={() => setFeedTab("telemetry")} data-mailbox-pill="1">
-                    <Mail size={12} /> Mailbox: {shown.mailbox.length} ({shown.mailbox.filter((x) => !x.delivered).length} unread)
-                  </button>
-                )}
-              </div>
-            )}
 
             {(shown.fileLockConflicts || []).length > 0 && (
               <div className="msn-lock-alert mb-2" data-mission-lock-conflicts="1">
@@ -1620,171 +1949,107 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
               </div>
             )}
 
-
-
-        <div className="msn-context-row" data-mission-context="1">
-          <div className="msn-context-group">
-            <span className="msn-context-label mono">Projects</span>
-            {(shown.projects || []).length > 0 ? (shown.projects || []).map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onOpenProject?.(p.id)}
-                className="proj-chip mono hover:border-accent/60 transition"
-              >
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
-                {p.name}
-              </button>
-            )) : <span className="mono text-[10px] text-white/35">Unassigned</span>}
-          </div>
-          {shown.repoPath && (
-            <div className="msn-context-group">
-              <span className="msn-context-label mono">Repo</span>
-              <span className="proj-chip mono" title={shown.repoPath}><FolderGit2 size={11} /> {shown.repoPath.split("/").filter(Boolean).pop()}</span>
-            </div>
-          )}
-          {shown.topologyName && (
-            <div className="msn-context-group">
-              <span className="msn-context-label mono">Topology</span>
-              <span className="proj-chip proj-chip-accent mono"><Workflow size={11} /> {shown.topologyName}</span>
-            </div>
-          )}
-          {(shown.memoryBadges || []).length > 0 && (
-            <div className="msn-context-group">
-              <span className="msn-context-label mono">Memory</span>
-              {(shown.memoryBadges || []).slice(0, 4).map((mb) => (
-                <span key={mb.scopeId} className="proj-chip mono">
-                  <Database size={10} /> {mb.label || mb.scopeId} · {mb.access}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="msn-detail-tabs" role="tablist" aria-label="Mission detail">
-          <button type="button" role="tab" id="msn-tab-overview" aria-controls="msn-tabpanel" aria-selected={feedTab === "overview"} className={"msn-detail-tab" + (feedTab === "overview" ? " on" : "")} onClick={() => setFeedTab("overview")} data-feed-tab="overview">
-            <LayoutDashboard size={14} strokeWidth={1.75} className="shrink-0" /> Overview
-          </button>
-          <button type="button" role="tab" id="msn-tab-artifacts" aria-controls="msn-tabpanel" aria-selected={feedTab === "artifacts"} className={"msn-detail-tab" + (feedTab === "artifacts" ? " on" : "")} onClick={() => setFeedTab("artifacts")} data-feed-tab="artifacts">
-            <GitPullRequest size={14} strokeWidth={1.75} className="shrink-0" /> Artifacts
-            <span className="msn-detail-tab-count mono">{((shown.prUrl ? 1 : 0) + (shown.workers || []).filter((w) => w.branch).length)}</span>
-          </button>
-          <button type="button" role="tab" id="msn-tab-feed" aria-controls="msn-tabpanel" aria-selected={feedTab === "feed"} className={"msn-detail-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
-            <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Feed
-            <span className="msn-detail-tab-count mono" data-feed-count="1">{(shown.decisions || []).length}</span>
-          </button>
-          <button type="button" role="tab" id="msn-tab-blackboard" aria-controls="msn-tabpanel" aria-selected={feedTab === "blackboard"} className={"msn-detail-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
-            <ClipboardList size={14} strokeWidth={1.75} className="shrink-0" /> Blackboard
-            <span className="msn-detail-tab-count mono" data-blackboard-count="1">{blackboardCount(shown.blackboard)}</span>
-          </button>
-          <button type="button" role="tab" id="msn-tab-telemetry" aria-controls="msn-tabpanel" aria-selected={feedTab === "telemetry"} className={"msn-detail-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => setFeedTab("telemetry")} data-feed-tab="telemetry">
-            <BarChart3 size={14} strokeWidth={1.75} className="shrink-0" /> Telemetry
-          </button>
-        </div>
-
-        <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
-          {feedTab === "overview" ? (
-            <div className="space-y-3">
-              <MissionTopologyMap key={shown.id} mission={shown} state={state} onSelectWorker={(w) => setSelectedWorker(w)} />
-              <HubSpokeGraph
-                mission={shown}
-                selectedWorkerId={liveSelectedWorker?.id || null}
-                onSelectWorker={(w) => setSelectedWorker(w)}
-                onNudge={doNudge}
-                onAction={doAction}
-                busy={busy}
-              />
-              <WorkGrid
-                mission={shown}
-                state={state}
-                onSelectWorker={(w) => setSelectedWorker(w)}
-                compact
-              />
-            </div>
-          ) : feedTab === "artifacts" ? (
-            <MissionArtifactsPanel mission={shown} state={state} />
-          ) : feedTab === "blackboard" ? (
-            <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
-          ) : feedTab === "telemetry" ? (
-            <TelemetryPanel mission={shown} />
-          ) : (
-            <div className="msn-feed scroll-thin">
-              {(shown.decisions || []).length === 0 ? (
-                <div className="mono text-[11px] text-white/40 py-4 text-center">Waiting for first supervisor cycle…</div>
-              ) : [...(shown.decisions || [])].reverse().map((d, i) => (
-                <div key={i} className="msn-feed-item">
-                  <div className="flex items-center justify-between gap-2 mono text-[10px] text-white/50">
-                    <span className="text-accent font-semibold">Cycle {d.cycle} · {d.action}</span>
-                    <span>{d.at ? new Date(d.at).toLocaleTimeString("en-GB", { hour12: false }) : ""}</span>
-                  </div>
-                  <div className="text-[12px] text-white/85 mt-0.5">{cleanFeedText(d.summary)}</div>
-                  {d.reason && <div className="mono text-[10px] text-white/45 mt-0.5">{d.reason}</div>}
+            {/* Single Context Row (Projects, Repo, Topology, Memory — no duplicate badges above!) */}
+            <div className="msn-context-row" data-mission-context="1">
+              <div className="msn-context-group">
+                <span className="msn-context-label mono">Projects</span>
+                {(shown.projects || []).length > 0 ? (shown.projects || []).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onOpenProject?.(p.id)}
+                    className="proj-chip mono hover:border-accent/60 transition"
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
+                    {p.name}
+                  </button>
+                )) : <span className="mono text-[10px] text-white/35">Unassigned</span>}
+              </div>
+              {shown.repoPath && (
+                <div className="msn-context-group">
+                  <span className="msn-context-label mono">Repo</span>
+                  <span className="proj-chip mono" title={shown.repoPath}><FolderGit2 size={11} /> {shown.repoPath.split("/").filter(Boolean).pop()}</span>
                 </div>
-              ))}
+              )}
+              {shown.topologyName && (
+                <div className="msn-context-group">
+                  <span className="msn-context-label mono">Topology</span>
+                  <span className="proj-chip proj-chip-accent mono"><Workflow size={11} /> {shown.topologyName}</span>
+                </div>
+              )}
+              {(shown.memoryBadges || []).length > 0 && (
+                <div className="msn-context-group">
+                  <span className="msn-context-label mono">Memory</span>
+                  {(shown.memoryBadges || []).slice(0, 4).map((mb) => (
+                    <span key={mb.scopeId} className="proj-chip mono">
+                      <Database size={10} /> {mb.label || mb.scopeId} · {mb.access}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      </Panel>
+
+            <div className="msn-detail-tabs" role="tablist" aria-label="Mission detail">
+              <button type="button" role="tab" id="msn-tab-overview" aria-controls="msn-tabpanel" aria-selected={feedTab === "overview"} className={"msn-detail-tab" + (feedTab === "overview" ? " on" : "")} onClick={() => switchTab("overview")} data-feed-tab="overview">
+                <LayoutDashboard size={14} strokeWidth={1.75} className="shrink-0" /> Overview
+              </button>
+              <button type="button" role="tab" id="msn-tab-artifacts" aria-controls="msn-tabpanel" aria-selected={feedTab === "artifacts"} className={"msn-detail-tab" + (feedTab === "artifacts" ? " on" : "")} onClick={() => switchTab("artifacts")} data-feed-tab="artifacts">
+                <GitPullRequest size={14} strokeWidth={1.75} className="shrink-0" /> Artifacts
+                <span className="msn-detail-tab-count mono">{((shown.prUrl ? 1 : 0) + (shown.workers || []).filter((w) => w.branch).length)}</span>
+              </button>
+              <button type="button" role="tab" id="msn-tab-feed" aria-controls="msn-tabpanel" aria-selected={feedTab === "feed"} className={"msn-detail-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => switchTab("feed")} data-feed-tab="feed">
+                <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Feed
+                <span className="msn-detail-tab-count mono" data-feed-count="1">{(shown.decisions || []).length}</span>
+              </button>
+              <button type="button" role="tab" id="msn-tab-blackboard" aria-controls="msn-tabpanel" aria-selected={feedTab === "blackboard"} className={"msn-detail-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => switchTab("blackboard")} data-feed-tab="blackboard">
+                <ClipboardList size={14} strokeWidth={1.75} className="shrink-0" /> Blackboard
+                <span className="msn-detail-tab-count mono" data-blackboard-count="1">{blackboardCount(shown.blackboard)}</span>
+              </button>
+              <button type="button" role="tab" id="msn-tab-telemetry" aria-controls="msn-tabpanel" aria-selected={feedTab === "telemetry"} className={"msn-detail-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => switchTab("telemetry")} data-feed-tab="telemetry">
+                <BarChart3 size={14} strokeWidth={1.75} className="shrink-0" /> Telemetry
+              </button>
+            </div>
+
+            <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
+              {feedTab === "overview" ? (
+                <div className="space-y-3">
+                  <MissionTopologyMap key={shown.id} mission={shown} state={state} onSelectWorker={(w) => setSelectedWorker(w)} />
+                  <HubSpokeGraph
+                    mission={shown}
+                    selectedWorkerId={liveSelectedWorker?.id || null}
+                    onSelectWorker={(w) => setSelectedWorker(w)}
+                    onNudge={doNudge}
+                    onAction={doAction}
+                    busy={busy}
+                  />
+                </div>
+              ) : feedTab === "artifacts" ? (
+                <MissionArtifactsPanel mission={shown} state={state} />
+              ) : feedTab === "blackboard" ? (
+                <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
+              ) : feedTab === "telemetry" ? (
+                <TelemetryPanel mission={shown} />
+              ) : (
+                <div className="msn-feed scroll-thin">
+                  {(shown.decisions || []).length === 0 ? (
+                    <div className="mono text-[11px] text-white/40 py-4 text-center">Waiting for first supervisor cycle…</div>
+                  ) : [...(shown.decisions || [])].reverse().map((d, i) => (
+                    <div key={i} className="msn-feed-item">
+                      <div className="flex items-center justify-between gap-2 mono text-[10px] text-white/50">
+                        <span className="text-accent font-semibold">Cycle {d.cycle} · {d.action}</span>
+                        <span>{d.at ? new Date(d.at).toLocaleTimeString("en-GB", { hour12: false }) : ""}</span>
+                      </div>
+                      <div className="text-[12px] mt-0.5">{cleanFeedText(d.summary || d.action)}</div>
+                      {d.reason && <div className="mono text-[10px] text-white/45 mt-0.5">{d.reason}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Panel>
         </div>
       )}
 
-      {missions.length > 0 && (
-        <Panel className="msn-history-panel history-panel" data-run-history="missions">
-          <HistoryToolbar
-            title="Run History"
-            count={filteredMissions.length}
-            totalCount={missions.length}
-            filter={missionFilter}
-            onFilterChange={setMissionFilter}
-            filterAriaLabel="Filter missions by status"
-            filterAttr="mission"
-            finishedCount={finishedMissionsCount}
-            onClearFinished={clearFinished}
-            clearTooltip="Remove all completed, failed, and stopped missions"
-            clearDataAction="clear-finished-missions"
-          />
-          <div className="history-list scroll-thin" role="list" aria-label="Run History">
-            {filteredMissions.map((m) => {
-              const workerCount = Array.isArray(m.workers) ? m.workers.length : 0;
-              const startedTime = (m.startedAt || m.createdAt)
-                ? new Date(m.startedAt || m.createdAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
-                : "";
-              return (
-                <HistoryItem
-                  key={m.id}
-                  id={m.id}
-                  selected={shown?.id === m.id}
-                  onSelect={() => { setSelectedId(m.id); setSelectedWorker(null); }}
-                  status={m.status}
-                  title={m.title}
-                  tooltip={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status}
-                  meta={[
-                    startedTime,
-                    "C" + (m.cycle || 0) + "/" + (m.maxCycles || 0),
-                    workerCount + (workerCount === 1 ? " worker" : " workers"),
-                    m.topologyName || m.targetNodeId || null,
-                    m.costUsd != null ? fmtUsd(m.costUsd) : null,
-                  ]}
-                  dataAttr={{ "data-mission-history-item": m.id }}
-                  actions={
-                    <HistoryActions
-                      id={m.id}
-                      status={m.status}
-                      kind="mission"
-                      title={m.title}
-                      onRepeat={() => openClone(m)}
-                      onDelete={() => removeMission(m)}
-                    />
-                  }
-                />
-              );
-            })}
-            {filteredMissions.length === 0 && (
-              <div className="mono text-[11px] text-white/50 px-2 py-3 text-center">No missions match this filter.</div>
-            )}
-          </div>
-        </Panel>
-      )}
       {liveSelectedWorker && (
         <Drawer
           open
@@ -1834,7 +2099,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         <NewMissionModal
           agents={agents}
           initialTopologyId={presetTopologyId}
-          initialProjectIds={presetLaunch?.projectIds || []}
+          initialProjectIds={presetLaunch?.projectIds || (projectFilter && projectFilter !== "all" ? [projectFilter] : [])}
           initialRepoPath={presetLaunch?.repoPath || ""}
           initialProjectScopeId={presetLaunch?.projectScopeId || ""}
           initialMission={cloneSource}
@@ -1842,7 +2107,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
           onClose={() => { setNewOpen(false); setCloneSource(null); setPresetLaunch(null); }}
           onCreated={(m) => {
             setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);
-            setSelectedId(m.id);
+            selectMission(m.id);
           }}
         />
       )}

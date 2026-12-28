@@ -3518,6 +3518,31 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return { removed };
   }
 
+  function reassignProject(sourceId, targetId, { targetMemoryScopeId = null, sourceMemoryScopeId = null, matchedMissionIds = null } = {}) {
+    const all = load();
+    const matchSet = Array.isArray(matchedMissionIds) ? new Set(matchedMissionIds.map(String)) : null;
+    let moved = 0;
+    for (const m of all) {
+      const explicit = Array.isArray(m.projectIds) ? m.projectIds.map(String) : [];
+      const hasExplicit = explicit.includes(sourceId);
+      const isMatched = matchSet ? matchSet.has(m.id) : false;
+      const scopeMatch = Boolean(sourceMemoryScopeId && m.projectScopeId === sourceMemoryScopeId);
+      if (!hasExplicit && !isMatched && !scopeMatch) continue;
+
+      const nextIds = explicit.filter((id) => id !== sourceId);
+      if (!nextIds.includes(targetId)) nextIds.push(targetId);
+      m.projectIds = nextIds;
+
+      if (targetMemoryScopeId && (!m.projectScopeId || m.projectScopeId === sourceMemoryScopeId)) {
+        m.projectScopeId = targetMemoryScopeId;
+      }
+      moved++;
+      try { memory.sendAll?.({ type: "mission", mission: decorateMission(m) }); } catch {}
+    }
+    if (moved > 0) save();
+    return { moved };
+  }
+
   function listFileLocks(id) {
     const m = load().find((x) => x.id === id);
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
@@ -3571,6 +3596,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     resume,
     remove,
     clearFinished,
+    reassignProject,
     updateBlackboard,
     listFileLocks,
     acquireFileLock,
