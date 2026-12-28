@@ -988,6 +988,10 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   }, [launchRequest]);
 
   useEffect(() => {
+    if (initialMissionId) setSelectedId(initialMissionId);
+  }, [initialMissionId]);
+
+  useEffect(() => {
     const active = missions.filter((m) => ACTIVE_STATUS.has(m.status)).length;
     onActiveCountChange?.(active);
   }, [missions, onActiveCountChange]);

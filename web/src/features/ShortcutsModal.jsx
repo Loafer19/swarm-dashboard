@@ -2,8 +2,7 @@ import React from "react";
 import { Keyboard, X } from "lucide-react";
 import { Modal } from "../ui/index.js";
 
-const SHORTCUTS = [
-  { keys: ["1", "–", "7"], desc: "Switch top-level views (Cards → Nodes)" },
+const BASE_SHORTCUTS = [
   { keys: ["⌘K", "/", "Ctrl+K"], desc: "Open Command Palette" },
   { keys: ["n"], desc: "Create a New Task" },
   { keys: ["r"], desc: "Refresh dashboard state" },
@@ -11,7 +10,13 @@ const SHORTCUTS = [
   { keys: ["Esc"], desc: "Close active modal, drawer, or confirm state" },
 ];
 
-export default function ShortcutsModal({ onClose }) {
+export default function ShortcutsModal({ onClose, modes = [] }) {
+  const labels = modes.map((m) => m.label).filter(Boolean);
+  const order = labels.length ? labels.join(", ") : "Workspace, Missions, Playbooks, Nodes, Analytics";
+  const shortcuts = [
+    { keys: ["1", "–", String(Math.max(labels.length, 1))], desc: "Switch top-level views (" + order + ")" },
+    ...BASE_SHORTCUTS,
+  ];
   return (
     <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="Keyboard shortcuts" className="max-w-md p-0">
       <div className="p-4 space-y-3">
@@ -25,7 +30,7 @@ export default function ShortcutsModal({ onClose }) {
           </button>
         </div>
         <div className="shortcuts-grid">
-          {SHORTCUTS.map((s) => (
+          {shortcuts.map((s) => (
             <div key={s.desc} className="shortcuts-row">
               <span className="text-[12px] text-white/80">{s.desc}</span>
               <span className="flex items-center gap-1 shrink-0">
