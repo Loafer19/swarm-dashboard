@@ -17,6 +17,7 @@ import { createPlaybooks } from "./store/playbooks.js";
 import { createMissions } from "./store/missions.js";
 import { createMemoryScopes } from "./store/memory-scopes.js";
 import { createTopologies } from "./store/topologies.js";
+import { createProjects } from "./store/projects.js";
 import { authed } from "./routes/auth.js";
 import { createBudgetEnforcer } from "./store/budget-enforce.js";
 import { handleWorkerUpgrade, refreshHubInventory } from "./store/workers.js";
@@ -31,7 +32,9 @@ const playbooks = createPlaybooks({ memory, refresh: (b) => runtime.refresh(b) }
 runtime.setPlaybooks(playbooks);
 const memoryScopes = createMemoryScopes();
 const topologies = createTopologies();
-const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes });
+const projects = createProjects({ memoryScopes, topologies });
+const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, projects });
+projects.setMissions(missions);
 memoryScopes.setMissions(missions);
 runtime.setMissions(missions);
 runtime.setEnforcer(createBudgetEnforcer({ memory, demoStore, refresh: (b) => runtime.refresh(b) }));
@@ -41,7 +44,7 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "256kb" }));
-mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, topologies });
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, topologies, projects });
 
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));

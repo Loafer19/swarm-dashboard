@@ -459,6 +459,7 @@ function decorateMission(m) {
     lastSupervisorOutput: m.lastSupervisorOutput || "",
     topologyId: m.topologyId || null,
     projectScopeId: m.projectScopeId || null,
+    projectIds: Array.isArray(m.projectIds) ? m.projectIds.filter(Boolean).map(String) : [],
     topologyName: null,
     memoryBadges: [],
     blackboard: (() => { const bb = m.blackboard || emptyBlackboard(); return { ...emptyBlackboard(), ...bb, count: blackboardCount(bb) }; })(),
@@ -494,7 +495,9 @@ function decorateMission(m) {
   };
 }
 
-export function createMissions({ memory, refresh, topologies = null, memoryScopes = null }) {
+export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, projects = null }) {
+  let projectsRef = projects;
+  function setProjects(p) { projectsRef = p; }
   let missions = null;
   let timer = null;
 
@@ -571,6 +574,17 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const view = decorateMission(m);
     const topo = lookupTopology(m.topologyId);
     view.topologyName = topo?.name || null;
+    if (projectsRef) {
+      const inferred = projectsRef.inferProjectIdsForMission(m);
+      if (inferred.length) view.projectIds = inferred;
+      const projMap = new Map(projectsRef.list().map((p) => [p.id, p]));
+      view.projects = (view.projectIds || []).map((pid) => {
+        const p = projMap.get(pid);
+        return p ? { id: p.id, name: p.name, color: p.color } : { id: pid, name: pid, color: "#ff5500" };
+      });
+    } else {
+      view.projects = [];
+    }
     if (!topo) {
       view.memoryBadges = [];
     } else {
@@ -2524,7 +2538,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const agents = memory.state?.agents || [];
     const supAgent = matchAgent(agents, payload.supervisorAgentId, "architect|lead|supervisor|planner");
     const topologyId = payload.topologyId ? String(payload.topologyId).slice(0, 80) : null;
-    const projectScopeId = payload.projectScopeId ? String(payload.projectScopeId).slice(0, 80) : null;
+    const projectIds = Array.isArray(payload.projectIds) ? [...new Set(payload.projectIds.filter(Boolean).map((x) => String(x).slice(0, 80)))] : [];
+    let projectScopeId = payload.projectScopeId ? String(payload.projectScopeId).slice(0, 80) : null;
+    if (!projectScopeId && projectIds.length && projectsRef) {
+      try { projectScopeId = projectsRef.get(projectIds[0])?.memoryScopeId || null; } catch {}
+    }
     if (topologyId && topologies) {
       try { topologies.get(topologyId); }
       catch { const e = new Error("unknown topology"); e.status = 400; throw e; }
@@ -2547,6 +2565,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       workerAgentIds: Array.isArray(payload.workerAgentIds) ? payload.workerAgentIds.filter(Boolean).map(String) : [],
       topologyId,
       projectScopeId,
+      projectIds,
       budgetCapUsd: clamp(payload.budgetCapUsd, 0.1, 10000, 15),
       maxTokens: payload.maxTokens != null && payload.maxTokens !== "" && Number(payload.maxTokens) > 0 ? Math.round(clamp(payload.maxTokens, 1000, 1e9, 0)) : null,
       supervisorMode: normalizeSupervisorMode(payload.supervisorMode),
@@ -2981,6 +3000,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   return {
     boot,
+    setProjects,
     list,
     get,
     create,
