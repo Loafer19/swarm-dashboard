@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { api, clearFinishedPlaybookRuns, deletePlaybookRun } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryItem, HistoryToolbar, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import MissionsPanel from "../features/MissionsPanel.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
@@ -938,13 +938,8 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
 
-  const finishedRunsCount = useMemo(() => runs.filter((r) => !ACTIVE.has(r.status)).length, [runs]);
-  const filteredRuns = useMemo(() => runs.filter((r) => {
-    if (runFilter === "active") return ACTIVE.has(r.status);
-    if (runFilter === "done") return r.status === "done" || r.status === "succeeded";
-    if (runFilter === "failed") return ["failed", "rejected", "stopped", "cancelled", "budget_stopped"].includes(r.status);
-    return true;
-  }), [runs, runFilter]);
+  const finishedRunsCount = useMemo(() => countFinished(runs), [runs]);
+  const filteredRuns = useMemo(() => runs.filter((r) => matchesHistoryFilter(r.status, runFilter)), [runs, runFilter]);
 
   return (
     <div className="pb-view scroll-thin" data-view="playbooks">
@@ -1013,9 +1008,9 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             </Panel>
           )}
 
-          <Panel className="pb-history">
+          <Panel className="pb-history history-panel" data-run-history="dag">
             <HistoryToolbar
-              title="Recent Runs"
+              title="Run History"
               count={filteredRuns.length}
               totalCount={runs.length}
               filter={runFilter}
@@ -1027,9 +1022,8 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
               clearTooltip="Remove all completed, failed, and stopped runs"
               clearDataAction="clear-finished-runs"
             />
-            <div className="history-list scroll-thin">
+            <div className="history-list scroll-thin" role="list" aria-label="Run History">
               {filteredRuns.map((r) => {
-                const isActive = ACTIVE.has(r.status);
                 const startedTime = r.startedAt
                   ? new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
                   : "";
@@ -1055,33 +1049,23 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
                     tooltip={r.playbookName + (r.task ? " · " + r.task : "") + " (" + r.status + ")"}
                     meta={[
                       startedTime,
-                      stepCount ? stepCount + " steps" : null,
+                      stepCount ? stepCount + (stepCount === 1 ? " step" : " steps") : null,
                       fmtSecs(r.elapsedSec),
                       fmtTokens(r.tokens) + " tok",
                       fmtUsd(r.costUsd),
                     ]}
                     bar={stepBar}
-                    copyId={r.id}
-                    copyLabel="Copy run ID"
                     dataAttr={{ "data-history-item": r.id }}
                     buttonDataAttr={{ "data-history": r.id }}
                     actions={
-                      <>
-                        <Hint content="Re-run with same playbook & task" side="top">
-                          <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); rerun(r); }} aria-label={"Re-run " + r.playbookName} data-action="rerun-playbook">
-                            <RotateCcw size={14} strokeWidth={1.75} />
-                          </Button>
-                        </Hint>
-                        {!isActive && (
-                          <ConfirmDeleteButton
-                            iconOnly
-                            tooltip="Delete run"
-                            ariaLabel={"Delete run " + r.id}
-                            dataAction="delete-run"
-                            onConfirm={() => removeRun(r)}
-                          />
-                        )}
-                      </>
+                      <HistoryActions
+                        id={r.id}
+                        status={r.status}
+                        kind="run"
+                        title={r.playbookName}
+                        onRepeat={() => rerun(r)}
+                        onDelete={() => removeRun(r)}
+                      />
                     }
                   />
                 );

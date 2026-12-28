@@ -1,4 +1,6 @@
 import React from "react";
+import { CopyPlus, History, RotateCcw } from "lucide-react";
+import { Button } from "./Button.jsx";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton.jsx";
 import { CopyButton } from "./CopyButton.jsx";
 import { Hint } from "./Tooltip.jsx";
@@ -15,33 +17,75 @@ const STATUS_TONE = {
   starting: "running",
   queued: "running",
   waiting_approval: "warn",
+  waiting_gate: "warn",
+  waiting_human: "warn",
   escalated: "warn",
   paused: "warn",
+  timed_out: "warn",
   done: "idle",
   completed: "idle",
   succeeded: "idle",
   failed: "error",
   error: "error",
+  rejected: "error",
+  budget_stopped: "error",
   stopped: "muted",
   cancelled: "muted",
 };
 
-const ACTIVE_SET = new Set(["running", "starting", "queued", "waiting_approval", "escalated"]);
+/**
+ * Statuses that still occupy the orchestrator. Anything else is finished
+ * (done / completed / succeeded / failed / error / rejected / stopped /
+ * cancelled / budget_stopped / timed_out / …) and may be deleted.
+ * Mirrors the server guards: playbook runs {running, waiting_approval, waiting_gate},
+ * missions {running, waiting_human}.
+ */
+export const HISTORY_ACTIVE_STATUSES = new Set([
+  "running",
+  "starting",
+  "queued",
+  "pending",
+  "waiting_approval",
+  "waiting_gate",
+  "waiting_human",
+]);
+
+export function isHistoryActive(status) {
+  return HISTORY_ACTIVE_STATUSES.has(String(status || "").toLowerCase());
+}
+
+/** Bucket used by the All | Active | Done | Failed filter, identical for runs and missions. */
+export function historyBucket(status) {
+  if (isHistoryActive(status)) return "active";
+  const s = String(status || "").toLowerCase();
+  if (s === "done" || s === "completed" || s === "succeeded" || s === "success") return "done";
+  return "failed";
+}
+
+export function matchesHistoryFilter(status, filter) {
+  if (!filter || filter === "all") return true;
+  return historyBucket(status) === filter;
+}
+
+export function countFinished(items) {
+  return (items || []).filter((x) => !isHistoryActive(x.status)).length;
+}
 
 /**
- * Unified toolbar for Past Runs / History in both DAG Pipelines and Supervisor Missions.
+ * Unified toolbar for Run History in both DAG Pipelines and Supervisor Missions.
+ * Title is always "Run History" (rendered uppercase by CSS) with the same icon and count pill.
  */
 export function HistoryToolbar({
-  title,
+  title = "Run History",
   count = 0,
   totalCount = 0,
   filter = "all",
   onFilterChange,
-  filterAriaLabel = "Filter history by status",
+  filterAriaLabel = "Filter run history by status",
   filterAttr = "run", // "run" -> data-run-filter, "mission" -> data-mission-filter
   finishedCount = 0,
   onClearFinished,
-  clearTooltip = "Remove all completed, failed, and stopped items",
+  clearTooltip = "Remove all finished, failed, and stopped items",
   clearDataAction = "clear-finished",
   extraRight = null,
 }) {
@@ -49,6 +93,7 @@ export function HistoryToolbar({
   return (
     <div className="history-toolbar" data-history-toolbar="1">
       <div className="history-heading">
+        <History size={14} strokeWidth={1.75} className="history-heading-icon shrink-0" aria-hidden="true" />
         <span className="history-heading-label mono">{title}</span>
         <span className="history-count-badge mono">{countText}</span>
       </div>
@@ -73,7 +118,9 @@ export function HistoryToolbar({
         </div>
         {finishedCount > 0 && onClearFinished && (
           <ConfirmDeleteButton
+            className="history-clear-btn"
             label={"Clear finished (" + finishedCount + ")"}
+            confirmLabel={"Confirm (" + finishedCount + ")?"}
             tooltip={clearTooltip}
             dataAction={clearDataAction}
             onConfirm={onClearFinished}
@@ -82,6 +129,55 @@ export function HistoryToolbar({
         {extraRight}
       </div>
     </div>
+  );
+}
+
+/**
+ * Identical row actions for DAG runs and Supervisor missions, always in this order:
+ *   1. Copy ID   2. Re-run (DAG) / Clone (Mission)   3. Delete (2-step)
+ * Delete is enabled for every non-active status; active items show it disabled with an explanation.
+ */
+export function HistoryActions({
+  id,
+  status,
+  kind = "run", // "run" | "mission"
+  title = "",
+  onRepeat,
+  onDelete,
+}) {
+  const active = isHistoryActive(status);
+  const isMission = kind === "mission";
+  const RepeatIcon = isMission ? CopyPlus : RotateCcw;
+  const repeatTip = isMission ? "Clone mission goal & settings into New Mission" : "Re-run with same playbook & task";
+  const noun = isMission ? "mission" : "run";
+  return (
+    <>
+      <CopyButton value={id} label={"Copy " + noun + " ID"} alwaysVisible size={14} />
+      {onRepeat && (
+        <Hint content={repeatTip} side="top">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="history-icon-btn"
+            onClick={(e) => { e.stopPropagation(); onRepeat(); }}
+            aria-label={(isMission ? "Clone " : "Re-run ") + (title || id)}
+            data-action={isMission ? "clone-mission-row" : "rerun-playbook"}
+          >
+            <RepeatIcon size={14} strokeWidth={1.75} className="shrink-0" />
+          </Button>
+        </Hint>
+      )}
+      {onDelete && (
+        <ConfirmDeleteButton
+          iconOnly
+          disabled={active}
+          tooltip={active ? "Active " + noun + "s can't be deleted — stop it first" : "Delete " + noun}
+          ariaLabel={active ? "Cannot delete active " + noun + " " + (title || id) : "Delete " + noun + " " + (title || id)}
+          dataAction={isMission ? "delete-mission-row" : "delete-run"}
+          onConfirm={onDelete}
+        />
+      )}
+    </>
   );
 }
 
@@ -106,7 +202,7 @@ export function HistoryItem({
   buttonDataAttr = {},
 }) {
   const tone = STATUS_TONE[status] || "muted";
-  const isActive = ACTIVE_SET.has(status);
+  const isActive = isHistoryActive(status);
   const fullTooltip = tooltip || [title, subtitle, statusLabel || status].filter(Boolean).join(" · ");
   const cleanMeta = (Array.isArray(meta) ? meta : [meta]).filter((v) => v != null && v !== "");
 
@@ -115,6 +211,7 @@ export function HistoryItem({
       className={"history-item hover-reveal-host copy-host" + (selected ? " is-selected" : "")}
       data-selected={selected ? "1" : "0"}
       data-history-tone={tone}
+      data-history-active={isActive ? "1" : "0"}
       {...dataAttr}
     >
       <button
@@ -151,8 +248,7 @@ export function HistoryItem({
         </div>
       </button>
       <div className="history-item-actions hover-reveal-actions">
-        {copyId && <CopyButton value={copyId} label={copyLabel} onHover={false} />}
-        {actions}
+        {actions || (copyId && <CopyButton value={copyId} label={copyLabel} alwaysVisible size={14} />)}
       </div>
     </div>
   );

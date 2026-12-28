@@ -5,7 +5,7 @@ import {
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryItem, HistoryToolbar, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
@@ -1016,13 +1016,8 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
     return () => clearInterval(t);
   }, [reload]);
 
-  const finishedMissionsCount = useMemo(() => missions.filter((m) => !ACTIVE_STATUS.has(m.status)).length, [missions]);
-  const filteredMissions = useMemo(() => missions.filter((m) => {
-    if (missionFilter === "active") return ACTIVE_STATUS.has(m.status);
-    if (missionFilter === "done") return m.status === "done" || m.status === "succeeded";
-    if (missionFilter === "failed") return ["failed", "stopped", "cancelled", "budget_stopped"].includes(m.status);
-    return true;
-  }), [missions, missionFilter]);
+  const finishedMissionsCount = useMemo(() => countFinished(missions), [missions]);
+  const filteredMissions = useMemo(() => missions.filter((m) => matchesHistoryFilter(m.status, missionFilter)), [missions, missionFilter]);
 
   const removeMission = async (m) => {
     try {
@@ -1129,75 +1124,6 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
           </Button>
         </div>
       </div>
-
-      {missions.length > 0 && (
-        <Panel className="msn-history-panel">
-          <HistoryToolbar
-            title="Mission History"
-            count={filteredMissions.length}
-            totalCount={missions.length}
-            filter={missionFilter}
-            onFilterChange={setMissionFilter}
-            filterAriaLabel="Filter missions by status"
-            filterAttr="mission"
-            finishedCount={finishedMissionsCount}
-            onClearFinished={clearFinished}
-            clearTooltip="Remove all completed, failed, and stopped missions"
-            clearDataAction="clear-finished-missions"
-          />
-          <div className="history-list history-list-compact scroll-thin" role="list" aria-label="Missions history">
-            {filteredMissions.slice(0, 20).map((m) => {
-              const isActive = ACTIVE_STATUS.has(m.status);
-              const workerCount = Array.isArray(m.workers) ? m.workers.length : 0;
-              const startedTime = (m.startedAt || m.createdAt)
-                ? new Date(m.startedAt || m.createdAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
-                : "";
-              return (
-                <HistoryItem
-                  key={m.id}
-                  id={m.id}
-                  selected={shown?.id === m.id}
-                  onSelect={() => { setSelectedId(m.id); setSelectedWorker(null); }}
-                  status={m.status}
-                  title={m.title}
-                  tooltip={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status}
-                  meta={[
-                    startedTime,
-                    "C" + (m.cycle || 0) + "/" + (m.maxCycles || 0),
-                    workerCount + (workerCount === 1 ? " worker" : " workers"),
-                    m.topologyName || m.targetNodeId || null,
-                    m.costUsd != null ? fmtUsd(m.costUsd) : null,
-                  ]}
-                  copyId={m.id}
-                  copyLabel="Copy mission ID"
-                  dataAttr={{ "data-mission-history-item": m.id }}
-                  actions={
-                    <>
-                      <Hint content="Clone mission goal & settings into New Mission" side="top">
-                        <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); openClone(m); }} aria-label={"Clone " + m.title} data-action="clone-mission-row">
-                          <Copy size={14} strokeWidth={1.75} />
-                        </Button>
-                      </Hint>
-                      {!isActive && (
-                        <ConfirmDeleteButton
-                          iconOnly
-                          tooltip="Delete mission"
-                          ariaLabel={"Delete mission " + m.title}
-                          dataAction="delete-mission-row"
-                          onConfirm={() => removeMission(m)}
-                        />
-                      )}
-                    </>
-                  }
-                />
-              );
-            })}
-            {filteredMissions.length === 0 && (
-              <div className="mono text-[11px] text-white/50 px-2 py-3 text-center">No missions match this filter.</div>
-            )}
-          </div>
-        </Panel>
-      )}
 
       {!shown && initialLoading ? (
         <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">
@@ -1374,6 +1300,63 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </div>
       )}
 
+      {missions.length > 0 && (
+        <Panel className="msn-history-panel history-panel" data-run-history="missions">
+          <HistoryToolbar
+            title="Run History"
+            count={filteredMissions.length}
+            totalCount={missions.length}
+            filter={missionFilter}
+            onFilterChange={setMissionFilter}
+            filterAriaLabel="Filter missions by status"
+            filterAttr="mission"
+            finishedCount={finishedMissionsCount}
+            onClearFinished={clearFinished}
+            clearTooltip="Remove all completed, failed, and stopped missions"
+            clearDataAction="clear-finished-missions"
+          />
+          <div className="history-list scroll-thin" role="list" aria-label="Run History">
+            {filteredMissions.map((m) => {
+              const workerCount = Array.isArray(m.workers) ? m.workers.length : 0;
+              const startedTime = (m.startedAt || m.createdAt)
+                ? new Date(m.startedAt || m.createdAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
+                : "";
+              return (
+                <HistoryItem
+                  key={m.id}
+                  id={m.id}
+                  selected={shown?.id === m.id}
+                  onSelect={() => { setSelectedId(m.id); setSelectedWorker(null); }}
+                  status={m.status}
+                  title={m.title}
+                  tooltip={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status}
+                  meta={[
+                    startedTime,
+                    "C" + (m.cycle || 0) + "/" + (m.maxCycles || 0),
+                    workerCount + (workerCount === 1 ? " worker" : " workers"),
+                    m.topologyName || m.targetNodeId || null,
+                    m.costUsd != null ? fmtUsd(m.costUsd) : null,
+                  ]}
+                  dataAttr={{ "data-mission-history-item": m.id }}
+                  actions={
+                    <HistoryActions
+                      id={m.id}
+                      status={m.status}
+                      kind="mission"
+                      title={m.title}
+                      onRepeat={() => openClone(m)}
+                      onDelete={() => removeMission(m)}
+                    />
+                  }
+                />
+              );
+            })}
+            {filteredMissions.length === 0 && (
+              <div className="mono text-[11px] text-white/50 px-2 py-3 text-center">No missions match this filter.</div>
+            )}
+          </div>
+        </Panel>
+      )}
       {liveSelectedWorker && (
         <Drawer
           open

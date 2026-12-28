@@ -2908,7 +2908,8 @@ button.kpi-tile:hover {
 }
 
 /* Unified Run & Mission History Toolbar + Items */
-.msn-history-panel {
+.msn-history-panel,
+.history-panel {
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -2959,9 +2960,7 @@ button.kpi-tile:hover {
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
-}
-.history-list-compact {
-  max-height: 224px;
+  max-height: 320px;
   padding-right: 2px;
 }
 .history-item {
@@ -3097,11 +3096,35 @@ button.kpi-tile:hover {
   align-items: center;
   margin-left: 4px;
 }
+/* Run History: identical panel chrome, list scroll and row actions in DAG Pipelines and Supervisor Missions */
+.pb-history.history-panel {
+  padding: 12px 14px;
+  gap: 10px;
+}
+.history-heading-icon {
+  color: var(--text-muted);
+}
 .history-item-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
   flex-shrink: 0;
+  min-width: 88px;
+}
+.history-item-actions .history-icon-btn,
+.history-item-actions .confirm-del-icon,
+.history-item-actions .copy-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.history-item-actions .confirm-del-btn:disabled {
+  opacity: 0.35;
+}
+/* Secondary actions stay dim until hover/focus; the selected row always shows them clearly */
+.history-item.is-selected .hover-reveal-actions {
+  opacity: 1;
 }
 
 /* Burn rate chart hover tooltip */
@@ -3139,4 +3162,30 @@ button.kpi-tile:hover {
 [data-theme="anime"] .burn-chart-tooltip {
   background: var(--surface-1);
   border-color: var(--border-subtle);
+}
+
+/* Run History: "Clear finished (N)" is a real compact bordered button in both tabs */
+.history-toolbar .history-clear-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+.history-toolbar .history-clear-btn:hover:not(:disabled):not(.confirm-del-armed) {
+  color: var(--status-error);
+  background: color-mix(in srgb, var(--status-error) 12%, transparent);
+  border-color: color-mix(in srgb, var(--status-error) 45%, transparent);
+}
+.history-toolbar .history-clear-btn.confirm-del-armed {
+  color: #fff;
+  background: var(--status-error);
+  border-color: var(--status-error);
+  font-weight: 700;
+}
+.history-toolbar .history-clear-btn.confirm-del-armed:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
