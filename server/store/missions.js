@@ -1354,10 +1354,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // ---------- Worker dispatch across Paperclip / Local / Demo ----------
   function spawnWorker(m, spec) {
     const workers = m.workers || [];
-    if (workers.length >= m.maxWorkers) {
+    const activeWorkers = workers.filter((w) => w.status === "running" || w.status === "queued");
+    if (activeWorkers.length >= m.maxWorkers) {
       recordDecision(m, {
         action: "skip_spawn",
-        summary: "Worker cap (" + m.maxWorkers + ") reached; skipped " + (spec.title || "worker"),
+        summary: "Active worker cap (" + m.maxWorkers + ") reached; skipped " + (spec.title || "worker"),
         reason: "maxWorkers limit",
       });
       return null;
@@ -1674,6 +1675,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       cycle: m.cycle,
       maxCycles: m.maxCycles,
       maxWorkers: m.maxWorkers,
+      activeWorkers: (m.workers || []).filter((w) => w.status === "running" || w.status === "queued").length,
       workersSpawned: (m.workers || []).length,
       budgetCapUsd: m.budgetCapUsd,
       spentUsd: m.costUsd,
