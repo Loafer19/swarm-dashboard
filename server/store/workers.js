@@ -2,16 +2,22 @@
 // and is always online. Remotes register on /ws/worker. SWARM_WORKER_TOKEN is
 // compared here and is never copied into a node record, a response, or a log.
 import crypto from "node:crypto";
-import { detectClis, discoverRepos, hostFacts } from "./node-inventory.js";
+import { detectClis, discoverRepos, hostFacts, hostMetrics } from "./node-inventory.js";
+import { readJson, writeJson } from "./data-dir.js";
 
 export const HEARTBEAT_TIMEOUT_MS = 30000;
 export const DISCONNECT_GRACE_MS = 20000;
 const SWEEP_MS = 5000;
 const RESERVED_IDS = new Set(["local", "auto"]);
 
+const DRAIN_FILE = "worker-drains.json";
+
 const nodes = new Map();
 const inflight = new Map();
 const handlers = new Map();
+const repoWaiters = new Map();
+const diffWaiters = new Map();
+const drainSet = new Set();
 
 let hubInventory = { clis: [], repos: [], at: 0 };
 let refreshing = null;
@@ -35,6 +41,67 @@ function asMem(value, fallback) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return fallback;
   return Math.round(n * 10) / 10;
+}
+
+function asGb(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 10) / 10;
+}
+
+function asPercent(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(Math.max(0, Math.min(100, n)) * 10) / 10;
+}
+
+function normalizeLoadAvg(value) {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const nums = value.slice(0, 3).map((n) => Number(n));
+  if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  return nums.map((n) => Math.round(n * 100) / 100);
+}
+
+function loadDrains() {
+  const raw = readJson(DRAIN_FILE, []);
+  const ids = Array.isArray(raw) ? raw : (Array.isArray(raw?.ids) ? raw.ids : []);
+  drainSet.clear();
+  for (const id of ids) {
+    const clean = id === "local" ? "local" : sanitizeNodeId(id);
+    if (clean && clean !== "auto") drainSet.add(clean);
+  }
+}
+
+function saveDrains() {
+  try { writeJson(DRAIN_FILE, [...drainSet].sort()); }
+  catch { /* drain still applies in this process */ }
+}
+
+// True when auto-routing must skip this node. A targeted run uses the same
+// flag to reject with 409 worker_draining.
+export function skipDraining(nodeId) {
+  const id = nodeId === "local" ? "local" : sanitizeNodeId(nodeId);
+  if (!id || id === "auto") return false;
+  return drainSet.has(id);
+}
+
+function knownNode(id) {
+  if (id === "local") return true;
+  return nodes.has(id);
+}
+
+export function setNodeDraining(rawId, draining) {
+  const text = String(rawId || "").trim();
+  const id = text.toLowerCase() === "local" ? "local" : sanitizeNodeId(text);
+  if (!id || id === "auto" || !knownNode(id)) {
+    const e = new Error("worker node not found");
+    e.status = 404;
+    throw e;
+  }
+  if (draining) drainSet.add(id);
+  else drainSet.delete(id);
+  saveDrains();
+  return { id, draining: drainSet.has(id) };
 }
 
 export function sanitizeNodeId(value) {
@@ -121,8 +188,19 @@ function activeCount(nodeId, reported) {
   return Math.max(Number(reported) || 0, pending);
 }
 
+function metricFields(src) {
+  const metrics = src && typeof src === "object" ? src : {};
+  return {
+    cpuPercent: asPercent(metrics.cpuPercent),
+    loadAvg: normalizeLoadAvg(metrics.loadAvg),
+    memUsedGb: asGb(metrics.memUsedGb),
+    memTotalGb: asGb(metrics.memTotalGb),
+  };
+}
+
 function hubNode() {
   const facts = hostFacts();
+  const metrics = hostMetrics();
   return {
     id: "local",
     name: "Local (Hub)",
@@ -137,6 +215,11 @@ function hubNode() {
     maxSlots: localMaxSlots(),
     activeRuns: activeCount("local", 0),
     tags: ["builtin", "hub"],
+    cpuPercent: metrics.cpuPercent,
+    loadAvg: metrics.loadAvg,
+    memUsedGb: metrics.memUsedGb,
+    memTotalGb: metrics.memTotalGb,
+    draining: skipDraining("local"),
   };
 }
 
@@ -155,6 +238,11 @@ function publicRemote(node) {
     maxSlots: node.maxSlots,
     activeRuns: activeCount(node.id, node.reportedActiveRuns),
     tags: Array.isArray(node.tags) ? node.tags : [],
+    cpuPercent: node.cpuPercent ?? null,
+    loadAvg: node.loadAvg ?? null,
+    memUsedGb: node.memUsedGb ?? null,
+    memTotalGb: node.memTotalGb ?? null,
+    draining: skipDraining(node.id),
   };
 }
 
@@ -232,6 +320,7 @@ function fieldsFromNode(payload) {
     maxSlots: asInt(src.maxSlots, facts.cpus, 1, 256),
     reportedActiveRuns: asInt(src.activeRuns, 0, 0, 100000),
     tags: normalizeTags(src.tags),
+    ...metricFields(src),
   };
 }
 
@@ -267,17 +356,19 @@ export function sweepHeartbeats(now = Date.now()) {
 }
 
 // auto: local while it has a free slot, otherwise the online remote with the
-// most free slots. When every node is full, local still accepts the run — that
-// is the hub's existing at-capacity behavior. A specific unknown or offline id
-// returns { error: "node_offline" }.
+// most free slots. Draining nodes are skipped. When every non-draining node is
+// full, local still accepts the run unless local itself is draining. A specific
+// unknown or offline id returns { error: "node_offline" }. A specific draining
+// id, or auto with nowhere left to run, returns { error: "worker_draining" }.
 export function selectTarget(targetNode) {
   const raw = String(targetNode == null ? "" : targetNode).trim();
   const requested = raw === "" ? "auto" : sanitizeNodeId(raw);
   if (requested === "auto") {
     const local = hubNode();
-    if (local.activeRuns < local.maxSlots) return { mode: "local", nodeId: "local" };
+    if (!skipDraining("local") && local.activeRuns < local.maxSlots) return { mode: "local", nodeId: "local" };
     const ranked = [];
     for (const node of nodes.values()) {
+      if (skipDraining(node.id)) continue;
       if (node.status !== "online" || !node.socket || node.socket.readyState !== 1) continue;
       const view = publicRemote(node);
       const free = view.maxSlots - view.activeRuns;
@@ -285,13 +376,18 @@ export function selectTarget(targetNode) {
     }
     ranked.sort((a, b) => b.free - a.free || a.id.localeCompare(b.id));
     if (ranked.length) return { mode: "remote", nodeId: ranked[0].id };
+    if (!skipDraining("local")) return { mode: "local", nodeId: "local" };
+    return { error: "worker_draining" };
+  }
+  if (requested === "local") {
+    if (skipDraining("local")) return { error: "worker_draining" };
     return { mode: "local", nodeId: "local" };
   }
-  if (requested === "local") return { mode: "local", nodeId: "local" };
   const node = nodes.get(requested);
   if (!node || node.status !== "online" || !node.socket || node.socket.readyState !== 1) {
     return { error: "node_offline" };
   }
+  if (skipDraining(node.id)) return { error: "worker_draining" };
   return { mode: "remote", nodeId: node.id };
 }
 
@@ -347,6 +443,32 @@ function onRegister(ws, msg) {
   send(ws, { type: "register.ok", id });
 }
 
+function applyMetrics(node, msg) {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.cpuPercent != null) node.cpuPercent = asPercent(msg.cpuPercent);
+  if (msg.loadAvg != null) node.loadAvg = normalizeLoadAvg(msg.loadAvg);
+  if (msg.memUsedGb != null) node.memUsedGb = asGb(msg.memUsedGb);
+  if (msg.memTotalGb != null) node.memTotalGb = asGb(msg.memTotalGb);
+}
+
+function applyRepos(node, repos, at) {
+  if (repos == null) return;
+  const stamp = Number(at);
+  const when = Number.isFinite(stamp) ? stamp : Date.now();
+  if (node.reposAt && when < node.reposAt) return;
+  node.repos = normalizeRepos(repos);
+  node.reposAt = when;
+}
+
+function resolveRepoWaiters(nodeId, repos) {
+  const list = repoWaiters.get(nodeId);
+  if (!list) return;
+  repoWaiters.delete(nodeId);
+  for (const fn of list) {
+    try { fn(repos); } catch { /* the HTTP handler already timed out */ }
+  }
+}
+
 function onHeartbeat(ws, msg) {
   const node = findBySocket(ws);
   if (!node) return;
@@ -355,7 +477,25 @@ function onHeartbeat(ws, msg) {
   if (msg.activeRuns != null) node.reportedActiveRuns = asInt(msg.activeRuns, node.reportedActiveRuns || 0, 0, 100000);
   if (msg.maxSlots != null) node.maxSlots = asInt(msg.maxSlots, node.maxSlots, 1, 256);
   if (msg.clis != null) node.clis = normalizeClis(msg.clis);
-  if (msg.repos != null) node.repos = normalizeRepos(msg.repos);
+  applyRepos(node, msg.repos, msg.reposAt);
+  applyMetrics(node, msg);
+}
+
+function onRepos(ws, msg) {
+  const node = findBySocket(ws);
+  if (!node) return;
+  applyRepos(node, msg.repos, msg.reposAt);
+  resolveRepoWaiters(node.id, node.repos);
+}
+
+function onDiffResult(msg) {
+  const runId = msg.runId ? String(msg.runId) : "";
+  if (!runId) return;
+  const list = diffWaiters.get(runId);
+  if (!list) return;
+  for (const fn of [...list]) {
+    try { fn(msg); } catch { /* the caller already moved on */ }
+  }
 }
 
 function onRunMessage(msg) {
@@ -380,6 +520,8 @@ export function acceptWorkerConnection(ws) {
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "register") onRegister(ws, msg);
     else if (msg.type === "heartbeat") onHeartbeat(ws, msg);
+    else if (msg.type === "repos") onRepos(ws, msg);
+    else if (msg.type === "run.diff.result") onDiffResult(msg);
     else if (msg.type === "run.started" || msg.type === "run.log" || msg.type === "run.usage" || msg.type === "run.done") onRunMessage(msg);
   });
   ws.on("close", () => {
@@ -481,13 +623,99 @@ export function removeNode(rawId) {
   clearDisconnectTimer(node);
   nodes.delete(id);
   inflight.delete(id);
+  if (drainSet.delete(id)) saveDrains();
   return { id };
+}
+
+function nodeIdOf(rawId) {
+  const text = String(rawId || "").trim();
+  if (!text) return "";
+  if (text.toLowerCase() === "local") return "local";
+  return sanitizeNodeId(text);
+}
+
+export function refreshNodeRepos(rawId) {
+  const id = nodeIdOf(rawId);
+  if (!id || id === "auto" || !knownNode(id)) {
+    const e = new Error("worker node not found");
+    e.status = 404;
+    throw e;
+  }
+  if (id === "local") {
+    return refreshHubInventory(true).then((inv) => ({ id, repos: normalizeRepos(inv?.repos) }));
+  }
+  const node = nodes.get(id);
+  if (!node?.socket || node.socket.readyState !== 1) {
+    const e = new Error("node_offline");
+    e.status = 409;
+    throw e;
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (err, repos) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const list = repoWaiters.get(id);
+      if (list) {
+        const idx = list.indexOf(onReposMsg);
+        if (idx >= 0) list.splice(idx, 1);
+        if (!list.length) repoWaiters.delete(id);
+      }
+      if (err) reject(err);
+      else resolve({ id, repos: Array.isArray(repos) ? repos : [] });
+    };
+    const onReposMsg = (repos) => finish(null, repos);
+    const timer = setTimeout(() => {
+      const e = new Error("repos_refresh_timeout");
+      e.status = 504;
+      finish(e);
+    }, 8000);
+    const list = repoWaiters.get(id) || [];
+    list.push(onReposMsg);
+    repoWaiters.set(id, list);
+    if (!sendToNode(id, { type: "repos.refresh" })) {
+      const e = new Error("node_offline");
+      e.status = 409;
+      finish(e);
+    }
+  });
+}
+
+// Ask a connected worker for a live git diff of one run. Resolves null on timeout.
+export function askRunDiff(nodeId, runId, timeoutMs = 2500) {
+  const id = nodeId ? String(nodeId) : "";
+  const rid = runId ? String(runId) : "";
+  if (!id || !rid) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (msg) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const list = diffWaiters.get(rid);
+      if (list) {
+        const idx = list.indexOf(onMsg);
+        if (idx >= 0) list.splice(idx, 1);
+        if (!list.length) diffWaiters.delete(rid);
+      }
+      resolve(msg || null);
+    };
+    const onMsg = (msg) => finish(msg);
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    const list = diffWaiters.get(rid) || [];
+    list.push(onMsg);
+    diffWaiters.set(rid, list);
+    if (!sendToNode(id, { type: "run.diff", runId: rid })) finish(null);
+  });
 }
 
 export async function inventoryForList() {
   if (!hubInventory.at) await refreshHubInventory().catch(() => {});
   else refreshHubInventory().catch(() => {});
 }
+
+loadDrains();
 
 const sweepTimer = setInterval(() => sweepHeartbeats(), SWEEP_MS);
 sweepTimer.unref?.();

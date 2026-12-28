@@ -5,6 +5,7 @@ import { readJson, writeJson } from "./data-dir.js";
 import { describeNodeLinks, resolveAgentNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
+import { diffStatOf } from "./run-preview.js";
 import {
   pc, fetchLogs, PAPERCLIP_API_KEY,
   meaningfulLogText, runResultText, fetchPaperclipRunResult, fetchPaperclipIssueComments, agentCommentText,
@@ -421,12 +422,16 @@ function decorateMission(m) {
     branch: w.branch || null,
     worktreePath: w.worktreePath || null,
     prUrl: w.prUrl || extractPrUrl(w.output) || null,
-    diffSummary: w.diffSummary ? {
+    diffSummary: w.diffSummary && typeof w.diffSummary === "object" ? {
       changedFiles: Array.isArray(w.diffSummary.changedFiles) ? w.diffSummary.changedFiles.slice(0, 50) : [],
       insertions: Number(w.diffSummary.insertions || 0),
       deletions: Number(w.diffSummary.deletions || 0),
       branch: w.diffSummary.branch || w.branch || null,
+      diffStat: typeof w.diffSummary.diffStat === "string" ? w.diffSummary.diffStat.slice(0, 8000) : "",
     } : null,
+    diffStat: diffStatOf(w.diffSummary),
+    stdoutTail: "",
+    stderrTail: "",
     lockConflicts: Array.isArray(w.lockConflicts) ? w.lockConflicts.slice(-20) : [],
   }));
   return {
@@ -516,30 +521,77 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     try { return memoryScopes.get(id); } catch { return null; }
   }
 
-  function present(m) {
+  function liveRunPreviews(ids) {
+    const want = [...new Set((ids || []).filter(Boolean).map(String))];
+    if (!want.length) return new Map();
+    try {
+      const adapter = getActiveAdapter();
+      if (adapter && typeof adapter.getRunPreview === "function") return adapter.getRunPreview(want);
+    } catch { /* fall through to the last snapshot */ }
+    const map = new Map();
+    for (const run of memory.state?.runs || []) {
+      if (run?.id && want.includes(String(run.id))) map.set(String(run.id), run);
+    }
+    return map;
+  }
+
+  function overlayPreviews(view, previews) {
+    if (!view?.workers) return view;
+    view.workers = view.workers.map((w) => {
+      const run = w.runId && previews ? previews.get(String(w.runId)) : null;
+      if (!run) {
+        return {
+          ...w,
+          stdoutTail: w.stdoutTail || "",
+          stderrTail: w.stderrTail || "",
+          diffStat: w.diffStat || diffStatOf(w.diffSummary),
+        };
+      }
+      const diffSummary = w.diffSummary || (run.diffSummary && typeof run.diffSummary === "object" ? {
+        changedFiles: Array.isArray(run.diffSummary.changedFiles) ? run.diffSummary.changedFiles.slice(0, 50) : [],
+        insertions: Number(run.diffSummary.insertions || 0),
+        deletions: Number(run.diffSummary.deletions || 0),
+        branch: run.diffSummary.branch || run.branch || w.branch || null,
+        diffStat: typeof run.diffSummary.diffStat === "string" ? run.diffSummary.diffStat : "",
+      } : null);
+      return {
+        ...w,
+        branch: w.branch || run.branch || null,
+        prUrl: w.prUrl || run.prUrl || null,
+        stdoutTail: typeof run.stdoutTail === "string" ? run.stdoutTail : "",
+        stderrTail: typeof run.stderrTail === "string" ? run.stderrTail : "",
+        diffSummary,
+        diffStat: run.diffStat || diffStatOf(diffSummary),
+      };
+    });
+    return view;
+  }
+
+  function present(m, previews) {
     const view = decorateMission(m);
     const topo = lookupTopology(m.topologyId);
     view.topologyName = topo?.name || null;
     if (!topo) {
       view.memoryBadges = [];
-      return view;
-    }
-    const badges = new Map();
-    for (const node of topo.nodes || []) {
-      if (node.kind !== "agent") continue;
-      const described = describeNodeLinks(topo, node, { projectScopeId: m.projectScopeId, missionId: m.id });
-      for (const mem of described.memories) {
-        const prev = badges.get(mem.scopeId);
-        badges.set(mem.scopeId, {
-          scopeId: mem.scopeId,
-          scopeType: mem.scopeType,
-          label: mem.label,
-          access: prev?.access === "RW" || mem.access === "RW" ? "RW" : "R",
-        });
+    } else {
+      const badges = new Map();
+      for (const node of topo.nodes || []) {
+        if (node.kind !== "agent") continue;
+        const described = describeNodeLinks(topo, node, { projectScopeId: m.projectScopeId, missionId: m.id });
+        for (const mem of described.memories) {
+          const prev = badges.get(mem.scopeId);
+          badges.set(mem.scopeId, {
+            scopeId: mem.scopeId,
+            scopeType: mem.scopeType,
+            label: mem.label,
+            access: prev?.access === "RW" || mem.access === "RW" ? "RW" : "R",
+          });
+        }
       }
+      view.memoryBadges = [...badges.values()];
     }
-    view.memoryBadges = [...badges.values()];
-    return view;
+    const ids = (m.workers || []).map((w) => w.runId);
+    return overlayPreviews(view, previews || liveRunPreviews(ids));
   }
 
   function supervisorActor(m) {
@@ -2133,14 +2185,38 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       const cost = Number(r.costUsd ?? (r.costCents != null ? r.costCents / 100 : w.costUsd) ?? 0);
       const tokens = runActiveTokens(r);
       const outAt = r.lastOutputAt || null;
-      if (r.diffSummary) {
+      if (r.branch && r.branch !== w.branch) { w.branch = r.branch; changed = true; }
+      if (r.diffSummary && typeof r.diffSummary === "object") {
         w.diffSummary = r.diffSummary;
         if (Array.isArray(r.diffSummary.changedFiles) && r.diffSummary.changedFiles.length) {
           if (detectFileLockConflicts(m, w, r.diffSummary.changedFiles).length) changed = true;
         }
       }
-      const foundPr = extractPrUrl(r.result, w.output);
+      const foundPr = extractPrUrl(r.prUrl, r.result, r.stdoutTail, r.stderrTail, w.output);
       if (foundPr && foundPr !== w.prUrl) { w.prUrl = foundPr; m.prUrl = foundPr; changed = true; }
+      if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function" && RUN_ACTIVE.has(r.status)) {
+        const nowMs = Date.now();
+        if (!w._diffAt || nowMs - w._diffAt > 8000) {
+          w._diffAt = nowMs;
+          try {
+            const live = await adapter.getRunDiff(w.runId);
+            if (live?.diffSummary && typeof live.diffSummary === "object") {
+              const prevStat = diffStatOf(w.diffSummary);
+              w.diffSummary = live.diffSummary;
+              if (diffStatOf(live.diffSummary) !== prevStat) changed = true;
+              if (Array.isArray(live.diffSummary.changedFiles) && live.diffSummary.changedFiles.length) {
+                if (detectFileLockConflicts(m, w, live.diffSummary.changedFiles).length) changed = true;
+              }
+            }
+            if (live?.branch && live.branch !== w.branch) { w.branch = live.branch; changed = true; }
+            if (live?.prUrl && live.prUrl !== w.prUrl) {
+              w.prUrl = live.prUrl;
+              if (!m.prUrl) m.prUrl = live.prUrl;
+              changed = true;
+            }
+          } catch { /* a live diff is optional while the run is still going */ }
+        }
+      }
       if (r.error) {
         const sig = String(r.error).trim().slice(0, 140);
         if (sig && sig === w._lastErrorSig) w._errorRepeatCount = (w._errorRepeatCount || 1) + 1;
@@ -2172,7 +2248,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.lastOutputLen = String(w.output || "").length;
         const donePr = extractPrUrl(w.output, r.result);
         if (donePr) { w.prUrl = donePr; m.prUrl = donePr; }
-        if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function" && !w.diffSummary) {
+        if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function") {
           try {
             const diffRes = await adapter.getRunDiff(w.runId);
             if (diffRes?.diffSummary) {
@@ -2181,6 +2257,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
                 detectFileLockConflicts(m, w, diffRes.diffSummary.changedFiles);
               }
             }
+            if (diffRes?.branch) w.branch = diffRes.branch;
+            if (diffRes?.prUrl) { w.prUrl = diffRes.prUrl; m.prUrl = diffRes.prUrl; }
           } catch {}
         }
         if (w.issueId && m.adapterMode !== "demo") closeAdapterIssue(m.adapterMode, w.issueId, "done").catch(() => {});
@@ -2421,7 +2499,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   // ---------- Public API ----------
   function list() {
-    return load().map(present);
+    const all = load();
+    const ids = [];
+    for (const m of all) for (const w of m.workers || []) if (w.runId) ids.push(w.runId);
+    const previews = liveRunPreviews(ids);
+    return all.map((m) => present(m, previews));
   }
 
   function get(id) {
