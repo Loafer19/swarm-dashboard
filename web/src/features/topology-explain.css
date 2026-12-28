@@ -56,7 +56,7 @@
   color: var(--text-muted);
 }
 
-.tx-svg, .tx-live { 
+.tx-svg, .tx-live {
   --tx-control: color-mix(in srgb, var(--text-muted) 85%, var(--text));
 }
 .tx-svg { display: block; width: 100%; height: auto; overflow: visible; }
