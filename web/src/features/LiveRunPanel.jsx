@@ -170,6 +170,19 @@ function DiffView({ branch, prUrl, summary, stat }) {
   );
 }
 
+function normalizeLog(value) {
+  return String(value ?? "").replace(/\s+/g, " ").trim();
+}
+
+function duplicateWorkerOutput(output, stdout, stderr) {
+  const out = normalizeLog(output);
+  if (!out) return true;
+  return [stdout, stderr].some((log) => {
+    const text = normalizeLog(log);
+    return Boolean(text) && text.includes(out);
+  });
+}
+
 export default function LiveRunPanel({
   runId = null,
   status = "",
@@ -186,6 +199,7 @@ export default function LiveRunPanel({
   onPreview = null,
   onSteered = null,
   onSteerReady = null,
+  workerOutput = null,
 }) {
   const uid = useId();
   const logTabId = uid + "-log";
@@ -230,8 +244,9 @@ export default function LiveRunPanel({
   }, [open, active, canSteer, onSteerReady]);
 
   const fallback = tailsFromLogs(logs);
-  const stdout = pickStr(live?.stdoutTail, stdoutTail, fallback.stdoutTail);
   const stderr = pickStr(live?.stderrTail, stderrTail, fallback.stderrTail);
+  const recordedStdout = pickStr(live?.stdoutTail, stdoutTail, fallback.stdoutTail);
+  const stdout = !nonEmpty(recordedStdout) && !nonEmpty(stderr) && nonEmpty(workerOutput) ? workerOutput : recordedStdout;
   const summary = pickSummary(live?.diffSummary, diffSummary);
   const stat = readDiffStat({ diffStat: pickStr(live?.diffStat, diffStat), diffSummary: summary });
   const branchName = readBranch(pickStr(live?.branch, branch), summary);
@@ -257,7 +272,7 @@ export default function LiveRunPanel({
     }
   };
 
-  return (
+  const panel = (
     <section className="live-run" data-live-run="1" aria-label="Live log, diff, and steer">
       <details
         className="live-run-details"
@@ -324,5 +339,17 @@ export default function LiveRunPanel({
         </div>
       </details>
     </section>
+  );
+  if (workerOutput === null) return panel;
+  return (
+    <>
+      {panel}
+      {!duplicateWorkerOutput(workerOutput, stdout, stderr) && (
+        <div data-worker-output="1">
+          <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Worker Output</div>
+          <pre className="msn-worker-log scroll-thin mono text-[11px] whitespace-pre-wrap break-words">{workerOutput}</pre>
+        </div>
+      )}
+    </>
   );
 }

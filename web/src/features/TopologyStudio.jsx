@@ -3,6 +3,7 @@ import { Copy, Database, Plus, Rocket, Save, Trash2, UserRound } from "lucide-re
 import { Button, ConfirmDeleteButton, Input, Select } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import MemoryManager from "./MemoryManager.jsx";
+import { TopologyCards } from "./TopologyExplain.jsx";
 import {
   cloneTopology, createMemoryScope, createTopology, deleteMemoryScope, deleteTopology,
   listMemoryScopes, listTopologies, updateMemoryScope, updateTopology,
@@ -374,22 +375,8 @@ export default function TopologyStudio({ onLaunchMission }) {
 
   return (
     <div className="topo-studio" data-topology-studio="1">
-      <div className="topo-top">
-        <div className="topo-pills scroll-thin" role="tablist" aria-label="Topologies">
-          {topologies.map((topo) => (
-            <button
-              key={topo.id}
-              type="button"
-              role="tab"
-              aria-selected={draft?.id === topo.id}
-              className={"topo-pill" + (draft?.id === topo.id ? " on" : "")}
-              onClick={() => requestSelect(topo)}
-              data-topology={topo.id}
-            >
-              {topo.name}
-            </button>
-          ))}
-        </div>
+      <div className="topo-top topo-top-actions">
+        <div className="tx-studio-intro">Select a topology to inspect or edit its agents and memory access.</div>
         <div className="topo-actions">
           <Button variant="ghost" onClick={clone} disabled={!draft || busy} data-action="clone-topology"><Copy size={13} /> Clone</Button>
           <Button variant="ghost" onClick={createNew} disabled={busy} data-action="new-topology"><Plus size={13} /> New</Button>
@@ -402,6 +389,8 @@ export default function TopologyStudio({ onLaunchMission }) {
           </Button>
         </div>
       </div>
+
+      <TopologyCards topologies={topologies} draft={draft} onSelect={requestSelect} />
 
       <div className="topo-body">
         <div className="topo-canvas-col">

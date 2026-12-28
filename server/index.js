@@ -21,7 +21,9 @@ import { createTopologies } from "./store/topologies.js";
 import { createProjects } from "./store/projects.js";
 import { authed } from "./routes/auth.js";
 import { createBudgetEnforcer } from "./store/budget-enforce.js";
-import { handleWorkerUpgrade, refreshHubInventory } from "./store/workers.js";
+import { handleWorkerUpgrade, refreshHubInventory, listNodes, setNodeDraining } from "./store/workers.js";
+import { effectiveCompanyDailyBudget } from "./store/budgets.js";
+import { DAILY_BUDGET_USD } from "./config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -100,6 +102,9 @@ memory.telegram = createTelegram({
   exec: (action, arg) => control.executeExternal(action, arg),
   playbooks,
   missions,
+  projects,
+  nodes: { list: listNodes, setDraining: setNodeDraining },
+  budgets: { effective: () => effectiveCompanyDailyBudget(DAILY_BUDGET_USD) },
 });
 memory.telegram.start();
 

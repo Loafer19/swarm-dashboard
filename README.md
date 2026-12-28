@@ -13,24 +13,37 @@ Swarm Dashboard sits next to a Paperclip company (read-only Postgres + HTTP cont
 
 ## Screenshots
 
-| Cards + Attention inbox | 3D Swarm |
-| --- | --- |
-| ![Cards view with attention badge](docs/screenshots/cards.png) | ![3D Swarm view with labels](docs/screenshots/swarm-3d.png) |
+Screenshots use fictional demo data.
 
-| Run Timeline | Cost & Token Analytics |
+| Projects | Project detail |
 | --- | --- |
-| ![Timeline / Gantt swimlanes](docs/screenshots/timeline.png) | ![Cost and token analytics](docs/screenshots/analytics.png) |
+| ![Projects with repositories, missions, and environments](docs/screenshots/projects.png) | ![Project detail with missions, artifacts, and live environment health](docs/screenshots/project-detail.png) |
 
-| Command palette (⌘K / Ctrl+K) | 2D lightweight Swarm |
+| Missions | Mission overview |
 | --- | --- |
-| ![Command palette](docs/screenshots/command-palette.png) | ![2D SVG swarm graph](docs/screenshots/swarm-2d.png) |
+| ![Missions list with status and topology](docs/screenshots/missions.png) | ![Mission overview with a live topology map and handoffs](docs/screenshots/mission-overview.png) |
+
+| Playbooks & topologies | Nodes |
+| --- | --- |
+| ![Topology cards explaining when to use each preset or custom topology](docs/screenshots/topologies.png) | ![Hub and remote worker nodes with CPU, RAM, and repositories](docs/screenshots/nodes.png) |
+
+| Nodes › Agents | Analytics |
+| --- | --- |
+| ![Agent settings drawer in Nodes › Agents](docs/screenshots/agents-drawer.png) | ![Cost and token analytics](docs/screenshots/analytics.png) |
+
+### Themes
+
+Five themes are available: **OLED Pro**, **Cyberpunk**, **Anime**, **Paper Studio**, and **Graphite**. Below is a mission in **Paper Studio**.
+
+![Mission overview in the light Paper Studio theme](docs/screenshots/paper-studio.png)
 
 ## Features
 
 ### Orchestration & Swarm Runtime
+- **Projects** — group repositories, memory scopes, default topologies, and environments with live health checks. A mission can belong to several projects; linked PRs and branches appear in its **Artifacts** tab.
+- **Mission or DAG?** — a **Mission** is a goal-driven supervisor loop that spawns workers dynamically; a **DAG/playbook** runs fixed steps. A topology describes how agents coordinate and which memory they share.
 - **Local CLI Adapter** — run local coding agents (`grok`, `claude`, `codex`) in isolated `git worktree` branches per run, with live console streaming, pause/steer/retry, and an inline Worktree diff viewer (`/api/local/runs/:id/diff`).
 - **Swarm DAG & Dynamic Fan-Out Playbooks** — multi-step DAG pipelines with dynamic worker fan-out: recipe cards show compact pipeline chips (`1. Planner → up to ×6 → 2. Reviewer & QA`), while the run/builder view renders a clean stacked-deck pool node showing `up to ×N` before launch and live `×N` worker counts once running.
-![DAG Playbooks with recipe cards and run breakdown](docs/screenshots/playbooks.png)
 
 - **Supervisor Missions & Watchdog** — active `observe → decide → act` orchestrator loop across Paperclip, Local CLI, and Demo adapters:
   - Dynamic worker spawning, Coder ↔ Reviewer loops, human nudges, and **Autonomy Policies** (`Co-pilot`, `Guardrailed`, `Full Auto`).
@@ -42,7 +55,6 @@ Swarm Dashboard sits next to a Paperclip company (read-only Postgres + HTTP cont
   - **Shared Blackboard** — mission-scoped `decisions`, `contracts`, `lockedFiles`, and `findings` injected into prompts and editable live, with one-click **Promote → Project**.
   - **Integration & Merge-Conflict Gate** — non-destructive dry-run merge check (`git merge-tree --write-tree` / temp detached worktree) across worker branches before completion; blocks `complete` on conflicts and surfaces exact conflicting file paths.
   - **Cost & Cycle Telemetry + Timeline Scrubber** — per-cycle token/cost/duration bars, per-worker breakdown table, and an interactive `Cycle 1 .. N` slider to inspect decisions and cumulative spend at any point in a mission.
-![Supervisor Mission with Integration Gate and Telemetry tab](docs/screenshots/missions-telemetry.png)
 
 - **Topology & Memory Studio** — visual SVG graph builder where agents and memory layers are first-class nodes:
   - **4 built-in presets**: *Hub & Spoke*, *Hierarchy (Tree)*, *Mesh / Pair*, and *Pipeline + Memory Bus* (clone & customize).
@@ -51,15 +63,13 @@ Swarm Dashboard sits next to a Paperclip company (read-only Postgres + HTTP cont
   - **Hierarchy Sub-Missions**: delegate domain branches via `spawn_sub_mission` with automatic rollup of summaries and Blackboard decisions back to the parent mission.
   - **Model-Tier Routing**: assign `reasoning` / `balanced` / `fast` tiers (plus optional model overrides) per agent node and propagate them to spawned workers.
 
-![Topology Studio, Mesh / Pair preset with memory R / RW edges](docs/screenshots/topology-studio.png)
-
 ### Control Room & Observability
-- **Cards** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.
+- **Nodes › Agents** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.
 - **Live console** — open an agent and stream that run: tool calls, step markers, warnings. Pause, follow, filter, and copy.
-- **Stop / Retry** — `POST /api/tasks/:id/stop` and `/retry` accept a run id, an issue id, or an identifier such as `ATL-12`. Stop cancels the heartbeat run. Retry wakes the agent. The same actions work from the inbox, the matrix, and Telegram.
+- **Stop / Retry** — `POST /api/tasks/:id/stop` and `/retry` accept a run id, an issue id, or an identifier such as `ATL-12`. Stop cancels the heartbeat run. Retry wakes the agent. The same actions work from the inbox, the Work grid, and Telegram.
 - **Budgets** — daily and monthly caps per agent, stored on the server. Bars warn at 80% and turn hot at 100%. Warnings land in the Attention inbox.
 - **Swarm graph** — 3D (Three.js) and 2D (SVG). Curved handoff arcs pulse from one agent to another. A heatmap paints load from active runs, queue depth, and recent burn. A 24-hour scrubber replays status and handoffs; LIVE jumps back to now.
-- **Live Matrix, Timeline & Analytics** — pipeline by status, multiplexed log, 1h / 6h / 24h Gantt swimlanes, burn rate, model mix, and per-agent cap editor.
+- **Live Work grid, Timeline & Analytics** — pipeline by status, multiplexed log, 1h / 6h / 24h Gantt swimlanes, burn rate, model mix, and per-agent cap editor.
 - **Telegram Control Panel** — rich HTML cards for status, agents, approvals, live playbook/mission updates, escalations, evening digest, `/run`, `/missions`, `/mute`, and reply-to-steer/nudge directly from Telegram.
 - **Command palette & Attention inbox** — `⌘K` / `Ctrl+K` navigation plus a unified inbox for approvals, failed/stuck runs, mission escalations, and budget warnings.
 - **Optional password** — `DASHBOARD_PASSWORD` locks the UI, API, and WebSocket. The Telegram webhook stays open and checks its own secret header.
