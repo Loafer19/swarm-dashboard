@@ -107,6 +107,25 @@ memory.telegram = createTelegram({
   budgets: { effective: () => effectiveCompanyDailyBudget(DAILY_BUDGET_USD) },
 });
 memory.telegram.start();
+// Retro proposals from Memory v1 appear in the Telegram Approvals screen.
+if (memory.telegram.registerApprovalSource && memory.telegram.sourceButton) {
+  const sb = memory.telegram.sourceButton;
+  memory.telegram.registerApprovalSource({
+    id: "retro",
+    label: "Retro proposals",
+    list: () => memoryRetro.list({ status: "pending" }).map((p) => ({
+      id: p.id,
+      title: p.op + " · " + (p.targetScopeName || p.targetScopeId) + (p.key ? " · " + p.key : ""),
+      detail: p.text,
+    })),
+    actions: (it) => [sb("retro", "a", "✅ Apply", it.id), sb("retro", "r", "❌ Reject", it.id)],
+    onAction: (action, id) => {
+      if (action === "a") { memoryRetro.approve(id, { actor: "telegram" }); return "Applied"; }
+      if (action === "r") { memoryRetro.reject(id, { actor: "telegram" }); return "Rejected"; }
+      return null;
+    },
+  });
+}
 
 server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", adapter=" + getActiveAdapter().id + ", workers=" + Boolean(process.env.SWARM_WORKER_TOKEN) + ")"));
 refreshHubInventory().catch(() => {});
