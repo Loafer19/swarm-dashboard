@@ -5,6 +5,7 @@ import {
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import WorkGrid from "./WorkGrid.jsx";
 import LiveRunPanel from "./LiveRunPanel.jsx";
+import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
@@ -275,6 +276,8 @@ function NewMissionModal({ agents, initialTopologyId = "", initialProjectIds = [
           </div>
           <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
         </div>
+
+        <MissionModeHint />
 
         <div className="msn-presets" role="group" aria-label="Mission presets" data-mission-presets="1">
           <span className="mono text-[10px] uppercase tracking-wider text-white/45 mr-1">Presets</span>
@@ -1291,7 +1294,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       <div className="msn-toolbar">
         <div className="min-w-0">
           <div className="text-[13px] font-semibold">Supervisor Orchestrator Missions</div>
-          <div className="mono text-[11px] text-white/50">Active observe → decide → act loop: dynamic worker spawning, stuck steering, Coder↔Reviewer cycles &amp; Telegram escalations</div>
+          <MissionModeHint />
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
@@ -1491,6 +1494,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
           {feedTab === "overview" ? (
             <div className="space-y-3">
+              <MissionTopologyMap key={shown.id} mission={shown} state={state} onSelectWorker={(w) => setSelectedWorker(w)} />
               <HubSpokeGraph
                 mission={shown}
                 selectedWorkerId={liveSelectedWorker?.id || null}
@@ -1617,7 +1621,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 {liveSelectedWorker.error}
               </div>
             )}
-            <LiveRunPanel
+            <LiveRunPanel key={liveSelectedWorker.id}
               runId={liveSelectedWorker.runId || null}
               status={liveSelectedWorker.status || ""}
               stuck={liveSelectedWorker.status === "stuck"}
@@ -1629,13 +1633,8 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
               diffStat={liveSelectedWorker.diffStat || liveSelectedWorker.diffSummary?.diffStat || ""}
               steerIssueId={liveSelectedWorker.issueId || null}
               steerAgentId={liveSelectedWorker.agentId || null}
+              workerOutput={liveSelectedWorker.output || ""}
             />
-            <div>
-              <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Worker Output / Logs</div>
-              <pre className="msn-worker-log scroll-thin mono text-[11px] whitespace-pre-wrap break-words">
-                {liveSelectedWorker.output || "(no output yet)"}
-              </pre>
-            </div>
           </div>
         </Drawer>
       )}

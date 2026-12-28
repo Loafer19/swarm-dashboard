@@ -289,6 +289,49 @@ export function createLocalCliAdapter({ memory } = {}) {
     state.comments = state.comments && typeof state.comments === "object" ? state.comments : {};
     state.seq = { issue: 0, approval: 0, activity: 0, comment: 0, ...(state.seq || {}) };
     let changed = false;
+    const interruptedEvent = (run, createdAt = nowIso()) => {
+      const issue = run.issueId ? state.issues.find((i) => i && i.id === run.issueId) : null;
+      return {
+        id: "act-interrupted-" + run.id,
+        actorType: "system",
+        actorId: "local",
+        action: "run.interrupted",
+        entityType: "heartbeat_run",
+        entityId: run.id,
+        agentId: run.agentId || null,
+        runId: run.id,
+        details: {
+          reason: "interrupted by server restart",
+          issueId: run.issueId || null,
+          issue: run.issueIdentifier || issue?.identifier || null,
+          title: run.issueTitle || issue?.title || null,
+          projectId: run.projectId || issue?.projectId || null,
+        },
+        createdAt,
+      };
+    };
+
+    // Older versions wrote one unlinked event for all runs interrupted by a restart.
+    const migrated = [];
+    for (const event of state.activity) {
+      if (event?.id === "act-boot" && event.action === "run.interrupted" && !event.runId) {
+        const at = new Date(event.createdAt || 0).getTime();
+        const matches = state.runs.filter((run) => {
+          if (!run || run.error !== "interrupted by server restart" || !run.finishedAt) return false;
+          const delta = at - new Date(run.finishedAt).getTime();
+          return delta >= 0 && delta <= 2000;
+        });
+        if (matches.length) {
+          migrated.push(...matches.map((run) => interruptedEvent(run, event.createdAt)));
+          changed = true;
+          continue;
+        }
+      }
+      migrated.push(event);
+    }
+    state.activity = migrated;
+
+    const interrupted = [];
     for (const run of state.runs) {
       if (!run || !ACTIVE.has(run.status)) continue;
       run.status = "failed";
@@ -298,20 +341,11 @@ export function createLocalCliAdapter({ memory } = {}) {
       run.exitCode = run.exitCode == null ? null : run.exitCode;
       if (run.startedAt) run.elapsedMs = Math.max(0, new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime());
       changed = true;
+      interrupted.push(interruptedEvent(run));
     }
+    if (interrupted.length) state.activity.unshift(...interrupted);
     if (changed) {
-      state.activity.unshift({
-        id: "act-boot",
-        actorType: "system",
-        actorId: "local",
-        action: "run.interrupted",
-        entityType: "heartbeat_run",
-        entityId: null,
-        agentId: null,
-        runId: null,
-        details: { reason: "interrupted by server restart" },
-        createdAt: nowIso(),
-      });
+      if (state.activity.length > 120) state.activity.length = 120;
       flush();
     }
   }
