@@ -446,19 +446,44 @@ export function createLocalCliAdapter({ memory } = {}) {
 
   function noteUsage(run, obj) {
     if (!obj || typeof obj !== "object") return;
-    const usage = obj.usage || (obj.message && obj.message.usage);
+    const usage = obj.usage || obj.message?.usage || obj.delta?.usage || obj.stats?.usage || obj.result?.usage;
     if (usage && typeof usage === "object") {
-      const input = Number(usage.input_tokens ?? usage.inputTokens ?? 0);
-      const output = Number(usage.output_tokens ?? usage.outputTokens ?? 0);
+      const rawInput = Number(usage.input_tokens ?? usage.inputTokens ?? usage.prompt_tokens ?? usage.promptTokens ?? 0);
+      const output = Number(usage.output_tokens ?? usage.outputTokens ?? usage.completion_tokens ?? usage.completionTokens ?? 0);
       const cacheRead = Number(
         usage.cache_read_input_tokens ?? usage.cacheReadTokens ?? usage.cacheReadInputTokens
-        ?? usage.cached_input_tokens ?? usage.cachedInputTokens ?? 0
+        ?? usage.cached_input_tokens ?? usage.cachedInputTokens
+        ?? usage.prompt_tokens_details?.cached_tokens ?? 0
       );
       const cacheWrite = Number(usage.cache_creation_input_tokens ?? usage.cacheWriteTokens ?? 0);
       const cached = (Number.isFinite(cacheRead) ? cacheRead : 0) + (Number.isFinite(cacheWrite) ? cacheWrite : 0);
-      if (Number.isFinite(input) && input > (run.inputTokens || 0)) run.inputTokens = input;
-      if (Number.isFinite(output) && output > (run.outputTokens || 0)) run.outputTokens = output;
-      if (cached > (run.cachedInputTokens || 0)) run.cachedInputTokens = cached;
+      const input = Number.isFinite(rawInput) ? rawInput : 0;
+      const out = Number.isFinite(output) ? output : 0;
+
+      // Capture incremental per-turn usage so stopped/killed runs still preserve partial usage,
+      // while final cumulative "result" events take Math.max without double-counting.
+      const isCumulative = obj.type === "result" || obj.type === "session_summary" || obj.type === "done";
+      if (!isCumulative && (obj.message?.id || obj.turn_id || obj.step_id || obj.type === "assistant" || obj.type === "message_delta" || obj.type === "turn.completed")) {
+        if (!run._turnUsage) run._turnUsage = new Map();
+        const key = String(obj.message?.id || obj.turn_id || obj.step_id || ("seq_" + (run._turnUsage.size + 1)));
+        const prev = run._turnUsage.get(key) || { input: 0, output: 0, cached: 0 };
+        run._turnUsage.set(key, {
+          input: Math.max(prev.input, input),
+          output: Math.max(prev.output, out),
+          cached: Math.max(prev.cached, cached),
+        });
+        let sumIn = 0; let sumOut = 0; let sumCached = 0;
+        for (const t of run._turnUsage.values()) {
+          sumIn += t.input; sumOut += t.output; sumCached += t.cached;
+        }
+        if (sumIn > (run.inputTokens || 0)) run.inputTokens = sumIn;
+        if (sumOut > (run.outputTokens || 0)) run.outputTokens = sumOut;
+        if (sumCached > (run.cachedInputTokens || 0)) run.cachedInputTokens = sumCached;
+      } else {
+        if (input > (run.inputTokens || 0)) run.inputTokens = input;
+        if (out > (run.outputTokens || 0)) run.outputTokens = out;
+        if (cached > (run.cachedInputTokens || 0)) run.cachedInputTokens = cached;
+      }
     }
     const usd = obj.total_cost_usd ?? obj.totalCostUsd ?? usage?.total_cost_usd ?? usage?.cost_usd ?? usage?.costUsd;
     if (usd != null && Number.isFinite(Number(usd))) {
@@ -885,7 +910,9 @@ export function createLocalCliAdapter({ memory } = {}) {
       inputTokens: Math.round(run.inputTokens || 0),
       outputTokens: Math.round(run.outputTokens || 0),
       cachedInputTokens: Math.round(run.cachedInputTokens || 0),
-      tokens: Math.round((run.inputTokens || 0) + (run.cachedInputTokens || 0) + (run.outputTokens || 0)),
+      billableTokens: Math.round((run.inputTokens || 0) + (run.outputTokens || 0)),
+      tokens: Math.round((run.inputTokens || 0) + (run.outputTokens || 0)),
+      totalTokens: Math.round((run.inputTokens || 0) + (run.cachedInputTokens || 0) + (run.outputTokens || 0)),
       costCents: Math.round((run.costCents || 0) * 100) / 100,
       result: run.result || run._assistantText || null,
       model: run.model || null,

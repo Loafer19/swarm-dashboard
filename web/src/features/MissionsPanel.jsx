@@ -1,15 +1,48 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Check, Clock, Coins, Cpu, GitBranch, GitMerge, GitPullRequest, Hand, Mail, Play, Plus, RefreshCw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, BarChart3, Bot, Check, Clock, Coins, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, listMemoryScopes, listTopologies, promoteMemory, runMissionGate } from "../api.js";
+import { api, listMemoryScopes, listRepos, listTopologies, promoteMemory, runMissionGate } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
 const ACTIVE_STATUS = new Set(["running", "waiting_human"]);
+const RESUMABLE_STATUS = new Set(["stopped", "budget_stopped", "failed", "cancelled"]);
 const ACTIVE_WORKER_UI = new Set(["running", "starting", "queued", "pending", "in_progress"]);
+
+const MISSION_PRESETS = [
+  {
+    id: "feature_pr",
+    label: "Feature PR",
+    autonomyPolicy: "guardrailed",
+    maxWorkers: "5",
+    maxCycles: "10",
+    goalTemplate: "Implement <feature>, add focused verification tests, and open a clean PR against the base branch.",
+  },
+  {
+    id: "bugfix",
+    label: "Bugfix",
+    autonomyPolicy: "guardrailed",
+    maxWorkers: "3",
+    maxCycles: "6",
+    goalTemplate: "Reproduce and fix <bug>, verify no regressions, and open a minimal PR.",
+  },
+  {
+    id: "pr_review",
+    label: "PR Review",
+    autonomyPolicy: "co_pilot",
+    maxWorkers: "2",
+    maxCycles: "4",
+    goalTemplate: "Review PR #<number> for correctness, edge cases, security, and tests; report findings and fix blockers if requested.",
+  },
+];
+
+function prLabel(url) {
+  const m = String(url || "").match(/\/pull\/(\d+)/i);
+  return m ? "PR #" + m[1] : "Open PR";
+}
 
 const MISSION_STATUS_META = {
   running: { label: "RUNNING", variant: "running" },
@@ -60,8 +93,10 @@ function workerVisualStatus(s) {
 }
 
 function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigured = false, onClose, onCreated }) {
+  const [presetId, setPresetId] = useState("");
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
+  const [goalDirty, setGoalDirty] = useState(false);
   const [supervisorAgentId, setSupervisorAgentId] = useState(agents[0]?.id || "");
   const [maxWorkers, setMaxWorkers] = useState("5");
   const [maxCycles, setMaxCycles] = useState("8");
@@ -73,6 +108,11 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
   const [projectScopeId, setProjectScopeId] = useState("");
   const [topologies, setTopologies] = useState([]);
   const [projectScopes, setProjectScopes] = useState([]);
+  const [repos, setRepos] = useState([]);
+  const [repoChoice, setRepoChoice] = useState("");
+  const [customRepoPath, setCustomRepoPath] = useState("");
+  const [branchChoice, setBranchChoice] = useState("");
+  const [customBranch, setCustomBranch] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => { if (initialTopologyId) setTopologyId(initialTopologyId); }, [initialTopologyId]);
@@ -83,12 +123,65 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
       setProjectScopes(projects);
       setProjectScopeId((cur) => cur || projects.find((s) => s.id === "project-swarm-dashboard")?.id || projects[0]?.id || "");
     }).catch(() => {});
+    listRepos().then((r) => {
+      const list = r.repos || [];
+      setRepos(list);
+      if (list.length) {
+        setRepoChoice((cur) => cur || list[0].path);
+        setBranchChoice((cur) => cur || list[0].currentBranch || list[0].branches?.[0] || "main");
+      }
+    }).catch(() => {});
   }, []);
+
+  const selectedRepo = useMemo(() => repos.find((r) => r.path === repoChoice) || null, [repos, repoChoice]);
+
+  const handleRepoChange = (val) => {
+    setRepoChoice(val);
+    const found = repos.find((r) => r.path === val);
+    if (found) {
+      setBranchChoice(found.currentBranch || found.branches?.[0] || "main");
+    } else if (val === "__custom__") {
+      setBranchChoice("__custom__");
+    } else {
+      setBranchChoice("");
+    }
+  };
+
+  const applyPreset = (p) => {
+    setPresetId(p.id);
+    setAutonomyPolicy(p.autonomyPolicy);
+    setMaxWorkers(p.maxWorkers);
+    setMaxCycles(p.maxCycles);
+    const isExistingTemplate = !goal.trim() || MISSION_PRESETS.some((x) => x.goalTemplate === goal.trim());
+    if (!goalDirty || isExistingTemplate) {
+      setGoal(p.goalTemplate);
+      setGoalDirty(false);
+    }
+  };
 
   const agentOptions = useMemo(() => [
     { value: "", label: "Auto-select supervisor" },
     ...(agents || []).map((a) => ({ value: a.id, label: a.name + (a.role ? " · " + a.role : "") })),
   ], [agents]);
+
+  const repoOptions = useMemo(() => [
+    { value: "", label: "None / agent default" },
+    ...repos.map((r) => ({ value: r.path, label: r.name + (r.currentBranch ? " (" + r.currentBranch + ")" : "") })),
+    { value: "__custom__", label: "Custom path…" },
+  ], [repos]);
+
+  const branchOptions = useMemo(() => {
+    const list = selectedRepo?.branches || [];
+    return [
+      ...list.map((b) => ({ value: b, label: b })),
+      { value: "__custom__", label: "Custom branch…" },
+    ];
+  }, [selectedRepo]);
+
+  const resolvedRepoPath = repoChoice === "__custom__" ? customRepoPath.trim() : repoChoice;
+  const resolvedBaseRef = (repoChoice === "__custom__" || branchChoice === "__custom__")
+    ? customBranch.trim()
+    : branchChoice;
 
   const submit = async (e) => {
     e?.preventDefault();
@@ -109,6 +202,8 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
           autonomyPolicy,
           topologyId: topologyId || undefined,
           projectScopeId: projectScopeId || undefined,
+          repoPath: resolvedRepoPath || undefined,
+          baseRef: resolvedBaseRef || undefined,
         }),
       });
       onCreated(res.mission);
@@ -132,6 +227,21 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
           <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
         </div>
 
+        <div className="msn-presets" role="group" aria-label="Mission presets" data-mission-presets="1">
+          <span className="mono text-[10px] uppercase tracking-wider text-white/45 mr-1">Presets</span>
+          {MISSION_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={"msn-preset-chip mono" + (presetId === p.id ? " on" : "")}
+              data-preset={p.id}
+              onClick={() => applyPreset(p)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
         <label className="pb-field">
           <span>Title (optional)</span>
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship OAuth2 PKCE login flow" />
@@ -139,8 +249,38 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
 
         <label className="pb-field">
           <span>Mission Goal</span>
-          <Textarea rows={4} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Describe the outcome. The Supervisor will split work across parallel workers, steer stuck branches, run Coder↔Reviewer loops, and escalate before completion." required autoFocus />
+          <Textarea
+            rows={4}
+            value={goal}
+            onChange={(e) => { setGoal(e.target.value); setGoalDirty(true); }}
+            placeholder="Describe the outcome. The Supervisor will split work across parallel workers, steer stuck branches, run Coder↔Reviewer loops, and escalate before completion."
+            required
+            autoFocus
+          />
         </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label className="pb-field">
+            <span>Repository</span>
+            <Select ariaLabel="Repository" value={repoChoice} onValueChange={handleRepoChange} options={repoOptions} data-field="repo-picker" />
+            {repoChoice === "__custom__" && (
+              <Input className="mt-1.5" value={customRepoPath} onChange={(e) => setCustomRepoPath(e.target.value)} placeholder="/data/repos/my-repo" aria-label="Custom repository path" />
+            )}
+          </label>
+          <label className="pb-field">
+            <span>Base Branch (baseRef)</span>
+            {selectedRepo && branchChoice !== "__custom__" ? (
+              <Select ariaLabel="Base branch" value={branchChoice} onValueChange={setBranchChoice} options={branchOptions} data-field="branch-picker" />
+            ) : (
+              <Input
+                value={customBranch}
+                onChange={(e) => setCustomBranch(e.target.value)}
+                placeholder={selectedRepo?.currentBranch || "main"}
+                aria-label="Base branch"
+              />
+            )}
+          </label>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label className="pb-field">
@@ -152,8 +292,8 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
             <Input type="number" min="0.5" step="0.5" value={budgetCapUsd} onChange={(e) => setBudgetCapUsd(e.target.value)} />
           </label>
           <label className="pb-field">
-            <span>Token Budget (optional)</span>
-            <Input type="number" min="1000" step="10000" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} placeholder="e.g. 1500000 · empty = no cap" data-field="max-tokens" />
+            <span>Token Budget (uncached, optional)</span>
+            <Input type="number" min="1000" step="10000" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} placeholder="e.g. 500000 · excludes cache reads" data-field="max-tokens" />
           </label>
           <label className="pb-field">
             <span>Supervisor Mode</span>
@@ -337,7 +477,15 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
           <span><Coins size={11} strokeWidth={1.75} /> {fmtUsd(mission.costUsd)} / {fmtUsd(mission.budgetCapUsd)} ({spendPct}%)</span>
           <span><Clock size={11} strokeWidth={1.75} /> {fmtSecs(mission.elapsedSec)}</span>
           <span data-workers-live={workers.length}><Bot size={11} strokeWidth={1.75} /> {workers.length ? "×" + workers.length + " live · " : ""}{workers.length}/{mission.maxWorkers} workers</span>
-          <span>{fmtTokens(mission.tokens)} tok</span>
+          <span data-mission-tokens="1">
+            {fmtTokens(mission.tokens)} tok
+            {Number(mission.cachedTokens || 0) > 0 && <span className="text-white/45"> · {fmtTokens(mission.cachedTokens)} cached</span>}
+          </span>
+          {mission.prUrl && (
+            <a href={mission.prUrl} target="_blank" rel="noopener noreferrer" className="msn-pr-chip mono" data-mission-pr="1">
+              <GitPullRequest size={10} /> {prLabel(mission.prUrl)} <ExternalLink size={9} />
+            </a>
+          )}
         </div>
 
         {lastDecision && (
@@ -371,6 +519,19 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                 <X size={13} strokeWidth={2} /> Reject
               </Button>
             </div>
+          </div>
+        )}
+
+        {RESUMABLE_STATUS.has(mission.status) && (
+          <div className="msn-resume-bar" data-resume-bar="1">
+            <div className="mono text-[11px] text-white/65 truncate">
+              {mission.status === "budget_stopped"
+                ? "Stopped at budget cap — Resume keeps Blackboard, skips done workers & lifts cap."
+                : "Mission paused/stopped — Resume continues from Blackboard & current branch."}
+            </div>
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "resume")} data-action="resume-mission">
+              <RotateCcw size={12} strokeWidth={2} /> Resume Mission
+            </Button>
           </div>
         )}
 
@@ -428,7 +589,35 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                 {(w.iteration || 1) > 1 && <span className="msn-iter mono">iter #{w.iteration}</span>}
                 {w.parentWorkerId && <span className="msn-iter mono" title="Linked review branch"><GitPullRequest size={10} /> review</span>}
                 {w.steeredCount > 0 && <span className="msn-iter mono">steered ×{w.steeredCount}</span>}
+                {(w.respawnCount || 0) > 0 && <span className="msn-iter mono" title="Watchdog fresh worktree respawns">respawn ×{w.respawnCount}</span>}
               </div>
+              {(w.prUrl || (w.diffSummary && ((w.diffSummary.changedFiles || []).length > 0 || w.diffSummary.insertions > 0 || w.diffSummary.deletions > 0)) || (w.lockConflicts || []).length > 0) && (
+                <div className="msn-worker-chips mono">
+                  {w.prUrl && (
+                    <a
+                      href={w.prUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="msn-pr-chip"
+                      data-worker-pr={w.id}
+                      title={w.prUrl}
+                    >
+                      <GitPullRequest size={10} /> {prLabel(w.prUrl)}
+                    </a>
+                  )}
+                  {w.diffSummary && ((w.diffSummary.changedFiles || []).length > 0 || w.diffSummary.insertions > 0 || w.diffSummary.deletions > 0) && (
+                    <span className="msn-diff-chip" data-worker-diff={w.id} title={(w.diffSummary.changedFiles || []).join(", ")}>
+                      +{w.diffSummary.insertions || 0}/-{w.diffSummary.deletions || 0} · {(w.diffSummary.changedFiles || []).length}f
+                    </span>
+                  )}
+                  {(w.lockConflicts || []).length > 0 && (
+                    <span className="msn-lock-chip" data-worker-lock-conflict={w.id} title={w.lockConflicts.map((c) => c.file + " (locked by " + c.lockedBy + ")").join("; ")}>
+                      <Lock size={9} /> Lock conflict
+                    </span>
+                  )}
+                </div>
+              )}
               <div className="msn-worker-agent mono">{w.agentName || "worker"}</div>
               <div className="msn-worker-meta mono">
                 <span className="pb-node-status">{w.status === "stuck" ? "stuck" : st}</span>
@@ -504,8 +693,23 @@ function BlackboardPanel({ mission, onUpdated }) {
       setBusy(false);
     }
   };
+  const lockConflicts = Array.isArray(mission.fileLockConflicts) ? mission.fileLockConflicts : [];
   return (
     <div className="msn-blackboard scroll-thin" data-blackboard="1">
+      {lockConflicts.length > 0 && (
+        <div className="msn-lock-alert" data-blackboard-lock-conflicts="1">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+            <Lock size={12} /> File Lock Conflicts ({lockConflicts.length})
+          </div>
+          <ul className="mono text-[10.5px] mt-1 space-y-0.5 text-amber-100/90">
+            {lockConflicts.map((c, idx) => (
+              <li key={idx}>
+                <strong>{c.workerTitle}</strong> edited <code>{c.file}</code> (locked by {c.lockedBy})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {blackboardCount(bb) === 0 && (
         <div className="mono text-[11px] text-white/40 py-3 text-center">Blackboard is empty. The Supervisor and workers share decisions, contracts, locked files and findings here.</div>
       )}
@@ -787,7 +991,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       }
       pushToast({
         ok: true,
-        text: action === "approve" ? "Mission approved" : action === "reject" ? "Mission rejected" : "Mission stopped",
+        text: action === "approve" ? "Mission approved" : action === "reject" ? "Mission rejected" : action === "resume" ? "Mission resumed" : "Mission stopped",
       });
     } catch (e) {
       pushToast({ ok: false, text: e.message });
@@ -941,6 +1145,21 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                     <Mail size={11} /> Mailbox: {shown.mailbox.length} ({shown.mailbox.filter((x) => !x.delivered).length} unread)
                   </button>
                 )}
+              </div>
+            )}
+
+            {(shown.fileLockConflicts || []).length > 0 && (
+              <div className="msn-lock-alert mb-2" data-mission-lock-conflicts="1">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-amber-300">
+                  <Lock size={13} /> File Lock Conflict: {shown.fileLockConflicts.length} locked file(s) edited by another worker
+                </div>
+                <ul className="msn-gate-conflicts mono text-[10.5px]">
+                  {shown.fileLockConflicts.slice(-5).map((c, idx) => (
+                    <li key={idx}>
+                      <strong>{c.workerTitle}</strong> touched <code>{c.file}</code> (locked by {c.lockedBy})
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
 

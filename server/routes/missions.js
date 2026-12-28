@@ -25,4 +25,5 @@ export function mountMissions(app, engine) {
   app.post("/api/missions/:id/integration-gate", wrap((req) => engine.runGate(req.params.id, req.body || {})));
   app.post("/api/missions/:id/mailbox", wrap((req) => engine.postMailbox(req.params.id, req.body || {}, "ui")));
   app.post("/api/missions/:id/stop", wrap((req) => ({ ok: true, mission: engine.stop(req.params.id, "ui") })));
+  app.post("/api/missions/:id/resume", wrap((req) => ({ ok: true, mission: engine.resume(req.params.id, req.body || {}, "ui") })));
 }
