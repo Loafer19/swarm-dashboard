@@ -142,8 +142,8 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
   let lastGroup = "";
   return (
     <Modal open onOpenChange={(next) => { if (!next) onClose(); }} label="Command palette" className="max-w-xl overflow-hidden p-0" onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus(); }}>
-      <div>
-        <div className="flex items-center gap-2 px-3 border-b border-white/10">
+      <div className="cmdk-shell">
+        <div className="flex items-center gap-2 px-3 border-b border-white/10 shrink-0">
           <span className="mono text-[10px] text-accent inline-flex items-center gap-1"><Command size={14} strokeWidth={1.75} />K</span>
           <Search size={14} strokeWidth={1.75} className="text-white/35" />
           {pendingRun ? (
@@ -163,7 +163,7 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
             </div>
           </div>
         ) : (
-          <div ref={listRef} className="max-h-[50vh] overflow-y-auto scroll-thin py-1">
+          <div ref={listRef} className="cmdk-list scroll-thin">
             {filtered.length === 0 && <div className="px-3 py-6 text-sm text-white/35 text-center">No matches</div>}
             {filtered.map((it, i) => {
               const head = it.group !== lastGroup;
@@ -187,7 +187,7 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
             })}
           </div>
         )}
-        <div className="px-3 py-1.5 border-t border-white/10 mono text-[9.5px] text-white/30 flex gap-3 flex-wrap">
+        <div className="cmdk-footer px-3 py-2 border-t border-white/10 mono text-[10px] text-white/40 flex gap-3 flex-wrap">
           <span>↑↓ navigate</span><span>↵ run</span><span>esc close</span><span className="ml-auto">agents · tasks · playbooks · views</span>
         </div>
         {error && <div className="px-3 py-2 text-xs text-red-300 border-t border-white/10">{error}</div>}

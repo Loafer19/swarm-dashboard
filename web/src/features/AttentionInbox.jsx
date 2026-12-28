@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useEffect } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { ago, fmtCost } from "../App.jsx";
 import { Btn, StuckBadge, FailedBadge, useAction } from "../views/CardsView.jsx";
@@ -9,7 +9,10 @@ function approvalText(a) {
   return p.summary || p.title || p.reason || a.type || "approval";
 }
 
-export default function AttentionInbox({ attention, state, onClose, setSelected, loadLogs, container }) {
+export default function AttentionInbox({ attention, state, filter = "all", onFilterChange, onClose, setSelected, loadLogs, container }) {
+  const [activeFilter, setActiveFilter] = useState(filter || "all");
+  useEffect(() => { setActiveFilter(filter || "all"); }, [filter]);
+  const setFilter = (next) => { setActiveFilter(next); onFilterChange?.(next); };
   const { busy, msg, run } = useAction();
   const agentName = (id) => state.agents.find((a) => a.id === id)?.name || "agent";
   const groups = [
@@ -22,7 +25,12 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
     { key: "errors", label: "Agents in error", items: attention?.errorAgents || [] },
     { key: "budget", label: "Budgets", items: attention?.budgetAlerts || [] },
   ];
-  const empty = groups.every((g) => g.items.length === 0);
+  const visibleGroups = groups.filter((g) => {
+    if (activeFilter === "attention") return ["approvals", "gates", "missions"].includes(g.key);
+    if (activeFilter === "failed") return ["stuck", "failed", "errors"].includes(g.key);
+    return true;
+  });
+  const empty = visibleGroups.every((g) => g.items.length === 0);
 
   const inspectRun = (r) => {
     setSelected({ kind: "run", id: r.id });
@@ -32,8 +40,15 @@ export default function AttentionInbox({ attention, state, onClose, setSelected,
 
   return (
     <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Attention" label="Attention inbox" container={container}>
-      {empty && <div className="text-sm text-white/40 py-8 text-center flex flex-col items-center gap-2"><CheckCircle2 size={18} strokeWidth={1.75} /> All clear.</div>}
-      {groups.map((g) => g.items.length === 0 ? null : (
+      <div className="flex items-center gap-1.5 mb-3">
+        <div className="seg" role="tablist" aria-label="Inbox filter">
+          {[["all", "All"], ["attention", "Attention"], ["failed", "Failed / Stuck"]].map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={activeFilter === id} data-on={activeFilter === id ? "1" : "0"} onClick={() => setFilter(id)}>{label}</button>
+          ))}
+        </div>
+      </div>
+      {empty && <div className="text-sm text-white/40 py-8 text-center flex flex-col items-center gap-2"><CheckCircle2 size={16} strokeWidth={1.75} /> {activeFilter === "all" ? "All clear." : "Nothing in this filter."}</div>}
+      {visibleGroups.map((g) => g.items.length === 0 ? null : (
         <section key={g.key} className="mb-3">
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1.5">{g.label} · {g.items.length}</div>
           <div className="space-y-1.5">

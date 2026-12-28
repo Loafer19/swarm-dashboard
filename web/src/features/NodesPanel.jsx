@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Check, Copy, RefreshCw, Server } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Copy, Plus, RefreshCw, Server } from "lucide-react";
 import { listWorkers } from "../api.js";
-import { Badge, Button, Panel } from "../ui/index.js";
+import { Badge, Button, CopyButton, Hint, Panel } from "../ui/index.js";
 import {
   WORKERS_POLL_MS,
   isNodeOnline,
@@ -23,38 +23,54 @@ function formatWhen(iso) {
   return Math.floor(s / 86400) + "d ago";
 }
 
-function ChipList({ items, empty }) {
+function ChipList({ items, empty, copyable = false }) {
   if (!items.length) return <span className="nodes-muted">{empty}</span>;
   return (
     <ul className="nodes-chips">
       {items.map((item, i) => (
-        <li key={item + ":" + i} className="nodes-chip" title={item}>{item}</li>
+        <li key={item + ":" + i} className="nodes-chip copy-host inline-flex items-center gap-1">
+          <Hint content={item} side="top">
+            <span className="truncate max-w-[200px]">{item}</span>
+          </Hint>
+          {copyable && <CopyButton value={item} label={"Copy " + item} />}
+        </li>
       ))}
     </ul>
   );
 }
 
-function NodeCard({ node }) {
+function NodeCard({ node, hubRepos = [] }) {
   const online = isNodeOnline(node);
   const status = nodeStatusLabel(node);
   const name = nodeDisplayName(node);
   const slots = slotCounts(node);
   const clis = textList(node.clis);
-  const repos = textList(node.repos);
+  const rawRepos = textList(node.repos);
+  const isLocalHub = String(node.id) === "local";
+  const repos = rawRepos.length > 0 ? rawRepos : (isLocalHub ? hubRepos : []);
   const hostname = String(node.hostname || "").trim() || "—";
   const os = String(node.os || "").trim() || "—";
+  const repoEmpty = isLocalHub
+    ? "Configured via SWARM_REPOS_DIR or agent repo paths"
+    : "None detected";
+
   return (
     <Panel
       as="article"
       hover
       role="listitem"
-      className={"nodes-card" + (online ? " is-online" : " is-offline")}
+      className={"nodes-card copy-host" + (online ? " is-online" : " is-offline")}
       data-node-id={node.id}
       data-status={status}
       aria-label={name + ", " + status}
     >
       <div className="nodes-card-head">
-        <h3 className="nodes-name" title={name}>{name}</h3>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Hint content={name} side="top">
+            <h3 className="nodes-name">{name}</h3>
+          </Hint>
+          <CopyButton value={String(node.id)} label={"Copy node ID (" + node.id + ")"} />
+        </div>
         <Badge variant={online ? "idle" : "error"} dot pulse={online}>{status}</Badge>
       </div>
       {!online && (
@@ -63,15 +79,24 @@ function NodeCard({ node }) {
       <dl className="nodes-meta">
         <div>
           <dt>Slots</dt>
-          <dd aria-label={"Active runs " + slots.active + " of " + slots.max + " slots"}>{slots.active} / {slots.max}</dd>
+          <Hint content={slots.active + " active runs of " + slots.max + " concurrent worker slots"} side="top">
+            <dd aria-label={"Active runs " + slots.active + " of " + slots.max + " slots"}>{slots.active} / {slots.max} busy</dd>
+          </Hint>
         </div>
-        <div>
+        <div className="copy-host">
           <dt>Hostname</dt>
-          <dd title={hostname}>{hostname}</dd>
+          <dd className="flex items-center gap-1 min-w-0">
+            <Hint content={hostname} side="top">
+              <span className="truncate">{hostname}</span>
+            </Hint>
+            {hostname !== "—" && <CopyButton value={hostname} label="Copy hostname" />}
+          </dd>
         </div>
         <div>
           <dt>OS</dt>
-          <dd title={os}>{os}</dd>
+          <Hint content={os} side="top">
+            <dd>{os}</dd>
+          </Hint>
         </div>
         <div>
           <dt>Heartbeat</dt>
@@ -84,7 +109,7 @@ function NodeCard({ node }) {
       </div>
       <div className="nodes-block">
         <div className="nodes-k">Repos</div>
-        <ChipList items={repos} empty="None detected" />
+        <ChipList items={repos} empty={repoEmpty} copyable />
       </div>
     </Panel>
   );
@@ -167,11 +192,12 @@ function ConnectCommand({ command }) {
   );
 }
 
-export default function NodesPanel() {
+export default function NodesPanel({ state }) {
   const [nodes, setNodes] = useState([]);
   const [command, setCommand] = useState("");
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -203,6 +229,21 @@ export default function NodesPanel() {
   const onlineCount = visible.filter(isNodeOnline).length;
   const offlineCount = visible.length - onlineCount;
 
+  const hubRepos = useMemo(() => {
+    const set = new Set();
+    for (const a of state?.agents || []) {
+      const p = String(a.repoPath || a.cwd || "").trim();
+      if (p) set.add(p);
+    }
+    for (const proj of state?.projects || []) {
+      for (const w of proj.workspaces || []) {
+        const r = String(w.repoUrl || "").trim();
+        if (r) set.add(r);
+      }
+    }
+    return [...set];
+  }, [state]);
+
   return (
     <div className="pb-view scroll-thin" data-view="nodes">
       <div className="pb-view-inner">
@@ -214,9 +255,20 @@ export default function NodesPanel() {
               {loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : ""}
             </p>
           </div>
+          <Button
+            variant={connectOpen ? "secondary" : "primary"}
+            size="md"
+            onClick={() => setConnectOpen((v) => !v)}
+            aria-expanded={connectOpen}
+            data-action="toggle-connect-node"
+          >
+            <Plus size={14} strokeWidth={1.75} />
+            Connect node
+            {connectOpen ? <ChevronUp size={14} strokeWidth={1.75} /> : <ChevronDown size={14} strokeWidth={1.75} />}
+          </Button>
         </div>
 
-        <ConnectCommand command={command} />
+        {connectOpen && <ConnectCommand command={command} />}
 
         {error && visible.length > 0 && (
           <div className="nodes-error" role="alert">{error}</div>
@@ -224,7 +276,7 @@ export default function NodesPanel() {
 
         {!loaded ? (
           <Panel className="pb-empty nodes-empty" role="status" aria-live="polite" data-nodes-loading="1">
-            <RefreshCw size={18} strokeWidth={1.75} className="msn-loading-spin" />
+            <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin" />
             <div>
               <div className="font-semibold">Loading nodes</div>
               <div className="nodes-muted">Checking the hub for worker nodes.</div>
@@ -232,19 +284,19 @@ export default function NodesPanel() {
           </Panel>
         ) : visible.length === 0 ? (
           <Panel className="pb-empty nodes-empty" data-nodes-empty="1">
-            <Server size={18} strokeWidth={1.75} />
+            <Server size={16} strokeWidth={1.75} />
             <div>
               <div className="font-semibold">{error ? "Could not load nodes" : "No worker nodes yet"}</div>
               <p className="nodes-muted">
                 {error
                   ? error
-                  : "The hub's built-in Local node appears here when the control plane responds. Use the connect command to add an Omarchy or Linux node."}
+                  : "The hub's built-in Local node appears here when the control plane responds. Click Connect node to add an Omarchy or Linux node."}
               </p>
             </div>
           </Panel>
         ) : (
           <div className="nodes-grid" role="list">
-            {visible.map((node) => <NodeCard key={String(node.id)} node={node} />)}
+            {visible.map((node) => <NodeCard key={String(node.id)} node={node} hubRepos={hubRepos} />)}
           </div>
         )}
       </div>
