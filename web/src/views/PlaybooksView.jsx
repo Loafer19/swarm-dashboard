@@ -7,6 +7,7 @@ import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
+import { MissionModeHint } from "../features/TopologyExplain.jsx";
 import { onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
@@ -957,6 +958,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             <Button variant="primary" size="md" onClick={() => setEditor({ initial: null })} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
           )}
         </div>
+        {tab === "dag" && <MissionModeHint />}
         {tab === "topology" ? (
           <TopologyStudio onLaunchMission={(topologyId) => onLaunchMission?.(topologyId)} />
         ) : (<>
