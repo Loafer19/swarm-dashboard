@@ -22,6 +22,11 @@ const ACTIVE_WORKER = new Set(["pending", "running", "starting", "queued", "in_p
 const DONE_WORKER = new Set(["succeeded", "completed", "done"]);
 const FAIL_WORKER = new Set(["failed", "error", "timed_out", "cancelled"]);
 const ROLES = new Set(["coder", "reviewer", "researcher", "qa"]);
+
+function normalizeTargetNode(value) {
+  const text = String(value == null || value === "" ? "auto" : value).trim().slice(0, 80);
+  return text || "auto";
+}
 const AUTONOMY_POLICIES = new Set(["co_pilot", "guardrailed", "full_auto"]);
 const DEFAULT_STUCK_TIMEOUT_SEC = 300;
 const MAX_WATCHDOG_NUDGES = 2;
@@ -477,6 +482,7 @@ function decorateMission(m) {
     childMissionIds: Array.isArray(m.childMissionIds) ? m.childMissionIds : [],
     requireIntegrationGate: m.requireIntegrationGate !== false,
     repoPath: m.repoPath || null,
+    targetNode: m.targetNode ? String(m.targetNode) : "auto",
     integrationGate: m.integrationGate || emptyIntegrationGate(),
     cycleMetrics: Array.isArray(m.cycleMetrics) ? m.cycleMetrics.slice(-60) : [],
     mailbox: Array.isArray(m.mailbox) ? m.mailbox.slice(-80) : [],
@@ -1130,6 +1136,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       supervisorMode: m.supervisorMode || "auto",
       autonomyPolicy: act.autonomyPolicy || policyOf(m),
       repoPath: act.repoPath || m.repoPath || null,
+      targetNode: act.targetNode || m.targetNode || "auto",
       requireIntegrationGate: act.requireIntegrationGate !== undefined ? act.requireIntegrationGate : m.requireIntegrationGate,
     });
     recordDecision(m, {
@@ -1458,6 +1465,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       model: w.model || null,
       reuseWorktreePath: w.worktreePath || null,
       reuseBranch: w.branch || null,
+      targetNode: m.targetNode || "auto",
     });
     if (w.issueId && w.issueId !== created?.id) {
       w.issueIds = pushUnique(w.issueIds, w.issueId);
@@ -2487,6 +2495,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       childMissionIds: [],
       requireIntegrationGate: payload.requireIntegrationGate !== false,
       repoPath: payload.repoPath ? String(payload.repoPath).trim().slice(0, 500) : null,
+      targetNode: normalizeTargetNode(payload.targetNode),
       buildCmd: payload.buildCmd ? String(payload.buildCmd).trim().slice(0, 300) : null,
       integrationGate: emptyIntegrationGate(payload.baseRef || "HEAD"),
       cycleMetrics: [],

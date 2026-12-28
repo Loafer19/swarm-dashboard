@@ -12,7 +12,81 @@ import { attachBudgets } from "../store/budgets.js";
 import { deriveHandoffs } from "../store/handoffs.js";
 import { dataDir, readJson, writeJson } from "../store/data-dir.js";
 import { DAILY_BUDGET_USD, DASHBOARD_PASSWORD, SWARM_LOCAL_ENABLED } from "../config.js";
+import { bindRun, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
 import { createAdapter } from "./base.js";
+
+const REMOTE_SKIP = new Set(["issue", "issueId", "prompt", "source", "reuse", "model", "modelTier", "targetNode"]);
+
+// In-process CLI runner. start() is the existing spawn path, unchanged.
+export class LocalRunner {
+  constructor(deps) {
+    this.spawnRun = deps.spawnRun;
+  }
+
+  start(run, agent, cwd) {
+    return this.spawnRun(run, agent, cwd);
+  }
+}
+
+// Dispatches one run to a connected worker and folds the stream back into the
+// local run record through the same emit / noteUsage / settle functions.
+export class RemoteNodeRunner {
+  constructor(deps) {
+    this.deps = deps;
+    this.run = deps.run;
+    this.unbind = null;
+  }
+
+  start(message) {
+    const { bindRun: bind, sendToNode: send, emit, noteUsage, settle } = this.deps;
+    this.unbind = bind(this.run.id, {
+      nodeId: this.deps.nodeId,
+      onLog: (msg) => emit(this.run, msg?.stream === "stderr" ? "stderr" : "stdout", msg?.line),
+      onUsage: (msg) => noteUsage(this.run, msg?.usage),
+      onDone: (msg) => this.finish(msg),
+      onDisconnect: (error) => {
+        if (this.run._settled) return;
+        if (this.run._cancel || this.run.status === "cancelled") {
+          settle(this.run, "cancelled", this.run.error || "cancelled", null);
+          return;
+        }
+        settle(this.run, "failed", error || "worker disconnected", null);
+      },
+    });
+    const ok = send(this.deps.nodeId, message);
+    if (!ok) {
+      try { this.unbind?.(); } catch { /* already dropped */ }
+      const err = new Error("node_offline");
+      err.status = 409;
+      settle(this.run, "failed", "node_offline", null);
+      throw err;
+    }
+  }
+
+  finish(msg) {
+    if (this.run._settled) return;
+    if (msg?.branch) this.run.branch = String(msg.branch).slice(0, 200);
+    if (msg?.diffSummary && typeof msg.diffSummary === "object") {
+      this.run.diffSummary = msg.diffSummary;
+      this.run._diffFromWorker = true;
+      if (!this.run.branch && msg.diffSummary.branch) this.run.branch = String(msg.diffSummary.branch).slice(0, 200);
+    }
+    const numeric = msg?.exitCode == null || msg.exitCode === "" ? null : Number(msg.exitCode);
+    const exitCode = Number.isFinite(numeric) ? numeric : null;
+    const error = msg?.error ? String(msg.error).slice(0, 500) : null;
+    if (this.run._cancel || this.run.status === "cancelled") {
+      this.deps.settle(this.run, "cancelled", this.run.error || error || "cancelled", exitCode);
+      return;
+    }
+    if (error) this.deps.settle(this.run, "failed", error, exitCode);
+    else if (exitCode === 0) this.deps.settle(this.run, "succeeded", null, exitCode);
+    else this.deps.settle(this.run, "failed", exitCode == null ? "remote run failed" : "exit " + exitCode, exitCode);
+  }
+
+  cancel() {
+    return this.deps.sendToNode(this.deps.nodeId, { type: "run.cancel", runId: this.run.id });
+  }
+}
 
 const AGENTS_FILE = "local-agents.json";
 const STATE_FILE = "local-state.json";
@@ -126,6 +200,7 @@ export function createLocalCliAdapter({ memory } = {}) {
   let state = emptyState();
   let saveTimer = null;
   const children = new Map();
+  const remoteRuns = new Map();
   const buffers = new Map();
   const fileQueues = new Map();
   let detected = null;
@@ -594,6 +669,7 @@ export function createLocalCliAdapter({ memory } = {}) {
   }
 
   async function captureDiff(run) {
+    if (run._diffFromWorker && run.diffSummary && typeof run.diffSummary === "object") return run.diffSummary;
     const summary = {
       branch: run.branch || null,
       worktreePath: run.worktreePath || null,
@@ -670,6 +746,11 @@ export function createLocalCliAdapter({ memory } = {}) {
   function settle(run, status, error, code) {
     if (run._settled) return;
     run._settled = true;
+    if (run._counted) {
+      try { releaseRun(run._nodeId || "local", run.id); } catch { /* slot release is best-effort */ }
+      run._counted = false;
+    }
+    remoteRuns.delete(run.id);
     if (!run.result && run._assistantText) run.result = run._assistantText.slice(0, 100000);
     children.delete(run.id);
     if (run.status !== "cancelled") {
@@ -761,7 +842,62 @@ export function createLocalCliAdapter({ memory } = {}) {
     flush();
   }
 
-  async function startRun(agent, { issue = null, issueId = null, prompt = null, source = "on_demand", reuse = null, model = null, modelTier = null } = {}) {
+  function remoteStartMessage(run, agent, opts, nodeId) {
+    const extra = {};
+    const sourceOpts = opts && typeof opts === "object" ? opts : {};
+    for (const [key, value] of Object.entries(sourceOpts)) {
+      if (REMOTE_SKIP.has(key) || value === undefined) continue;
+      try { extra[key] = JSON.parse(JSON.stringify(value)); }
+      catch { /* leave out values that are not JSON */ }
+    }
+    const linkedIssue = sourceOpts.issue || null;
+    return {
+      ...extra,
+      type: "run.start",
+      runId: run.id,
+      targetNode: nodeId,
+      requestedTarget: sourceOpts.targetNode == null || String(sourceOpts.targetNode).trim() === "" ? "auto" : String(sourceOpts.targetNode),
+      agent: {
+        id: agent.id,
+        name: agent.name,
+        role: agent.role || "",
+        cli: agent.cli,
+        customCommand: agent.customCommand || "",
+        repoPath: agent.repoPath,
+        baseBranch: agent.baseBranch || null,
+        model: agent.model || null,
+        systemPrompt: agent.systemPrompt || "",
+        enabled: agent.enabled !== false,
+      },
+      prompt: run.prompt,
+      instruction: run.instruction || null,
+      issue: linkedIssue ? {
+        id: linkedIssue.id,
+        identifier: linkedIssue.identifier || null,
+        title: linkedIssue.title || "",
+        description: linkedIssue.description || "",
+        projectId: linkedIssue.projectId || null,
+      } : null,
+      issueId: linkedIssue?.id || sourceOpts.issueId || null,
+      source: run.source || sourceOpts.source || "on_demand",
+      model: run.model || null,
+      modelTier: run.modelTier || sourceOpts.modelTier || null,
+      reuse: sourceOpts.reuse ? {
+        worktreePath: sourceOpts.reuse.worktreePath || null,
+        branch: sourceOpts.reuse.branch || null,
+        note: sourceOpts.reuse.note || null,
+      } : null,
+    };
+  }
+
+  async function startRun(agent, opts = {}) {
+    const issue = opts.issue === undefined ? null : opts.issue;
+    const issueId = opts.issueId === undefined ? null : opts.issueId;
+    const prompt = opts.prompt === undefined ? null : opts.prompt;
+    const source = opts.source === undefined ? "on_demand" : opts.source;
+    const reuse = opts.reuse === undefined ? null : opts.reuse;
+    const model = opts.model === undefined ? null : opts.model;
+    const modelTier = opts.modelTier === undefined ? null : opts.modelTier;
     if (!agent.enabled) fail(409, "agent is disabled");
     if (agent.paused) fail(409, "agent is paused");
     const linked = issue || (issueId ? state.issues.find((i) => i.id === issueId) || null : null);
@@ -794,6 +930,7 @@ export function createLocalCliAdapter({ memory } = {}) {
       cwd: null,
       note: null,
       prompt: null,
+      targetNode: null,
       diffSummary: null,
       elapsedMs: null,
       _seq: 0,
@@ -811,6 +948,78 @@ export function createLocalCliAdapter({ memory } = {}) {
       state.runs = keep;
     }
     flush();
+    // Supervisor turns stay on the hub. Every other caller honors targetNode (default auto).
+    const requestedTarget = source === "mission_supervisor"
+      ? "local"
+      : (opts.targetNode == null || String(opts.targetNode).trim() === "" ? "auto" : String(opts.targetNode).trim());
+    run.targetNode = requestedTarget;
+    const decision = selectTarget(requestedTarget);
+    if (decision.error) {
+      const err = new Error("node_offline");
+      err.status = 409;
+      settle(run, "failed", "node_offline", null);
+      throw err;
+    }
+    run.targetNode = decision.nodeId;
+    run._nodeId = decision.nodeId;
+    reserveRun(decision.nodeId, run.id);
+    run._counted = true;
+
+    const armRun = () => {
+      // instruction is the user text only. prompt is what the CLI receives, rebuilt on retry.
+      run.instruction = prompt ? String(prompt).slice(0, 100000) : null;
+      run.prompt = buildPrompt(agent, linked, run.instruction);
+      if (linked && ["todo", "backlog", "blocked"].includes(linked.status)) {
+        linked.status = "in_progress";
+        linked.startedAt = linked.startedAt || nowIso();
+        linked.updatedAt = nowIso();
+      }
+      pushActivity({
+        action: source === "steer" ? "issue.steered" : "agent.woke",
+        entityType: "agent",
+        entityId: agent.id,
+        agentId: agent.id,
+        runId: run.id,
+        details: { branch: run.branch, worktreePath: run.worktreePath, note: run.note, issue: run.issueIdentifier },
+      });
+    };
+
+    if (decision.mode === "remote") {
+      run.worktreePath = null;
+      run.branch = null;
+      run.cwd = null;
+      run.note = "remote:" + decision.nodeId;
+      armRun();
+      if (run._cancel) {
+        settle(run, "cancelled", "cancelled", null);
+        return controlResult(run);
+      }
+      const runner = new RemoteNodeRunner({
+        run,
+        nodeId: decision.nodeId,
+        bindRun,
+        sendToNode,
+        emit,
+        noteUsage,
+        settle,
+      });
+      remoteRuns.set(run.id, runner);
+      try {
+        runner.start(remoteStartMessage(run, agent, { ...opts, issue: linked, source }, decision.nodeId));
+      } catch (e) {
+        if (!run._settled) settle(run, "failed", e.message || "node_offline", null);
+        throw e;
+      }
+      if (!run._settled) {
+        run.status = "running";
+        run.liveness = "running";
+        run.startedAt = run.startedAt || nowIso();
+        run.lastOutputAt = run.startedAt;
+        flush();
+      }
+      return controlResult(run);
+    }
+
     let workspace;
     try {
       if (reuse?.worktreePath && fs.existsSync(reuse.worktreePath)) {
@@ -830,27 +1039,12 @@ export function createLocalCliAdapter({ memory } = {}) {
     run.branch = workspace.branch;
     run.cwd = workspace.cwd;
     run.note = workspace.note;
-    // instruction is the user text only. prompt is what the CLI receives, rebuilt on retry.
-    run.instruction = prompt ? String(prompt).slice(0, 100000) : null;
-    run.prompt = buildPrompt(agent, linked, run.instruction);
-    if (linked && ["todo", "backlog", "blocked"].includes(linked.status)) {
-      linked.status = "in_progress";
-      linked.startedAt = linked.startedAt || nowIso();
-      linked.updatedAt = nowIso();
-    }
-    pushActivity({
-      action: source === "steer" ? "issue.steered" : "agent.woke",
-      entityType: "agent",
-      entityId: agent.id,
-      agentId: agent.id,
-      runId: run.id,
-      details: { branch: run.branch, worktreePath: run.worktreePath, note: run.note, issue: run.issueIdentifier },
-    });
+    armRun();
     if (run._cancel) {
       settle(run, "cancelled", "cancelled", null);
       return controlResult(run);
     }
-    try { await spawnRun(run, agent, workspace.cwd); }
+    try { await new LocalRunner({ spawnRun }).start(run, agent, workspace.cwd); }
     catch (e) {
       if (!run._settled) settle(run, "failed", e.message || "spawn failed", null);
       throw e;
@@ -919,6 +1113,7 @@ export function createLocalCliAdapter({ memory } = {}) {
       cli: run.cli || null,
       branch: run.branch || null,
       worktreePath: run.worktreePath || null,
+      targetNode: run.targetNode || null,
       note: run.note || null,
       diffSummary: run.diffSummary || null,
       elapsedMs: elapsed,
@@ -969,9 +1164,15 @@ export function createLocalCliAdapter({ memory } = {}) {
     run.error = run.error || "cancelled";
     run.finishedAt = nowIso();
     run.liveness = "finished";
-    const child = children.get(runId);
-    if (child) await killGroup(child);
-    else settle(run, "cancelled", "cancelled", null);
+    const remote = remoteRuns.get(runId);
+    if (remote) {
+      try { remote.cancel(); } catch { /* the socket may already be gone */ }
+      settle(run, "cancelled", "cancelled", null);
+    } else {
+      const child = children.get(runId);
+      if (child) await killGroup(child);
+      else settle(run, "cancelled", "cancelled", null);
+    }
     pushActivity({ action: "run.cancelled", entityType: "heartbeat_run", entityId: runId, agentId: run.agentId, runId });
     flush();
     return { runId, status: "cancelled" };
@@ -983,7 +1184,7 @@ export function createLocalCliAdapter({ memory } = {}) {
     const agent = mustAgent(prev.agentId);
     const issue = prev.issueId ? state.issues.find((i) => i.id === prev.issueId) || null : null;
     const reuse = prev.worktreePath && fs.existsSync(prev.worktreePath) ? prev : null;
-    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry", reuse, model: prev.model || null });
+    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry", reuse, model: prev.model || null, targetNode: prev.targetNode || "auto" });
     pushActivity({ action: "run.retried", entityType: "heartbeat_run", entityId: woke.runId, agentId: agent.id, runId: woke.runId });
     flush();
     return woke;
@@ -1017,6 +1218,7 @@ export function createLocalCliAdapter({ memory } = {}) {
       prompt,
       source: "steer",
       reuse,
+      targetNode: latest?.targetNode || "auto",
     });
     flush();
     return woke;
@@ -1077,6 +1279,7 @@ export function createLocalCliAdapter({ memory } = {}) {
         reuse,
         model: payload.model || null,
         modelTier: payload.modelTier || null,
+        targetNode: payload.targetNode,
       });
       runId = woke.runId;
       const r = state.runs.find((x) => x.id === runId);

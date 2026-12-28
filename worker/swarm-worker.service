@@ -1,0 +1,18 @@
+[Unit]
+Description=Swarm Dashboard remote worker node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/swarm-dashboard
+Environment=SWARM_REPOS_DIR=%h/repos
+EnvironmentFile=-%h/.config/swarm/worker.env
+ExecStart=/usr/bin/env node %h/swarm-dashboard/worker/index.js
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target
