@@ -1,5 +1,6 @@
 // Two-way Telegram bridge. Optional: the dashboard works with no token configured.
 import { readJson, writeJson } from "../store/data-dir.js";
+import { createProjectsPanel } from "./telegram-panel.js";
 
 const CONFIG_FILE = "telegram.json";
 const SENT_FILE = "telegram-sent.json";
@@ -21,12 +22,17 @@ const DEFAULT_ALERTS = {
   progress: true,
   gates: true,
   eveningDigest: false,
+  environments: true,
 };
 
 const BOT_COMMANDS = [
+  { command: "menu", description: "Control panel: Projects, Missions, Nodes, Approvals, Spend" },
+  { command: "projects", description: "Projects & environment health" },
+  { command: "missions", description: "Missions (filter: active|waiting|done|all)" },
+  { command: "nodes", description: "Worker nodes: CPU/RAM, drain" },
+  { command: "spend", description: "Spend today & by project" },
   { command: "status", description: "Snapshot & quick actions" },
   { command: "playbooks", description: "Active & recent playbook runs" },
-  { command: "missions", description: "Supervisor missions & escalations" },
   { command: "run", description: "Start a playbook run" },
   { command: "agents", description: "List & control agents" },
   { command: "approvals", description: "Pending approvals & gates" },
@@ -271,7 +277,7 @@ export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, 
   return { html, text: html, rows };
 }
 
-export function createTelegram({ getState, exec, playbooks, missions }) {
+export function createTelegram({ getState, exec, playbooks, missions, projects = null, nodes = null, budgets = null }) {
   const stats = { lastSentAt: null, lastError: null, polling: process.env.TELEGRAM_POLLING === "1" };
   let primed = false;
   let polling = false;
@@ -992,7 +998,7 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
       quote = (watchdogEvent.worker?.title || "Worker") + ": " + (watchdogEvent.reason || "No heartbeat");
     } else if (isEscalation || m.status === "waiting_human") {
       icon = "🟡";
-      title = "MISSION ESCALATION · " + short(m.title || "Mission", 32);
+      title = "MISSION " + (m.escalation?.kind === "pr_ready" ? "PR READY" : m.escalation?.kind === "no_progress" ? "NO PROGRESS" : "ESCALATION") + " · " + short(m.title || "Mission", 28);
       quote = m.escalation?.question || m.escalation?.reason || "Waiting for human approval";
     } else if (isCompletion || isTerminal) {
       icon = m.status === "done" ? "✅" : m.status === "budget_stopped" ? "⛔" : m.status === "stopped" ? "⏹" : "🔴";
@@ -1007,6 +1013,9 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
       btnRows.push([btn("Stop", "ms:stop:" + m.id), btn("Refresh", "ms:refresh:" + m.id)]);
     } else if (isResumable) {
       btnRows.push([btn("▶ Resume", "ms:resume:" + m.id), btn("Refresh", "ms:refresh:" + m.id)]);
+    }
+    if (m.status === "waiting_human" || m.status === "running") {
+      btnRows.push([btn("💬 Nudge", "cp:nudge:" + m.id), btn("☰ Menu", "cp:menu")]);
     }
     const navBtns = [];
     if (prUrl) navBtns.push({ text: "Open PR" + (prNumMatch ? " #" + prNumMatch[1] : ""), url: prUrl });
@@ -1289,7 +1298,7 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
   }
 
   function navRow() {
-    return [btn("Agents", "nav:agents"), btn("Approvals", "nav:approvals"), btn("Playbooks", "nav:playbooks"), btn("Refresh", "nav:status")];
+    return [btn("☰ Menu", "cp:menu"), btn("Agents", "nav:agents"), btn("Approvals", "nav:approvals"), btn("Playbooks", "nav:playbooks"), btn("Refresh", "nav:status")];
   }
 
   function pagerRow(kind, page, pages) {
@@ -1455,6 +1464,7 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
       ["budget", "Budget alerts"],
       ["attention", "Approvals & errors"],
       ["eveningDigest", "Evening digest (21:00)"],
+      ["environments", "Environment DOWN/UP"],
     ];
     const muteLine = isMuted(cfg)
       ? "🔕 <b>Muted</b> until " + kyivTime(cfg.mutedUntil)
@@ -1592,13 +1602,18 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
   function helpText() {
     return [
       "<b>Swarm control panel</b>",
+      "/menu — Projects · Missions · Nodes · Approvals · Spend",
+      "/projects [name] — projects with environment health",
+      "/missions [active|waiting|done|all] — missions with filters",
+      "/nodes — worker nodes, CPU/RAM, drain",
+      "/spend — spend today and by project",
       "/status — snapshot + quick actions",
       "/playbooks — active and recent playbook runs",
       "/run [playbook] [task] — start a playbook run (or pick interactively)",
       "/agents — agents with Wake / Stop / Retry (e.g. /agents 2)",
       "/approvals — pending approvals and playbook gates",
       "/tasks — stuck, failed, and active work",
-      "/task &lt;title&gt; — create a task (newline or " / " for description)",
+      "/task &lt;title&gt; — create a task (newline or ' / ' for description)",
       "/retry &lt;id&gt; — wake the run's agent",
       "/stop &lt;id&gt; — cancel the active run",
       "/mute [30m|1h|2h|8h|off] — quiet mode (/unmute to resume)",
@@ -1660,7 +1675,12 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
   // Returns { text, rows, ctx? } or null when already sent or unknown command.
   async function runCommand(cmd, arg, chatId) {
     const state = getState() || {};
-    if (cmd === "start" || cmd === "status" || cmd === "menu") return statusPanel(state);
+    if (cmd === "start" || cmd === "menu") return projectsPanel.mainMenu();
+    if (cmd === "status") return statusPanel(state);
+    if (["projects", "project", "missions", "mission", "nodes", "spend", "approvals", "cancel"].includes(cmd)) {
+      const own = await projectsPanel.handleCommand(cmd, arg, chatId);
+      if (own) return own;
+    }
     if (cmd === "help") return { text: helpText(), rows: [navRow()] };
     if (cmd === "agents") return agentsPanel(state, arg);
     if (cmd === "approvals") return approvalsPanel(state, arg);
@@ -1811,17 +1831,33 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
     let note = "ok";
     let ok = true;
     let panel = null; // when set, replace the message with this panel
+    let panel0 = null;
     let detail = null;
     let dropButtons = false;
     try {
-      if (op === "ms") {
+      if (op === "cp") {
+        if (parts[1] === "notify") {
+          panel0 = notifyPanel();
+          note = "Notifications";
+        } else {
+          const res = await projectsPanel.handleCallback(query);
+          if (!res) throw new Error("unknown action");
+          if (res.ok === false) ok = false;
+          note = res.note || "ok";
+          if (res.panel) panel = res.panel;
+        }
+      } else if (op === "ms") {
         const decision = parts[1];
         const missionId = parts.slice(2).join(":");
         if (!missions) throw new Error("missions unavailable");
         if (decision === "refresh") {
           const m = missions.get(missionId);
-          const card = buildMissionCard(m, { isEscalation: m.status === "waiting_human", isCompletion: !["running", "waiting_human"].includes(m.status) });
-          panel = { text: card.html, rows: card.rows };
+          if (projectsPanel.isPanelMissionMessage(query)) {
+            panel = projectsPanel.missionCard(missionId);
+          } else {
+            const card = buildMissionCard(m, { isEscalation: m.status === "waiting_human", isCompletion: !["running", "waiting_human"].includes(m.status) });
+            panel = { text: card.html, rows: card.rows };
+          }
           note = "Refreshed";
         } else if (["approve", "reject", "stop", "resume"].includes(decision)) {
           const m = decision === "approve"
@@ -1832,8 +1868,12 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
                 ? missions.resume(missionId, {}, "telegram")
                 : missions.stop(missionId, "telegram");
           note = decision === "approve" ? "Approved" : decision === "reject" ? "Rejected" : decision === "resume" ? "Resumed" : "Stopped";
-          const card = buildMissionCard(m, { isCompletion: !["running", "waiting_human"].includes(m.status) });
-          panel = { text: card.html, rows: card.rows };
+          if (projectsPanel.isPanelMissionMessage(query)) {
+            panel = projectsPanel.missionCard(missionId);
+          } else {
+            const card = buildMissionCard(m, { isCompletion: !["running", "waiting_human"].includes(m.status) });
+            panel = { text: card.html, rows: card.rows };
+          }
         } else {
           throw new Error("unknown mission action");
         }
@@ -1961,6 +2001,7 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
       await call("answerCallbackQuery", { callback_query_id: query.id, text: String(note).slice(0, 180), show_alert: !ok && Boolean(detail) });
     } catch { /* already answered or expired */ }
     if (!chatId || !messageId) return;
+    if (panel0) panel = panel0;
     if (panel) {
       if (!(await editMessage(chatId, messageId, panel.text, panel.rows))) {
         try { await send(chatId, panel.text, buttons(panel.rows)); } catch (e) { stats.lastError = safeTelegramError(e); }
@@ -2015,6 +2056,15 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
       if (!reply) return;
       await send(message.chat.id, reply.text, buttons(reply.rows), reply.ctx || null);
       return;
+    }
+
+    // Pending panel prompt (Nudge text / new mission goal)
+    {
+      const reply = await projectsPanel.handleText(message.chat.id, rawText);
+      if (reply) {
+        await send(message.chat.id, reply.text, buttons(reply.rows), reply.ctx || null);
+        return;
+      }
     }
 
     // Pending /run interactive task prompt
@@ -2093,8 +2143,14 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
     polling = false;
   }
 
+  const projectsPanel = createProjectsPanel({
+    getState, projects, missions, playbooks, nodes, budgets,
+    btn, urlBtn, openBtn, kyivTime,
+  });
+
   function start() {
     if (effective().token) registerCommands().catch(() => {});
+    projectsPanel.startEnvWatch(notify);
     if (!digestTimer) {
       digestTimer = setInterval(() => { checkEveningDigest().catch(() => {}); }, 60000);
       digestTimer.unref?.();
@@ -2124,6 +2180,9 @@ export function createTelegram({ getState, exec, playbooks, missions }) {
     onMissionWatchdog,
     buildMissionCard,
     registerCommands,
+    registerApprovalSource: projectsPanel.registerApprovalSource,
+    checkEnvironments: projectsPanel.checkEnvironments,
+    handleUpdate,
   };
 }
 
