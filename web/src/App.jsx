@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
+import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
 import CardsView from "./views/CardsView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
 import MatrixView from "./views/MatrixView.jsx";
@@ -9,11 +9,12 @@ import PlaybooksView from "./views/PlaybooksView.jsx";
 import Inspector from "./features/Inspector.jsx";
 import NewTaskModal from "./features/NewTaskModal.jsx";
 import CommandPalette from "./features/CommandPalette.jsx";
+import ShortcutsModal from "./features/ShortcutsModal.jsx";
 import AttentionInbox from "./features/AttentionInbox.jsx";
 import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
 import { api } from "./api.js";
-import { subscribeToast } from "./toast.js";
+import { pushToast, subscribeToast } from "./toast.js";
 import { emitWsMessage } from "./wsBus.js";
 import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
@@ -77,13 +78,13 @@ function Toasts() {
   useEffect(() => subscribeToast((msg) => {
     const id = Date.now() + Math.random();
     setItems((xs) => [...xs.slice(-3), { ...msg, id }]);
-    setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), 3200);
+    setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), 2500);
   }), []);
   if (!items.length) return null;
   return (
-    <div className="toast-stack fixed bottom-4 right-4 space-y-2 pointer-events-none">
+    <div className="toast-stack fixed bottom-4 right-4 flex flex-col items-end gap-2 pointer-events-none">
       {items.map((t) => (
-        <div key={t.id} className={"toast px-3 py-2 mono text-[11px] inline-flex items-center gap-1.5 " + (t.ok ? "text-green-300" : "text-red-300")}>{t.ok && <Check size={14} strokeWidth={1.75} />}{t.text}</div>
+        <div key={t.id} className={"toast px-3 py-2 mono text-[11px] inline-flex items-center gap-1.5 " + (t.ok ? "toast-ok" : "toast-err")}>{t.ok && <Check size={14} strokeWidth={1.75} className="shrink-0" />}{t.text}</div>
       ))}
     </div>
   );
@@ -159,6 +160,7 @@ export default function App() {
   const [project, setProject] = useState(() => localStorage.getItem("swarm.project") || "all");
   const [selected, setSelected] = useState(() => initialLink.selected); // { kind: 'agent'|'issue'|'run', id }
   const [palette, setPalette] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxFilter, setInboxFilter] = useState("all");
@@ -192,7 +194,7 @@ export default function App() {
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
-  overlayRef.current = { palette, taskOpen, settingsOpen, inboxOpen, selected };
+  overlayRef.current = { palette, shortcutsOpen, taskOpen, settingsOpen, inboxOpen, selected };
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -201,13 +203,41 @@ export default function App() {
         setPalette((v) => !v);
         return;
       }
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        const o = overlayRef.current;
+        if (o.shortcutsOpen) { setShortcutsOpen(false); return; }
+        if (o.palette) { setPalette(false); return; }
+        if (o.taskOpen) { setTaskOpen(false); return; }
+        if (o.settingsOpen) { setSettingsOpen(false); return; }
+        if (o.inboxOpen) { setInboxOpen(false); return; }
+        if (o.selected) setSelected(null);
+        return;
+      }
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
       const o = overlayRef.current;
-      if (o.palette) { setPalette(false); return; }
-      if (o.taskOpen) { setTaskOpen(false); return; }
-      if (o.settingsOpen) { setSettingsOpen(false); return; }
-      if (o.inboxOpen) { setInboxOpen(false); return; }
-      if (o.selected) setSelected(null);
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (o.palette || o.taskOpen || o.shortcutsOpen) return;
+      if (e.key >= "1" && e.key <= "7") {
+        const targetMode = MODES[Number(e.key) - 1];
+        if (targetMode) { e.preventDefault(); setMode(targetMode.id); }
+        return;
+      }
+      if (e.key === "n" && !e.shiftKey) {
+        e.preventDefault();
+        setTaskOpen(true);
+        return;
+      }
+      if (e.key === "r" && !e.shiftKey) {
+        e.preventDefault();
+        api("/api/state").then((next) => { setState(next); pushToast({ ok: true, text: "Refreshed" }); }).catch(() => {});
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -423,6 +453,9 @@ export default function App() {
               <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control px-2 glass mono text-[11px] text-white/70 hover:text-white" aria-label="Command palette"><Command size={14} strokeWidth={1.75} />K</button>
             </Hint>}
             <ThemeSwitcher />
+            <Hint content="Keyboard shortcuts (?)">
+              <button type="button" onClick={() => setShortcutsOpen((v) => !v)} className={"inline-flex h-control h-control-icon glass hover:text-white " + (shortcutsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Keyboard shortcuts" aria-expanded={shortcutsOpen}><HelpCircle size={16} strokeWidth={1.75} /></button>
+            </Hint>
             <Hint content="Settings & alerts">
               <button type="button" onClick={() => openSettings()} className={"inline-flex h-control h-control-icon glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
             </Hint>
@@ -495,10 +528,10 @@ export default function App() {
           : mode === "timeline" ? <TimelineView {...props} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} initialMissionId={initialLink.missionId} />
           : mode === "nodes" ? <NodesPanel state={state} />
-          : <AnalyticsView state={view} />}
+          : <AnalyticsView state={view} onOpenSettings={(section = null) => { setSettingsFocus(section); setSettingsOpen(true); }} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} filter={inboxFilter} onFilterChange={setInboxFilter} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
-        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} agents={state?.agents || []} dailyBudgetUsd={state?.analytics?.dailyBudgetUsd ?? state?.dailyBudgetUsd} />}
       </main>
       {palette && paletteEnabled && (
         <CommandPalette
@@ -523,6 +556,7 @@ export default function App() {
         />
       )}
       {taskOpen && state && <NewTaskModal state={state} onClose={() => setTaskOpen(false)} />}
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       <Toasts />
     </div>
     </TooltipProvider>

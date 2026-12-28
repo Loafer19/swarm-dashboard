@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChartColumn } from "lucide-react";
+import { ArrowRight, ChartColumn } from "lucide-react";
 import { api, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
-import { BudgetEditor } from "../features/BudgetBars.jsx";
-import { Input } from "../ui/index.js";
+import { Button } from "../ui/index.js";
 
 function readLocalBudget() {
   try {
@@ -37,45 +36,149 @@ function tickLabel(value, metric) {
 }
 
 function BurnChart({ series, mode, metric }) {
-  const w = 640;
-  const h = 188;
-  const padL = 48;
-  const padR = 12;
-  const padT = 12;
+  const wrapRef = useRef(null);
+  const [size, setSize] = useState({ w: 640, h: 192 });
+  const [hoverIdx, setHoverIdx] = useState(null);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const nextW = Math.max(280, Math.round(rect.width));
+      const nextH = Math.max(160, Math.round(rect.height || 192));
+      setSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const w = size.w;
+  const h = size.h;
+  const padL = 56;
+  const padR = 16;
+  const padT = 14;
   const padB = 28;
+  const plotW = Math.max(1, w - padL - padR);
+  const plotH = Math.max(1, h - padT - padB);
+
   const valueOf = (d) => Number(metric === "tokens" ? d.tokens : d.costCents) || 0;
   const max = niceTop(Math.max(0, ...series.map(valueOf)), metric);
   const pts = series.map((d, i) => {
-    const x = padL + (series.length <= 1 ? 0 : i / (series.length - 1)) * (w - padL - padR);
-    const y = padT + (1 - valueOf(d) / max) * (h - padT - padB);
-    return { x, y, d };
+    const x = padL + (series.length <= 1 ? 0 : i / (series.length - 1)) * plotW;
+    const y = padT + (1 - valueOf(d) / max) * plotH;
+    return { x, y, d, i };
   });
   const line = pts.map((p) => p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ");
   const area = pts.length ? `${pts[0].x.toFixed(1)},${h - padB} ${line} ${pts[pts.length - 1].x.toFixed(1)},${h - padB}` : "";
   const seen = new Set();
-  const yTicks = [0, 0.5, 1].map((f) => ({ f, y: padT + (1 - f) * (h - padT - padB), label: tickLabel(max * f, metric) })).filter((t) => {
+  const yTicks = [0, 0.5, 1].map((f) => ({ f, y: padT + (1 - f) * plotH, label: tickLabel(max * f, metric) })).filter((t) => {
     if (seen.has(t.label)) return false;
     seen.add(t.label);
     return true;
   });
-  const labelEvery = mode === "hourly" ? 3 : 5;
+
+  // Dynamically space x-axis labels (~72px apart) so they stay crisp and never collide
+  const maxLabels = Math.max(2, Math.floor(plotW / 72));
+  const labelEvery = Math.max(1, Math.ceil(Math.max(1, pts.length) / maxLabels));
+  const hovered = hoverIdx != null && pts[hoverIdx] ? pts[hoverIdx] : null;
+
+  const onPointerMove = (e) => {
+    if (!pts.length || !wrapRef.current) return;
+    const rect = wrapRef.current.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const dist = Math.abs(pts[i].x - mx);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    }
+    setHoverIdx(best);
+  };
+
+  const bucketLabel = (t) => (mode === "hourly" ? timeKyiv(t).slice(0, 5) + " Kyiv" : String(t));
+
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="burn-chart block w-full h-48">
-      {yTicks.map((t) => (
-        <g key={t.f}>
-          <line x1={padL} x2={w - padR} y1={t.y} y2={t.y} style={{ stroke: "var(--chart-grid)" }} />
-          <text x={padL - 6} y={t.y + 3} textAnchor="end" fontSize="10" fontFamily="JetBrains Mono, monospace" style={{ fill: "var(--chart-text)" }}>{t.label}</text>
-        </g>
-      ))}
-      {area && <polygon points={area} style={{ fill: "var(--accent)", fillOpacity: 0.16 }} />}
-      {line && <polyline points={line} fill="none" strokeWidth="2" style={{ stroke: "var(--accent)" }} />}
-      {pts.filter((_, i) => i % labelEvery === 0).map((p) => (
-        <text key={p.d.t} x={p.x} y={h - 8} textAnchor="middle" fontSize="9" fontFamily="JetBrains Mono, monospace" style={{ fill: "var(--chart-text)" }}>
-          {mode === "hourly" ? timeKyiv(p.d.t).slice(0, 5) : String(p.d.t).slice(5)}
-        </text>
-      ))}
-      {pts.map((p) => <circle key={p.d.t + "c"} cx={p.x} cy={p.y} r="2.5" style={{ fill: "var(--accent)" }}><title>{p.d.t}: {fmtCost(p.d.costCents)} · {fmtNum(p.d.tokens)} tok</title></circle>)}
-    </svg>
+    <div
+      ref={wrapRef}
+      className="burn-chart-wrap relative w-full h-48 select-none"
+      onMouseMove={onPointerMove}
+      onMouseLeave={() => setHoverIdx(null)}
+    >
+      <svg
+        width={w}
+        height={h}
+        viewBox={`0 0 ${w} ${h}`}
+        className="burn-chart block w-full h-full"
+        role="img"
+        aria-label="Burn rate chart"
+      >
+        {yTicks.map((t) => (
+          <g key={t.f}>
+            <line x1={padL} x2={w - padR} y1={t.y} y2={t.y} style={{ stroke: "var(--chart-grid)" }} />
+            <text x={padL - 8} y={t.y + 3.5} textAnchor="end" fontSize="10" fontFamily="JetBrains Mono, monospace" style={{ fill: "var(--chart-text)" }}>{t.label}</text>
+          </g>
+        ))}
+        {area && <polygon points={area} style={{ fill: "var(--accent)", fillOpacity: 0.16 }} />}
+        {line && <polyline points={line} fill="none" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" style={{ stroke: "var(--accent)" }} />}
+        {pts.filter((_, i) => i % labelEvery === 0).map((p) => (
+          <text key={p.d.t} x={p.x} y={h - 8} textAnchor="middle" fontSize="10" fontFamily="JetBrains Mono, monospace" style={{ fill: "var(--chart-text)" }}>
+            {mode === "hourly" ? timeKyiv(p.d.t).slice(0, 5) : String(p.d.t).slice(5)}
+          </text>
+        ))}
+        {hovered && (
+          <line
+            x1={hovered.x}
+            x2={hovered.x}
+            y1={padT}
+            y2={h - padB}
+            strokeDasharray="3 3"
+            strokeWidth="1"
+            style={{ stroke: "var(--accent)", strokeOpacity: 0.65 }}
+          />
+        )}
+        {pts.map((p) => {
+          const isHot = hovered && hovered.i === p.i;
+          return (
+            <g key={p.d.t + "c"}>
+              {isHot && <circle cx={p.x} cy={p.y} r="7" style={{ fill: "var(--accent)", fillOpacity: 0.22 }} />}
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={isHot ? 4 : 2.5}
+                style={{ fill: "var(--accent)", stroke: isHot ? "var(--surface-1)" : "none", strokeWidth: isHot ? 1.5 : 0 }}
+              />
+            </g>
+          );
+        })}
+      </svg>
+      {hovered && (
+        <div
+          className="burn-chart-tooltip mono"
+          data-burn-tooltip="1"
+          style={{
+            left: hovered.x > w * 0.68 ? Math.max(8, hovered.x - 168) : Math.min(w - 168, hovered.x + 12),
+            top: Math.max(6, Math.min(h - 62, hovered.y - 26)),
+          }}
+        >
+          <div className="burn-chart-tooltip-time">{bucketLabel(hovered.d.t)}</div>
+          <div className="burn-chart-tooltip-val">
+            <span>{fmtNum(hovered.d.tokens)} tok</span>
+            <span>·</span>
+            <span>{fmtCost(hovered.d.costCents)}</span>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -115,7 +218,7 @@ function ShareTable({ rows, nameOf, total }) {
   );
 }
 
-export default function AnalyticsView({ state }) {
+export default function AnalyticsView({ state, onOpenSettings }) {
   const analytics = state.analytics || { hourly: [], daily: [], byAgent: [], byModel: [], avgCostCents: 0, todayCostCents: 0, spend24hCents: 0, tokens24h: 0, dailyBudgetUsd: state.dailyBudgetUsd };
   const [mode, setMode] = useState("hourly");
   const [metricChoice, setMetricChoice] = useState(null);
@@ -220,36 +323,70 @@ export default function AnalyticsView({ state }) {
         <BurnChart series={series} mode={mode} metric={metric} />
       </section>
 
-      <section className={"glass p-3 sm:p-4 border " + tone}>
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Daily budget</div>
-            <div className="text-sm text-white/70 mt-1">Today {fmtCost(today)}{budgetValid ? " of $" + Number(budgetUsd).toFixed(2) : ""}</div>
+      <section className="glass p-3 sm:p-4" data-agent-usage-table="1">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Agent usage &amp; spend</div>
+            {budgetValid && (
+              <span className={"mono text-[10px] px-2 py-0.5 rounded-full border " + (pct >= 100 ? "border-red-500/50 text-red-300" : pct >= 80 ? "border-yellow-400/50 text-yellow-300" : "border-white/15 text-white/60")}>
+                Daily cap {fmtCost(today)} / ${Number(budgetUsd).toFixed(2)} ({pct.toFixed(0)}%)
+              </span>
+            )}
           </div>
-          <label className="mono text-[11px] text-white/50 ml-auto">USD
-            <Input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder={state.dailyBudgetUsd != null ? String(state.dailyBudgetUsd) : "unset"} className="ml-2 w-24" />
-          </label>
+          {onOpenSettings && (
+            <Button variant="ghost" size="sm" onClick={() => onOpenSettings("budgets")} data-action="edit-caps-settings">
+              Edit caps in Settings <ArrowRight size={12} strokeWidth={1.75} />
+            </Button>
+          )}
         </div>
-        <div className="mt-3 h-2 rounded bg-white/10 overflow-hidden">
-          <div className={"h-full " + (pct >= 100 ? "bg-red-500" : pct >= 80 ? "bg-yellow-400" : "bg-accent")} style={{ width: Math.min(100, budgetValid ? pct : 0) + "%" }} />
-        </div>
-        <div className="mt-1 mono text-[10px] text-white/40">
-          {budgetErr ? <span className="text-red-300">{budgetErr}</span> : !budgetValid ? "Set a daily budget. Saved on the server for every browser (default: DAILY_BUDGET_USD)." : pct >= 100 ? "Over budget" : pct >= 80 ? "Warning — 80% of today's budget" : pct.toFixed(0) + "% of today's budget · saved on server"}
-        </div>
-      </section>
-
-      <section className="glass p-3 sm:p-4">
-        <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-3">Agent budgets</div>
-        <div className="grid md:grid-cols-2 gap-3">
-          {(state.agents || []).map((agent) => (
-            <div key={agent.id} className={"rounded-md border p-3 " + (agent.budget?.level === "over" ? "border-red-500/50 bg-red-500/10" : agent.budget?.level === "warn" ? "border-yellow-400/40 bg-yellow-400/10" : "border-white/10")}>
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <div className="text-sm font-medium truncate">{agent.name}</div>
-                <div className="mono text-[10px] uppercase text-white/40">{agent.budget?.level || "ok"}</div>
-              </div>
-              <BudgetEditor agent={agent} />
-            </div>
-          ))}
+        <div className="overflow-x-auto scroll-thin">
+          <table className="w-full min-w-[520px] text-left">
+            <thead>
+              <tr className="mono text-[10px] uppercase tracking-wider text-white/40">
+                <th className="font-medium py-1.5 pr-3">Agent</th>
+                <th className="font-medium py-1.5 pr-3">Tokens 24h</th>
+                <th className="font-medium py-1.5 pr-3">Today</th>
+                <th className="font-medium py-1.5 pr-3">Month</th>
+                <th className="font-medium py-1.5 w-[28%]">Cap</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(state.agents || []).map((agent) => {
+                const b = agent.budget || {};
+                const row24 = (analytics.byAgent || []).find((r) => r.agentId === agent.id || r.key === agent.id);
+                const hasCap = b.dailyUsd != null || b.monthlyUsd != null;
+                const capPct = b.dailyUsd != null ? (b.dailyPct || 0) : (b.monthlyPct || 0);
+                const capTone = capPct >= 100 ? "bg-red-500" : capPct >= 80 ? "bg-yellow-400" : "bg-accent";
+                const capLabel = [
+                  b.dailyUsd != null ? "$" + (Number(b.dailyUsd) % 1 ? Number(b.dailyUsd).toFixed(2) : Number(b.dailyUsd).toFixed(0)) + "/d" : null,
+                  b.monthlyUsd != null ? "$" + (Number(b.monthlyUsd) % 1 ? Number(b.monthlyUsd).toFixed(2) : Number(b.monthlyUsd).toFixed(0)) + "/m" : null,
+                ].filter(Boolean).join(" · ");
+                return (
+                  <tr key={agent.id} className="border-t border-white/[0.06] text-sm">
+                    <td className="py-2 pr-3 font-medium truncate max-w-[180px]" title={agent.name}>{agent.name}</td>
+                    <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtNum(row24?.tokens || 0)}</td>
+                    <td className="py-2 pr-3 mono text-xs tabular-nums">{fmtCost(b.spentTodayCents || 0)}</td>
+                    <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtCost(b.spentMonthCents || 0)}</td>
+                    <td className="py-2">
+                      {hasCap ? (
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-1.5 rounded bg-white/10 overflow-hidden">
+                            <div className={"h-full " + capTone} style={{ width: Math.min(100, capPct) + "%" }} />
+                          </div>
+                          <span className="mono text-[10px] text-white/60 whitespace-nowrap tabular-nums">{capLabel} · {Math.round(capPct)}%</span>
+                        </div>
+                      ) : (
+                        <span className="mono text-[11px] text-white/40">No cap</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {(state.agents || []).length === 0 && (
+                <tr><td colSpan={5} className="py-3 text-white/40 text-sm">No agents registered.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </section>
 

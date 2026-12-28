@@ -1526,15 +1526,119 @@ button.kpi-tile { cursor: pointer; }
   padding: 36px 20px;
 }
 .msn-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  display: flex;
+  flex-direction: column;
   gap: 14px;
+  min-width: 0;
+}
+.msn-graph-card { padding: 14px; min-width: 0; }
+
+/* Mission detail tabs: Overview / Feed / Blackboard / Telemetry, full width */
+.msn-detail-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 14px;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.msn-detail-tabs::-webkit-scrollbar { display: none; }
+.msn-detail-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.msn-detail-tab:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.msn-detail-tab.on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.msn-detail-tab.on svg { color: var(--accent); }
+.msn-detail-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+.msn-detail-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+.msn-detail-tab.on .msn-detail-tab-count {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
+.msn-detail-body { min-width: 0; }
+.msn-detail-body .msn-hub { max-width: none; }
+.msn-detail-body .msn-feed {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  align-content: start;
+  max-height: 620px;
+}
+.msn-detail-body .msn-feed > .mono { grid-column: 1 / -1; }
+.msn-detail-body .msn-blackboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   align-items: start;
+  gap: 12px;
+  max-height: none;
+  overflow: visible;
 }
-@media (max-width: 1024px) {
-  .msn-workspace { grid-template-columns: minmax(0, 1fr); }
+.msn-detail-body .msn-blackboard > .msn-lock-alert,
+.msn-detail-body .msn-blackboard > .msn-bb-form,
+.msn-detail-body .msn-blackboard > .mono { grid-column: 1 / -1; }
+.msn-detail-body .msn-bb-section {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  gap: 6px;
 }
-.msn-graph-card, .msn-feed-card { padding: 14px; min-width: 0; }
+.msn-detail-body .msn-telemetry {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  align-items: start;
+  max-height: none;
+  overflow: visible;
+  padding-right: 0;
+}
+@media (max-width: 640px) {
+  .msn-detail-tab { padding: 0 8px; }
+  .msn-detail-body .msn-feed,
+  .msn-detail-body .msn-blackboard,
+  .msn-detail-body .msn-telemetry { grid-template-columns: minmax(0, 1fr); }
+}
 .msn-graph {
   position: relative;
   display: flex;
@@ -1778,11 +1882,6 @@ button.kpi-tile { cursor: pointer; }
 .msn-policy-co_pilot { color: #fcd34d; border-color: color-mix(in srgb, #f5c542 50%, transparent); }
 .msn-policy-guardrailed { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
 .msn-policy-full_auto { color: #6ee7b7; border-color: color-mix(in srgb, #3ddc97 50%, transparent); }
-.msn-feed-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; min-width: 0; }
-.msn-feed-tabs { display: inline-flex; flex-wrap: wrap; gap: 1px; min-width: 0; }
-.msn-feed-tab { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex-shrink: 0; border: 1px solid transparent; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 600; padding: 2px 4px; border-radius: var(--radius-sm); cursor: pointer; }
-.msn-feed-count { white-space: nowrap; flex-shrink: 0; margin-left: auto; }
-.msn-feed-tab.on { color: var(--text); border-color: var(--border); background: color-mix(in srgb, var(--text) 5%, transparent); }
 .msn-blackboard { display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto; }
 .msn-bb-section { display: flex; flex-direction: column; gap: 4px; }
 .msn-bb-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; color: var(--text); }
@@ -2660,4 +2759,532 @@ button.kpi-tile:hover {
 [data-theme="paper"] .ui-tooltip-arrow,
 [data-theme="anime"] .ui-tooltip-arrow {
   fill: var(--text-primary);
+}
+
+/* ============================================================================
+   Safe Deletions (2-step ConfirmDeleteButton), Shortcuts Modal & Toast Polish
+   ============================================================================ */
+.confirm-del-btn {
+  gap: 5px;
+  white-space: nowrap;
+}
+.confirm-del-icon {
+  width: 28px;
+  padding: 0;
+}
+.confirm-del-armed {
+  font-weight: 700;
+  animation: confirmPop 0.14s ease-out;
+}
+@keyframes confirmPop {
+  0% { transform: scale(0.95); }
+  100% { transform: scale(1); }
+}
+
+/* Theme-aware toast contrast (especially Paper Studio & Anime) */
+.toast {
+  border-radius: var(--radius-md);
+  box-shadow: var(--card-lift-shadow);
+}
+.toast-ok {
+  color: var(--status-idle);
+  border-color: color-mix(in srgb, var(--status-idle) 45%, var(--border));
+}
+.toast-err {
+  color: var(--status-error);
+  border-color: color-mix(in srgb, var(--status-error) 50%, var(--border));
+}
+
+/* Keyboard shortcuts modal */
+.shortcuts-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.shortcuts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+
+/* Playbooks history row with hover actions */
+.pb-history-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pb-history-item > .pb-history-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pb-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+
+/* ============================================================================
+   Unified DrawerShell, Unified Run/Mission History & Burn Chart Tooltip
+   ============================================================================ */
+.drawer-shell {
+  background: var(--surface-1);
+  border-left: 1px solid var(--border-subtle);
+  animation: drawerSlideIn 0.16s ease-out;
+}
+@keyframes drawerSlideIn {
+  from { opacity: 0.75; transform: translateX(12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@media (min-width: 640px) {
+  .drawer-shell.drawer-size-sm { width: 380px; }
+  .drawer-shell.drawer-size-md { width: 440px; }
+  .drawer-shell.drawer-size-lg { width: 540px; }
+  .has-inspector .layer-drawer.drawer-shell { width: 440px; }
+}
+@media (min-width: 1280px) {
+  .has-inspector .layer-drawer.drawer-shell { width: 440px; right: 448px; }
+}
+
+.drawer-shell .drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  select: none;
+  user-select: none;
+}
+.drawer-head-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.drawer-head-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.drawer-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.drawer-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.drawer-shell .drawer-title {
+  margin: 0;
+  font-family: var(--font-sans, inherit);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer-subtitle {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+.drawer-head-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  flex-shrink: 0;
+}
+.drawer-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.drawer-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.drawer-close-btn:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  border-color: var(--border-subtle);
+}
+.drawer-close-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.drawer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--text-primary) 2%, transparent);
+  flex-shrink: 0;
+}
+.drawer-shell .drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 16px 18px;
+}
+.drawer-section-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+.drawer-shell .drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  flex-shrink: 0;
+}
+
+/* Unified Run & Mission History Toolbar + Items */
+.msn-history-panel,
+.history-panel {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.history-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.history-heading-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.history-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  border: 1px solid var(--border-subtle);
+}
+.history-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 320px;
+  padding-right: 2px;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--text-primary) 2.5%, transparent);
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.history-item:hover {
+  border-color: var(--border-hover);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+.history-item.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-1));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.history-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.history-item-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.history-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--status-muted);
+}
+.history-dot-running { background: var(--status-running); }
+.history-dot-idle { background: var(--status-idle); }
+.history-dot-warn { background: var(--status-warn); }
+.history-dot-error { background: var(--status-error); }
+.history-dot-muted { background: var(--status-muted); }
+.history-dot.is-live {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-running) 28%, transparent);
+}
+.history-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.history-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.history-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+.history-item-title strong {
+  font-weight: 600;
+}
+.history-item-sub {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.history-status-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+.history-pill-running {
+  color: var(--status-running);
+  border-color: color-mix(in srgb, var(--status-running) 40%, transparent);
+  background: color-mix(in srgb, var(--status-running) 12%, transparent);
+}
+.history-pill-idle {
+  color: var(--status-idle);
+  border-color: color-mix(in srgb, var(--status-idle) 40%, transparent);
+  background: color-mix(in srgb, var(--status-idle) 12%, transparent);
+}
+.history-pill-warn {
+  color: var(--status-warn);
+  border-color: color-mix(in srgb, var(--status-warn) 40%, transparent);
+  background: color-mix(in srgb, var(--status-warn) 12%, transparent);
+}
+.history-pill-error {
+  color: var(--status-error);
+  border-color: color-mix(in srgb, var(--status-error) 45%, transparent);
+  background: color-mix(in srgb, var(--status-error) 12%, transparent);
+}
+.history-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+.history-meta-sep {
+  opacity: 0.45;
+}
+.history-meta-bar {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+}
+/* Run History: identical panel chrome, list scroll and row actions in DAG Pipelines and Supervisor Missions */
+.pb-history.history-panel {
+  padding: 12px 14px;
+  gap: 10px;
+}
+.history-heading-icon {
+  color: var(--text-muted);
+}
+.history-item-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+  min-width: 88px;
+}
+.history-item-actions .history-icon-btn,
+.history-item-actions .confirm-del-icon,
+.history-item-actions .copy-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.history-item-actions .confirm-del-btn:disabled {
+  opacity: 0.35;
+}
+/* Secondary actions stay dim until hover/focus; the selected row always shows them clearly */
+.history-item.is-selected .hover-reveal-actions {
+  opacity: 1;
+}
+
+/* Burn rate chart hover tooltip */
+.burn-chart-wrap {
+  cursor: crosshair;
+}
+.burn-chart-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 10;
+  min-width: 152px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-3, var(--surface-2));
+  color: var(--text-primary);
+  box-shadow: var(--card-lift-shadow);
+  font-size: 11px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.burn-chart-tooltip-time {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+.burn-chart-tooltip-val {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+[data-theme="paper"] .burn-chart-tooltip,
+[data-theme="anime"] .burn-chart-tooltip {
+  background: var(--surface-1);
+  border-color: var(--border-subtle);
+}
+
+/* Run History: "Clear finished (N)" is a real compact bordered button in both tabs */
+.history-toolbar .history-clear-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+.history-toolbar .history-clear-btn:hover:not(:disabled):not(.confirm-del-armed) {
+  color: var(--status-error);
+  background: color-mix(in srgb, var(--status-error) 12%, transparent);
+  border-color: color-mix(in srgb, var(--status-error) 45%, transparent);
+}
+.history-toolbar .history-clear-btn.confirm-del-armed {
+  color: #fff;
+  background: var(--status-error);
+  border-color: var(--status-error);
+  font-weight: 700;
+}
+.history-toolbar .history-clear-btn.confirm-del-armed:hover:not(:disabled) {
+  filter: brightness(1.08);
 }

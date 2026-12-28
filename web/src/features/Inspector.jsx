@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { ArrowRight, X } from "lucide-react";
+import { Activity, ArrowRight, Bot, FileText } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
-import { localRunDiff } from "../api.js";
-import { CopyButton, Hint, Input } from "../ui/index.js";
+import { deleteIssue, localRunDiff } from "../api.js";
+import { pushToast } from "../toast.js";
+import { ConfirmDeleteButton, CopyButton, DrawerShell, Hint, Input } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
 import { BudgetBars } from "./BudgetBars.jsx";
@@ -83,6 +84,23 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
     return () => { cancelled = true; };
   }, [diffRun?.id, diffRun?.status, state?.source, state?.adapter?.id, state?.generatedAt]);
 
+  const canDeleteIssue = Boolean(
+    issue &&
+    (state?.source === "local" || state?.adapter?.id === "local" || state?.mode === "demo" || state?.demo) &&
+    issue.status !== "in_progress" &&
+    !(state.runs || []).some((r) => r.issueId === issue.id && ["running", "queued", "starting"].includes(r.status))
+  );
+  const removeIssue = async () => {
+    if (!issue) return;
+    try {
+      await deleteIssue(issue.id);
+      pushToast({ ok: true, text: "Deleted " + (issue.identifier || "issue") });
+      onClose();
+    } catch (e) {
+      pushToast({ ok: false, text: e.message || "Could not delete issue" });
+    }
+  };
+
   const sendSteer = async () => {
     if (!issueId || !steer.trim()) return;
     await run("steer", "/api/control/issues/" + issueId + "/steer", { body: steer.trim(), agentId: agent?.id || assignee?.id });
@@ -90,19 +108,42 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
     api("/api/issues/" + issueId + "/comments").then(setComments).catch(() => {});
   };
 
+  const kindIcon = selected.kind === "agent"
+    ? <Bot size={16} strokeWidth={1.75} />
+    : selected.kind === "run"
+      ? <Activity size={16} strokeWidth={1.75} />
+      : <FileText size={16} strokeWidth={1.75} />;
+  const kindTitle = selected.kind === "agent"
+    ? (agent?.name || "Agent Inspector")
+    : selected.kind === "run"
+      ? (focusRun?.issueIdentifier || "Run Inspector")
+      : (issue?.identifier || "Issue Inspector");
+  const kindSubtitle = selected.kind + " inspector";
+
   return (
-    <aside className="layer-inspector" aria-label={selected.kind + " inspector"}>
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.06] select-none">
-        <div className="mono text-[10px] uppercase tracking-[0.25em] text-accent truncate">{selected.kind} inspector</div>
-        <button type="button" onClick={onClose} className="close-x" aria-label="Close inspector"><X size={16} strokeWidth={1.75} /></button>
-      </div>
-      {(agent || focusRun) && (
-        <div className="px-4 pt-2 flex gap-1 select-none">
-          <button type="button" onClick={() => setTab("overview")} className={"mono text-[11px] px-2.5 py-1 rounded-md " + (tab === "overview" ? "bg-accent text-black font-bold" : "text-white/55 hover:text-white")}>Overview</button>
-          <button type="button" onClick={() => setTab("console")} className={"mono text-[11px] px-2.5 py-1 rounded-md " + (tab === "console" ? "bg-accent text-black font-bold" : "text-white/55 hover:text-white")}>Live console</button>
+    <DrawerShell
+      open
+      mode="docked"
+      size="md"
+      onClose={onClose}
+      icon={kindIcon}
+      title={kindTitle}
+      subtitle={kindSubtitle}
+      label={selected.kind + " inspector"}
+      tabs={(agent || focusRun) ? (
+        <div className="seg" role="tablist" aria-label="Inspector view">
+          <button type="button" role="tab" aria-selected={tab === "overview"} data-on={tab === "overview" ? "1" : "0"} onClick={() => setTab("overview")}>Overview</button>
+          <button type="button" role="tab" aria-selected={tab === "console"} data-on={tab === "console" ? "1" : "0"} onClick={() => setTab("console")}>Live console</button>
         </div>
-      )}
-      <div className={"flex-1 min-h-0 p-4 " + (tab === "console" && (agent || focusRun) ? "flex flex-col" : "overflow-y-auto scroll-thin space-y-4")}>
+      ) : null}
+      bodyClassName={tab === "console" && (agent || focusRun) ? "flex flex-col overflow-hidden" : "space-y-4"}
+      footer={issueId ? (
+        <div className="flex gap-2 w-full">
+          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 text-xs mono" />
+          <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
+        </div>
+      ) : null}
+    >
         {tab === "console" && (agent || focusRun) ? (
           <LiveConsole
             tall
@@ -251,13 +292,6 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
         )}
         </>
         )}
-      </div>
-      {issueId && (
-        <div className="p-3 border-t border-white/10 flex gap-2 shrink-0 bg-inherit">
-          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 text-xs mono" />
-          <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
-        </div>
-      )}
-    </aside>
+    </DrawerShell>
   );
 }

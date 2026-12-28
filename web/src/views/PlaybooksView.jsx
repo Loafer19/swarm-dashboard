@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, RefreshCw, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, RefreshCw, RotateCcw, Clock, Coins, Copy, Cpu, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
 } from "lucide-react";
-import { api } from "../api.js";
+import { api, clearFinishedPlaybookRuns, deletePlaybookRun } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, Drawer, Hint, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import MissionsPanel from "../features/MissionsPanel.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
@@ -383,9 +383,13 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
             <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name}><Copy size={14} strokeWidth={1.75} /></Button>
           </Hint>
           {!pb.builtin && (
-            <Hint content="Delete playbook" side="top">
-              <Button variant="ghost" onClick={() => onDelete(pb)} aria-label={"Delete " + pb.name}><Trash2 size={14} strokeWidth={1.75} /></Button>
-            </Hint>
+            <ConfirmDeleteButton
+              iconOnly
+              tooltip="Delete playbook"
+              ariaLabel={"Delete " + pb.name}
+              dataAction="delete-playbook"
+              onConfirm={() => onDelete(pb)}
+            />
           )}
         </div>
       </div>
@@ -787,6 +791,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const [runs, setRuns] = useState([]);
   const [mode, setMode] = useState(null);
   const [selectedRunId, setSelectedRunId] = useState(() => initialRunId || null);
+  const [runFilter, setRunFilter] = useState("all");
   useEffect(() => { if (initialRunId) setSelectedRunId(initialRunId); }, [initialRunId]);
   const [metric, setMetric] = useState(() => localStorage.getItem("swarm.pbMetric") || "time");
   const [launch, setLaunch] = useState(null);
@@ -827,6 +832,10 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
         next[i] = run;
         return next;
       });
+    } else if (m.type === "playbook_run_deleted" && m.id) {
+      setRuns((prev) => prev.filter((r) => r.id !== m.id));
+    } else if (m.type === "playbook_runs_cleared") {
+      reload();
     } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
       setPlaybooks(m.playbooks);
       setInitialLoading(false);
@@ -896,13 +905,41 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   };
 
   const remove = async (pb) => {
-    if (!window.confirm("Delete playbook “" + pb.name + "”?")) return;
     try {
       await api("/api/playbooks/" + pb.id, { method: "DELETE" });
       setPlaybooks((prev) => prev.filter((p) => p.id !== pb.id));
       pushToast({ ok: true, text: "Deleted " + pb.name });
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
+
+  const removeRun = async (run) => {
+    try {
+      await deletePlaybookRun(run.id);
+      setRuns((prev) => prev.filter((r) => r.id !== run.id));
+      if (selectedRunId === run.id) setSelectedRunId(null);
+      pushToast({ ok: true, text: "Run deleted" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const clearFinished = async () => {
+    try {
+      const res = await clearFinishedPlaybookRuns();
+      setRuns((prev) => prev.filter((r) => ACTIVE.has(r.status)));
+      pushToast({ ok: true, text: "Cleared " + (res.removed || 0) + " finished runs" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const rerun = async (r) => {
+    const pb = playbooks.find((p) => p.id === r.playbookId);
+    if (!pb) { pushToast({ ok: false, text: "Original playbook no longer exists" }); return; }
+    try {
+      await start(pb, r.task, r.budgetCapUsd);
+      pushToast({ ok: true, text: "Re-run launched" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const finishedRunsCount = useMemo(() => countFinished(runs), [runs]);
+  const filteredRuns = useMemo(() => runs.filter((r) => matchesHistoryFilter(r.status, runFilter)), [runs, runFilter]);
 
   return (
     <div className="pb-view scroll-thin" data-view="playbooks">
@@ -971,13 +1008,27 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             </Panel>
           )}
 
-          <Panel className="pb-history">
-            <div className="pb-section-head"><span className="mono text-[10px] tracking-[0.2em] text-white/60">RECENT RUNS · {runs.length}</span></div>
-            <div className="pb-history-list scroll-thin">
-              {runs.map((r) => (
-                <button key={r.id} type="button" className={"pb-history-row" + (shownRun?.id === r.id ? " on" : "")} onClick={() => setSelectedRunId(r.id)} data-history={r.id}>
-                  <StatusPill status={r.status} />
-                  <span className="pb-history-name truncate"><b>{r.playbookName}</b> · {r.task}</span>
+          <Panel className="pb-history history-panel" data-run-history="dag">
+            <HistoryToolbar
+              title="Run History"
+              count={filteredRuns.length}
+              totalCount={runs.length}
+              filter={runFilter}
+              onFilterChange={setRunFilter}
+              filterAriaLabel="Filter runs by status"
+              filterAttr="run"
+              finishedCount={finishedRunsCount}
+              onClearFinished={clearFinished}
+              clearTooltip="Remove all completed, failed, and stopped runs"
+              clearDataAction="clear-finished-runs"
+            />
+            <div className="history-list scroll-thin" role="list" aria-label="Run History">
+              {filteredRuns.map((r) => {
+                const startedTime = r.startedAt
+                  ? new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
+                  : "";
+                const stepCount = Array.isArray(r.steps) ? r.steps.length : 0;
+                const stepBar = stepCount > 0 ? (
                   <span className="pb-history-mini mono" title="Share of time per step">
                     {r.steps.map((s, i) => {
                       const tot = r.steps.reduce((a, x) => a + (x.elapsedSec || 0), 0);
@@ -985,13 +1036,45 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
                       return <i key={i} style={{ width: w + "%", background: SEG_COLORS[i % SEG_COLORS.length], opacity: s.elapsedSec ? 1 : 0.25 }} />;
                     })}
                   </span>
-                  <span className="mono pb-history-stat">{fmtSecs(r.elapsedSec)}</span>
-                  <span className="mono pb-history-stat">{fmtTokens(r.tokens)} tok</span>
-                  <span className="mono pb-history-stat">{fmtUsd(r.costUsd)}</span>
-                  <span className="mono pb-history-stat text-white/50">{new Date(r.startedAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })}</span>
-                </button>
-              ))}
-              {!runs.length && !initialLoading && <div className="mono text-[11px] text-white/50 px-1 py-2">No runs yet.</div>}
+                ) : null;
+                return (
+                  <HistoryItem
+                    key={r.id}
+                    id={r.id}
+                    selected={shownRun?.id === r.id}
+                    onSelect={() => setSelectedRunId(r.id)}
+                    status={r.status}
+                    title={r.playbookName}
+                    subtitle={r.task}
+                    tooltip={r.playbookName + (r.task ? " · " + r.task : "") + " (" + r.status + ")"}
+                    meta={[
+                      startedTime,
+                      stepCount ? stepCount + (stepCount === 1 ? " step" : " steps") : null,
+                      fmtSecs(r.elapsedSec),
+                      fmtTokens(r.tokens) + " tok",
+                      fmtUsd(r.costUsd),
+                    ]}
+                    bar={stepBar}
+                    dataAttr={{ "data-history-item": r.id }}
+                    buttonDataAttr={{ "data-history": r.id }}
+                    actions={
+                      <HistoryActions
+                        id={r.id}
+                        status={r.status}
+                        kind="run"
+                        title={r.playbookName}
+                        onRepeat={() => rerun(r)}
+                        onDelete={() => removeRun(r)}
+                      />
+                    }
+                  />
+                );
+              })}
+              {!filteredRuns.length && !initialLoading && (
+                <div className="mono text-[11px] text-white/50 px-2 py-3 text-center">
+                  {runs.length ? "No runs match this filter." : "No runs yet."}
+                </div>
+              )}
             </div>
           </Panel>
         </div>

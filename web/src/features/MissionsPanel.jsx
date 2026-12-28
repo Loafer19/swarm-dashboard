@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Check, ChevronDown, ChevronUp, Clock, Coins, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, BarChart3, Bot, ClipboardList, LayoutDashboard, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
+import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, CopyButton, Drawer, Hint, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
@@ -93,19 +93,19 @@ function workerVisualStatus(s) {
   return "pending";
 }
 
-function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigured = false, onClose, onCreated }) {
+function NewMissionModal({ agents, initialTopologyId = "", initialMission = null, supervisorApiConfigured = false, onClose, onCreated }) {
   const [presetId, setPresetId] = useState("");
-  const [title, setTitle] = useState("");
-  const [goal, setGoal] = useState("");
-  const [goalDirty, setGoalDirty] = useState(false);
-  const [supervisorAgentId, setSupervisorAgentId] = useState(agents[0]?.id || "");
-  const [maxWorkers, setMaxWorkers] = useState("5");
-  const [maxCycles, setMaxCycles] = useState("8");
-  const [budgetCapUsd, setBudgetCapUsd] = useState("15");
-  const [maxTokens, setMaxTokens] = useState("");
+  const [title, setTitle] = useState(() => initialMission?.title ? (initialMission.title + " (copy)").slice(0, 100) : "");
+  const [goal, setGoal] = useState(() => initialMission?.goal || "");
+  const [goalDirty, setGoalDirty] = useState(() => Boolean(initialMission?.goal));
+  const [supervisorAgentId, setSupervisorAgentId] = useState(initialMission?.supervisorAgentId || agents[0]?.id || "");
+  const [maxWorkers, setMaxWorkers] = useState(() => String(initialMission?.maxWorkers ?? "5"));
+  const [maxCycles, setMaxCycles] = useState(() => String(initialMission?.maxCycles ?? "8"));
+  const [budgetCapUsd, setBudgetCapUsd] = useState(() => String(initialMission?.budgetCapUsd ?? "15"));
+  const [maxTokens, setMaxTokens] = useState(() => initialMission?.maxTokens ? String(initialMission.maxTokens) : "");
   const [supervisorMode, setSupervisorMode] = useState("auto");
-  const [autonomyPolicy, setAutonomyPolicy] = useState("guardrailed");
-  const [topologyId, setTopologyId] = useState(initialTopologyId || "");
+  const [autonomyPolicy, setAutonomyPolicy] = useState(() => initialMission?.autonomyPolicy || "guardrailed");
+  const [topologyId, setTopologyId] = useState(initialTopologyId || initialMission?.topologyId || "");
   const [projectScopeId, setProjectScopeId] = useState("");
   const [topologies, setTopologies] = useState([]);
   const [projectScopes, setProjectScopes] = useState([]);
@@ -114,7 +114,7 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
   const [customRepoPath, setCustomRepoPath] = useState("");
   const [branchChoice, setBranchChoice] = useState("");
   const [customBranch, setCustomBranch] = useState("");
-  const [targetNode, setTargetNode] = useState("auto");
+  const [targetNode, setTargetNode] = useState(() => initialMission?.targetNode || "auto");
   const [workerNodes, setWorkerNodes] = useState([]);
   const [busy, setBusy] = useState(false);
 
@@ -957,9 +957,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [cloneSource, setCloneSource] = useState(null);
+  const [missionFilter, setMissionFilter] = useState("all");
   const [presetTopologyId, setPresetTopologyId] = useState("");
   const [busy, setBusy] = useState(false);
-  const [feedTab, setFeedTab] = useState("feed");
+  const [feedTab, setFeedTab] = useState("overview");
   const loaded = useRef(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [supervisorApiConfigured, setSupervisorApiConfigured] = useState(false);
@@ -991,7 +993,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   }, [missions, onActiveCountChange]);
 
   useEffect(() => onWsMessage((m) => {
-    if (m.type === "mission" && m.mission) {
+    if (m.type === "mission_deleted" && m.id) {
+      setMissions((prev) => prev.filter((x) => x.id !== m.id));
+    } else if (m.type === "missions_cleared") {
+      reload();
+    } else if (m.type === "mission" && m.mission) {
       setMissions((prev) => {
         const idx = prev.findIndex((x) => x.id === m.mission.id);
         if (idx >= 0) {
@@ -1010,10 +1016,38 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
     return () => clearInterval(t);
   }, [reload]);
 
+  const finishedMissionsCount = useMemo(() => countFinished(missions), [missions]);
+  const filteredMissions = useMemo(() => missions.filter((m) => matchesHistoryFilter(m.status, missionFilter)), [missions, missionFilter]);
+
+  const removeMission = async (m) => {
+    try {
+      await deleteMission(m.id);
+      setMissions((prev) => prev.filter((x) => x.id !== m.id));
+      if (selectedId === m.id) setSelectedId(null);
+      pushToast({ ok: true, text: "Mission deleted" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const clearFinished = async () => {
+    try {
+      const res = await clearFinishedMissions();
+      setMissions((prev) => prev.filter((x) => ACTIVE_STATUS.has(x.status)));
+      pushToast({ ok: true, text: "Cleared " + (res.removed || 0) + " finished missions" });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const openClone = (m) => {
+    setPresetTopologyId(m.topologyId || "");
+    setCloneSource(m);
+    setNewOpen(true);
+    pushToast({ ok: true, text: "Cloned mission settings" });
+  };
+
   const shown = useMemo(() => {
-    if (selectedId) return missions.find((m) => m.id === selectedId) || missions[0] || null;
-    return missions.find((m) => ACTIVE_STATUS.has(m.status)) || missions[0] || null;
-  }, [missions, selectedId]);
+    const pool = filteredMissions.length ? filteredMissions : missions;
+    if (selectedId) return pool.find((m) => m.id === selectedId) || pool[0] || null;
+    return pool.find((m) => ACTIVE_STATUS.has(m.status)) || pool[0] || null;
+  }, [missions, filteredMissions, selectedId]);
 
   const liveSelectedWorker = useMemo(() => {
     if (!selectedWorker || !shown) return null;
@@ -1085,31 +1119,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
-          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setNewOpen(true); }} data-action="new-mission">
+          <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setCloneSource(null); setNewOpen(true); }} data-action="new-mission">
             <Plus size={14} strokeWidth={1.75} /> New Mission
           </Button>
         </div>
       </div>
-
-      {missions.length > 0 && (
-        <div className="msn-tabs scroll-thin" role="tablist" aria-label="Missions">
-          {missions.slice(0, 12).map((m) => (
-            <Hint key={m.id} content={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status} side="bottom">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={shown?.id === m.id}
-                className={"msn-tab" + (shown?.id === m.id ? " msn-tab-on" : "")}
-                onClick={() => { setSelectedId(m.id); setSelectedWorker(null); }}
-              >
-                <span className="truncate max-w-[160px]">{m.title}</span>
-                <span className="mono text-[10px] opacity-65">C{m.cycle}/{m.maxCycles}</span>
-                <MissionStatusPill status={m.status} />
-              </button>
-            </Hint>
-          ))}
-        </div>
-      )}
 
       {!shown && initialLoading ? (
         <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">
@@ -1129,7 +1143,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         </Panel>
       ) : (
         <div className="msn-workspace">
-          <Panel className="msn-graph-card">
+          <Panel className="msn-graph-card msn-detail-card" data-mission-detail="1">
             <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-white/10">
               <div className="min-w-0">
                 <div className="text-[14px] font-semibold truncate">{shown.title}</div>
@@ -1156,6 +1170,20 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                   </Button>
                 </Hint>
                 <PolicyPill policy={shown.autonomyPolicy} />
+                <Hint content="Clone mission goal & settings into New Mission" side="top">
+                  <Button variant="ghost" size="sm" onClick={() => openClone(shown)} data-action="clone-mission">
+                    <Copy size={14} strokeWidth={1.75} /> Clone
+                  </Button>
+                </Hint>
+                {!ACTIVE_STATUS.has(shown.status) && (
+                  <ConfirmDeleteButton
+                    iconOnly
+                    tooltip="Delete mission"
+                    ariaLabel={"Delete mission " + shown.title}
+                    dataAction="delete-mission"
+                    onConfirm={() => removeMission(shown)}
+                  />
+                )}
               </div>
               {shown.summary && shown.status === "done" && (
                 <span className="mono text-[11px] text-green-300 hidden sm:inline truncate max-w-[260px]" title={shown.summary}>
@@ -1222,37 +1250,39 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
               </div>
             )}
 
-            <HubSpokeGraph
-              mission={shown}
-              selectedWorkerId={liveSelectedWorker?.id || null}
-              onSelectWorker={(w) => setSelectedWorker(w)}
-              onNudge={doNudge}
-              onAction={doAction}
-              busy={busy}
-            />
-          </Panel>
 
-          {/* Decision Feed / Blackboard */}
-          <Panel className="msn-feed-card">
-            <div className="msn-feed-head pb-2 mb-2 border-b border-white/10">
-              <div className="msn-feed-tabs" role="tablist" aria-label="Mission feed">
-                <button type="button" role="tab" aria-selected={feedTab === "feed"} className={"msn-feed-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
-                  <Activity size={14} strokeWidth={1.75} className="text-accent" /> Feed
-                </button>
-                <button type="button" role="tab" aria-selected={feedTab === "blackboard"} className={"msn-feed-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
-                  Blackboard ({blackboardCount(shown.blackboard)})
-                </button>
-                <button type="button" role="tab" aria-selected={feedTab === "telemetry"} className={"msn-feed-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => setFeedTab("telemetry")} data-feed-tab="telemetry">
-                  <BarChart3 size={12} strokeWidth={1.75} /> Telemetry
-                </button>
-              </div>
-              {feedTab === "feed" && <span className="msn-feed-count mono text-[10px] text-white/45">{(shown.decisions || []).length} events</span>}
-            </div>
-            {feedTab === "blackboard" ? (
-              <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
-            ) : feedTab === "telemetry" ? (
-              <TelemetryPanel mission={shown} />
-            ) : (
+        <div className="msn-detail-tabs" role="tablist" aria-label="Mission detail">
+          <button type="button" role="tab" id="msn-tab-overview" aria-controls="msn-tabpanel" aria-selected={feedTab === "overview"} className={"msn-detail-tab" + (feedTab === "overview" ? " on" : "")} onClick={() => setFeedTab("overview")} data-feed-tab="overview">
+            <LayoutDashboard size={14} strokeWidth={1.75} className="shrink-0" /> Overview
+          </button>
+          <button type="button" role="tab" id="msn-tab-feed" aria-controls="msn-tabpanel" aria-selected={feedTab === "feed"} className={"msn-detail-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
+            <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Feed
+            <span className="msn-detail-tab-count mono" data-feed-count="1">{(shown.decisions || []).length}</span>
+          </button>
+          <button type="button" role="tab" id="msn-tab-blackboard" aria-controls="msn-tabpanel" aria-selected={feedTab === "blackboard"} className={"msn-detail-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
+            <ClipboardList size={14} strokeWidth={1.75} className="shrink-0" /> Blackboard
+            <span className="msn-detail-tab-count mono" data-blackboard-count="1">{blackboardCount(shown.blackboard)}</span>
+          </button>
+          <button type="button" role="tab" id="msn-tab-telemetry" aria-controls="msn-tabpanel" aria-selected={feedTab === "telemetry"} className={"msn-detail-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => setFeedTab("telemetry")} data-feed-tab="telemetry">
+            <BarChart3 size={14} strokeWidth={1.75} className="shrink-0" /> Telemetry
+          </button>
+        </div>
+
+        <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
+          {feedTab === "overview" ? (
+            <HubSpokeGraph
+                mission={shown}
+                selectedWorkerId={liveSelectedWorker?.id || null}
+                onSelectWorker={(w) => setSelectedWorker(w)}
+                onNudge={doNudge}
+                onAction={doAction}
+                busy={busy}
+              />
+          ) : feedTab === "blackboard" ? (
+            <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
+          ) : feedTab === "telemetry" ? (
+            <TelemetryPanel mission={shown} />
+          ) : (
             <div className="msn-feed scroll-thin">
               {(shown.decisions || []).length === 0 ? (
                 <div className="mono text-[11px] text-white/40 py-4 text-center">Waiting for first supervisor cycle…</div>
@@ -1267,11 +1297,69 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 </div>
               ))}
             </div>
-            )}
-          </Panel>
+          )}
+        </div>
+      </Panel>
         </div>
       )}
 
+      {missions.length > 0 && (
+        <Panel className="msn-history-panel history-panel" data-run-history="missions">
+          <HistoryToolbar
+            title="Run History"
+            count={filteredMissions.length}
+            totalCount={missions.length}
+            filter={missionFilter}
+            onFilterChange={setMissionFilter}
+            filterAriaLabel="Filter missions by status"
+            filterAttr="mission"
+            finishedCount={finishedMissionsCount}
+            onClearFinished={clearFinished}
+            clearTooltip="Remove all completed, failed, and stopped missions"
+            clearDataAction="clear-finished-missions"
+          />
+          <div className="history-list scroll-thin" role="list" aria-label="Run History">
+            {filteredMissions.map((m) => {
+              const workerCount = Array.isArray(m.workers) ? m.workers.length : 0;
+              const startedTime = (m.startedAt || m.createdAt)
+                ? new Date(m.startedAt || m.createdAt).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" })
+                : "";
+              return (
+                <HistoryItem
+                  key={m.id}
+                  id={m.id}
+                  selected={shown?.id === m.id}
+                  onSelect={() => { setSelectedId(m.id); setSelectedWorker(null); }}
+                  status={m.status}
+                  title={m.title}
+                  tooltip={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status}
+                  meta={[
+                    startedTime,
+                    "C" + (m.cycle || 0) + "/" + (m.maxCycles || 0),
+                    workerCount + (workerCount === 1 ? " worker" : " workers"),
+                    m.topologyName || m.targetNodeId || null,
+                    m.costUsd != null ? fmtUsd(m.costUsd) : null,
+                  ]}
+                  dataAttr={{ "data-mission-history-item": m.id }}
+                  actions={
+                    <HistoryActions
+                      id={m.id}
+                      status={m.status}
+                      kind="mission"
+                      title={m.title}
+                      onRepeat={() => openClone(m)}
+                      onDelete={() => removeMission(m)}
+                    />
+                  }
+                />
+              );
+            })}
+            {filteredMissions.length === 0 && (
+              <div className="mono text-[11px] text-white/50 px-2 py-3 text-center">No missions match this filter.</div>
+            )}
+          </div>
+        </Panel>
+      )}
       {liveSelectedWorker && (
         <Drawer
           open
@@ -1313,8 +1401,9 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
         <NewMissionModal
           agents={agents}
           initialTopologyId={presetTopologyId}
+          initialMission={cloneSource}
           supervisorApiConfigured={supervisorApiConfigured}
-          onClose={() => setNewOpen(false)}
+          onClose={() => { setNewOpen(false); setCloneSource(null); }}
           onCreated={(m) => {
             setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);
             setSelectedId(m.id);

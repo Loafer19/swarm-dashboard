@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { CheckCircle2 } from "lucide-react";
+import { BellRing, CheckCircle2 } from "lucide-react";
 import { ago, fmtCost } from "../App.jsx";
 import { Btn, StuckBadge, FailedBadge, useAction } from "../views/CardsView.jsx";
-import { Drawer } from "../ui/index.js";
+import { DrawerShell } from "../ui/index.js";
 
 function approvalText(a) {
   const p = a.payload || {};
@@ -30,6 +30,7 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
     if (activeFilter === "failed") return ["stuck", "failed", "errors"].includes(g.key);
     return true;
   });
+  const totalCount = groups.reduce((acc, g) => acc + g.items.length, 0);
   const empty = visibleGroups.every((g) => g.items.length === 0);
 
   const inspectRun = (r) => {
@@ -39,18 +40,28 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
   };
 
   return (
-    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Attention" label="Attention inbox" container={container}>
-      <div className="flex items-center gap-1.5 mb-3">
+    <DrawerShell
+      open
+      onClose={onClose}
+      icon={<BellRing size={16} strokeWidth={1.75} />}
+      title="Attention"
+      subtitle="Approvals, gates, stuck & failed runs"
+      badge={totalCount > 0 ? totalCount : null}
+      label="Attention inbox"
+      size="md"
+      container={container}
+      tabs={
         <div className="seg" role="tablist" aria-label="Inbox filter">
           {[["all", "All"], ["attention", "Attention"], ["failed", "Failed / Stuck"]].map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={activeFilter === id} data-on={activeFilter === id ? "1" : "0"} onClick={() => setFilter(id)}>{label}</button>
           ))}
         </div>
-      </div>
+      }
+    >
       {empty && <div className="text-sm text-white/40 py-8 text-center flex flex-col items-center gap-2"><CheckCircle2 size={16} strokeWidth={1.75} /> {activeFilter === "all" ? "All clear." : "Nothing in this filter."}</div>}
       {visibleGroups.map((g) => g.items.length === 0 ? null : (
         <section key={g.key} className="mb-3">
-          <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1.5">{g.label} · {g.items.length}</div>
+          <div className="drawer-section-title">{g.label} · {g.items.length}</div>
           <div className="space-y-1.5">
             {g.key === "stuck" && g.items.map((r) => (
               <div key={r.id} className="bg-black/30 rounded-md px-2.5 py-2">
@@ -140,6 +151,6 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
         </section>
       ))}
       {msg && <div className={"mono text-[10px] " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</div>}
-    </Drawer>
+    </DrawerShell>
   );
 }

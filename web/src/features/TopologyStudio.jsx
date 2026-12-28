@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Database, Plus, Rocket, Save, Trash2, UserRound } from "lucide-react";
-import { Button, Input, Select } from "../ui/index.js";
+import { Button, ConfirmDeleteButton, Input, Select } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import {
   cloneTopology, createMemoryScope, createTopology, deleteMemoryScope, deleteTopology,
@@ -178,7 +178,6 @@ function MemoryScopesTab({ scopes, setScopes }) {
 
   const removeScope = async (scope) => {
     if (scope.builtin || scope.id === "global") return;
-    if (!window.confirm("Delete memory scope “" + scope.name + "”?")) return;
     try {
       await deleteMemoryScope(scope.id);
       setScopes((prev) => prev.filter((s) => s.id !== scope.id));
@@ -209,7 +208,7 @@ function MemoryScopesTab({ scopes, setScopes }) {
                   onBlur={(e) => { if (e.target.value.trim() && e.target.value.trim() !== scope.name) saveMeta(scope, { name: e.target.value }); }}
                 />
                 {!scope.builtin && scope.id !== "global" && (
-                  <button type="button" className="topo-icon-btn" onClick={() => removeScope(scope)} aria-label={"Delete " + scope.name}><Trash2 size={13} /></button>
+                  <ConfirmDeleteButton iconOnly tooltip={"Delete " + scope.name} ariaLabel={"Delete " + scope.name} onConfirm={() => removeScope(scope)} />
                 )}
               </div>
               <input
@@ -424,7 +423,6 @@ export default function TopologyStudio({ onLaunchMission }) {
 
   const remove = async () => {
     if (!draft || draft.builtin) return;
-    if (!window.confirm("Delete topology “" + draft.name + "”?")) return;
     setBusy(true);
     try {
       await deleteTopology(draft.id);
@@ -527,7 +525,7 @@ export default function TopologyStudio({ onLaunchMission }) {
           <Button variant={dirty ? "primary" : "secondary"} onClick={save} disabled={!draft || !dirty || busy} data-action="save-topology">
             <Save size={13} /> {dirty ? "Save *" : "Save"}
           </Button>
-          <Button variant="ghost" onClick={remove} disabled={!draft || draft.builtin || busy} data-action="delete-topology"><Trash2 size={13} /> Delete</Button>
+          <ConfirmDeleteButton label="Delete" tooltip={draft?.builtin ? "Built-in presets cannot be deleted" : "Delete custom topology"} disabled={!draft || draft.builtin || busy} dataAction="delete-topology" onConfirm={remove} />
           <Button variant="primary" onClick={launch} disabled={!draft || busy} data-action="launch-topology">
             <Rocket size={13} /> Launch Mission with Topology
           </Button>

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, Plus, RefreshCw, Server } from "lucide-react";
-import { listWorkers } from "../api.js";
-import { Badge, Button, CopyButton, Hint, Panel } from "../ui/index.js";
+import { deleteWorkerNode, listWorkers } from "../api.js";
+import { pushToast } from "../toast.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, Panel } from "../ui/index.js";
 import {
   WORKERS_POLL_MS,
   isNodeOnline,
@@ -39,7 +40,7 @@ function ChipList({ items, empty, copyable = false }) {
   );
 }
 
-function NodeCard({ node, hubRepos = [] }) {
+function NodeCard({ node, hubRepos = [], onRemove }) {
   const online = isNodeOnline(node);
   const status = nodeStatusLabel(node);
   const name = nodeDisplayName(node);
@@ -71,7 +72,18 @@ function NodeCard({ node, hubRepos = [] }) {
           </Hint>
           <CopyButton value={String(node.id)} label={"Copy node ID (" + node.id + ")"} />
         </div>
-        <Badge variant={online ? "idle" : "error"} dot pulse={online}>{status}</Badge>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Badge variant={online ? "idle" : "error"} dot pulse={online}>{status}</Badge>
+          {!isLocalHub && !online && slots.active === 0 && onRemove && (
+            <ConfirmDeleteButton
+              iconOnly
+              tooltip="Remove offline node"
+              ariaLabel={"Remove offline node " + name}
+              dataAction="remove-node"
+              onConfirm={() => onRemove(node)}
+            />
+          )}
+        </div>
       </div>
       {!online && (
         <p className="nodes-offline-note">Offline · last heartbeat {formatWhen(node.lastHeartbeatAt)}</p>
@@ -225,6 +237,16 @@ export default function NodesPanel({ state }) {
     };
   }, []);
 
+  const removeNode = async (node) => {
+    try {
+      await deleteWorkerNode(node.id);
+      setNodes((prev) => prev.filter((n) => String(n.id) !== String(node.id)));
+      pushToast({ ok: true, text: "Node removed" });
+    } catch (err) {
+      pushToast({ ok: false, text: err?.message || "Could not remove node" });
+    }
+  };
+
   const visible = (nodes || []).filter((node) => node && node.id != null && String(node.id).trim() !== "");
   const onlineCount = visible.filter(isNodeOnline).length;
   const offlineCount = visible.length - onlineCount;
@@ -296,7 +318,7 @@ export default function NodesPanel({ state }) {
           </Panel>
         ) : (
           <div className="nodes-grid" role="list">
-            {visible.map((node) => <NodeCard key={String(node.id)} node={node} hubRepos={hubRepos} />)}
+            {visible.map((node) => <NodeCard key={String(node.id)} node={node} hubRepos={hubRepos} onRemove={removeNode} />)}
           </div>
         )}
       </div>

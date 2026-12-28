@@ -15,6 +15,8 @@ export function mountPlaybooks(app, engine) {
   app.post("/api/playbooks/:id/duplicate", wrap((req) => ({ ok: true, playbook: engine.duplicate(req.params.id) }), 201));
   app.post("/api/playbooks/:id/run", wrap((req) => ({ ok: true, run: engine.start(req.params.id, req.body || {}) }), 201));
   app.get("/api/playbook-runs", wrap((req) => engine.listRuns(Math.min(200, Number(req.query.limit) || 50))));
+  app.delete("/api/playbook-runs", wrap(() => ({ ok: true, ...engine.clearFinishedRuns() })));
+  app.delete("/api/playbook-runs/:runId", wrap((req) => ({ ok: true, ...engine.removeRun(req.params.runId) })));
   app.get("/api/playbook-runs/:runId/steps/:stepIndex/logs", async (req, res) => {
     try {
       res.json(await engine.stepLogs(req.params.runId, req.params.stepIndex));

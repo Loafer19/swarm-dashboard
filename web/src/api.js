@@ -31,3 +31,10 @@ export const postMissionMailbox = (id, body = {}) => api("/api/missions/" + enco
 export const listRepos = () => api("/api/repos");
 export const listWorkers = () => api("/api/workers");
 export const resumeMission = (id, body = {}) => api("/api/missions/" + encodeURIComponent(id) + "/resume", { method: "POST", body: JSON.stringify(body) });
+
+export const deletePlaybookRun = (id) => api("/api/playbook-runs/" + encodeURIComponent(id), { method: "DELETE" });
+export const clearFinishedPlaybookRuns = () => api("/api/playbook-runs", { method: "DELETE" });
+export const deleteMission = (id) => api("/api/missions/" + encodeURIComponent(id), { method: "DELETE" });
+export const clearFinishedMissions = () => api("/api/missions", { method: "DELETE" });
+export const deleteWorkerNode = (id) => api("/api/workers/" + encodeURIComponent(id), { method: "DELETE" });
+export const deleteIssue = (id) => api("/api/issues/" + encodeURIComponent(id), { method: "DELETE" });
