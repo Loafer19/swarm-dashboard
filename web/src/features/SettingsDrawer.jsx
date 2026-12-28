@@ -223,7 +223,7 @@ function LocalRunner() {
   );
 }
 
-export default function SettingsDrawer({ onClose, container, plugins = {}, onTogglePlugin, focus }) {
+export default function SettingsDrawer({ onClose, container, plugins = {}, onTogglePlugin, focus, notifyOn = false, notifyErr = "", onToggleNotify }) {
   const pluginsRef = useRef(null);
   const [pluginErr, setPluginErr] = useState("");
   useEffect(() => {
@@ -321,13 +321,7 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
     : "";
 
   return (
-    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings" label="Settings" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }} footer={
-      <>
-        <Button variant="primary" size="md" disabled={busy} onClick={save}>Save</Button>
-        <Button variant="secondary" size="md" disabled={busy} onClick={test}>Send test</Button>
-        <Button variant="ghost" size="md" disabled={busy || !status?.tokenSet} onClick={clearToken}>Clear token</Button>
-      </>
-    }>
+    <Drawer open onOpenChange={(next) => { if (!next) onClose(); }} title="Settings" label="Settings" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }}>
       <div className="space-y-4">
         <section ref={pluginsRef} id="settings-plugins" aria-labelledby="settings-plugins-title" className="glass p-3">
           <div id="settings-plugins-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Plugins</div>
@@ -349,6 +343,14 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
           {pluginErr && <div className="mono text-[10px] text-red-300 mt-1">{pluginErr}</div>}
         </section>
         <LocalRunner />
+        {onToggleNotify && (
+          <section className="glass p-3 space-y-2" aria-labelledby="settings-alerts-title">
+            <div id="settings-alerts-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Browser alerts</div>
+            <p className="text-[11px] text-white/45">Desktop notifications when approvals, playbook gates, or failed/stuck runs need attention.</p>
+            <Toggle id="browser-alerts" checked={!!notifyOn} onCheckedChange={() => onToggleNotify()} label={notifyOn ? "Browser alerts enabled" : "Enable browser alerts"} />
+            {notifyErr && <div className="mono text-[10px] text-yellow-300">{notifyErr}</div>}
+          </section>
+        )}
         <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-1">Telegram bridge</div>
         <div className="glass p-3 space-y-1 mono text-[11px]">
           <div className="flex items-center gap-2">
@@ -399,6 +401,11 @@ export default function SettingsDrawer({ onClose, container, plugins = {}, onTog
           <div>Point BotFather’s webhook at</div>
           <div className="mono text-orange-200 break-all">{status?.webhookHint || "/api/telegram/webhook"}</div>
           <div>Telegram sends header <span className="mono">X-Telegram-Bot-Api-Secret-Token</span>. That route stays open when the dashboard password is set. For a laptop with no public URL, run with <span className="mono">TELEGRAM_POLLING=1</span>.</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+          <Button variant="primary" size="md" disabled={busy} onClick={save}>Save</Button>
+          <Button variant="secondary" size="md" disabled={busy} onClick={test}>Send test</Button>
+          <Button variant="ghost" size="md" disabled={busy || !status?.tokenSet} onClick={clearToken}>Clear token</Button>
         </div>
       </div>
     </Drawer>

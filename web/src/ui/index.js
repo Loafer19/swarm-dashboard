@@ -1,5 +1,6 @@
 export { Button } from "./Button.jsx";
 export { Badge } from "./Badge.jsx";
+export { CopyButton } from "./CopyButton.jsx";
 export { Drawer, Modal } from "./Drawer.jsx";
 export { Input, Textarea } from "./Input.jsx";
 export { Select } from "./Select.jsx";

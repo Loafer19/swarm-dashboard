@@ -161,6 +161,7 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxFilter, setInboxFilter] = useState("all");
   const [sceneMode, setSceneMode] = useState(initialScene);
   const [showLabels, setShowLabels] = useState(() => localStorage.getItem("swarm.labels") !== "0");
   const [notifyOn, setNotifyOn] = useState(() => localStorage.getItem("swarm.notify") === "1");
@@ -368,7 +369,7 @@ export default function App() {
   const dailyBudget = state?.analytics?.dailyBudgetUsd ?? state?.dailyBudgetUsd;
   const budgetSet = dailyBudget != null && Number(dailyBudget) > 0;
   const spendPct = budgetSet ? (todayCents / (Number(dailyBudget) * 100)) * 100 : 0;
-  const openInbox = () => { setSettingsOpen(false); setInboxOpen(true); };
+  const openInbox = (filter = "all") => { setSettingsOpen(false); setInboxFilter(typeof filter === "string" ? filter : "all"); setInboxOpen(true); };
 
   const props = { state: view, logs, selected, setSelected, loadLogs };
 
@@ -376,7 +377,7 @@ export default function App() {
 
   const companyTitle = state?.company?.name || "Paperclip";
   const openSettings = (focus = null) => { setInboxOpen(false); setSettingsFocus(typeof focus === "string" ? focus : null); setSettingsOpen(true); };
-  const toggleInbox = () => { setSettingsOpen(false); setInboxOpen((v) => !v); };
+  const toggleInbox = () => { setSettingsOpen(false); setInboxFilter("all"); setInboxOpen((v) => !v); };
   const projectOptions = [{ value: "all", label: "All projects" }, ...(state?.projects || []).map((p) => ({ value: p.id, label: p.name }))];
   if (!projectOptions.some((o) => o.value === project)) projectOptions.push({ value: project, label: project });
   const alertTitle = notifyErr || (notifyOn ? "Browser alerts on" : "Enable browser alerts");
@@ -391,9 +392,23 @@ export default function App() {
             <div className="relative w-8 h-8 rounded-md bg-accent/10 border border-accent/40 flex items-center justify-center shrink-0">
               <span className={"w-2.5 h-2.5 rounded-full bg-accent " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} />
             </div>
-            <div className="min-w-0">
-              <div className="mono text-[11px] tracking-[0.28em] text-accent leading-none">SWARM</div>
-              <div className="hidden sm:block text-[13px] font-semibold leading-tight truncate max-w-[180px] lg:max-w-[240px]" title={companyTitle}>{companyTitle}</div>
+            <div className="min-w-0 flex items-center gap-2">
+              <div className="min-w-0">
+                <div className="mono text-[11px] tracking-[0.28em] text-accent leading-none">SWARM</div>
+                {companyTitle && companyTitle !== "Local Runner" && (
+                  <Hint content={companyTitle} side="bottom">
+                    <div className="hidden sm:block text-[13px] font-semibold leading-tight truncate max-w-[180px] lg:max-w-[240px]">{companyTitle}</div>
+                  </Hint>
+                )}
+              </div>
+              {wsState !== "live" && (
+                <Hint content={"WebSocket " + wsState + " — auto-reconnecting"} side="bottom">
+                  <span className="ws-offline-pill" role="status">
+                    <Radio size={12} strokeWidth={1.75} className="shrink-0" />
+                    {wsState}
+                  </span>
+                </Hint>
+              )}
             </div>
           </div>
 
@@ -408,103 +423,65 @@ export default function App() {
               <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control px-2 glass mono text-[11px] text-white/70 hover:text-white" aria-label="Command palette"><Command size={14} strokeWidth={1.75} />K</button>
             </Hint>}
             <ThemeSwitcher />
-            <Hint content="Settings">
-              <button type="button" onClick={openSettings} className={"inline-flex h-control w-8 px-0 glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
+            <Hint content="Settings & alerts">
+              <button type="button" onClick={() => openSettings()} className={"inline-flex h-control h-control-icon glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
             </Hint>
-            <button type="button" onClick={toggleInbox} className={"inline-flex h-control glass mono text-[11px] hover:text-white " + (inboxOpen ? "text-white border-accent/40" : "text-white/80")} title="Attention inbox" aria-expanded={inboxOpen}>
-              <Inbox size={14} strokeWidth={1.75} />
-              <span className="hidden sm:inline">Inbox</span>
-              <span className={"min-w-4 text-center rounded px-1 font-bold " + (attention.count ? "bg-accent text-black" : "bg-white/10 text-white/50")}>{attention.count || 0}</span>
-            </button>
+            <Hint content="Attention inbox (approvals, gates, failed & stuck)">
+              <button type="button" onClick={toggleInbox} className={"inline-flex h-control glass mono text-[11px] hover:text-white " + (inboxOpen ? "text-white border-accent/40" : "text-white/80")} aria-label="Attention inbox" aria-expanded={inboxOpen}>
+                <Inbox size={14} strokeWidth={1.75} />
+                <span className="hidden sm:inline">Inbox</span>
+                <span className={"min-w-4 text-center rounded px-1 font-bold " + (attention.count ? "bg-accent text-black" : "bg-white/10 text-white/50")}>{attention.count || 0}</span>
+              </button>
+            </Hint>
           </div>
         </div>
 
         <div className="mt-2 flex flex-col gap-1.5 min-w-0 select-none sm:flex-row sm:items-center">
           <div className="flex items-center gap-1.5 min-w-0 sm:hidden">
             <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass min-w-0 flex-1 bg-transparent" />
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Hint content={alertTitle}>
-                <button
-                  type="button"
-                  onClick={toggleNotify}
-                  aria-pressed={notifyOn}
-                  aria-label={notifyOn ? "Alerts on" : "Alerts"}
-                  className={"inline-flex h-control w-8 px-0 glass " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
-                >
-                  {notifyOn ? <Bell size={16} strokeWidth={1.75} /> : <BellOff size={16} strokeWidth={1.75} />}
-                </button>
-              </Hint>
-              <Hint content={dataHint}>
-                <span className="inline-flex h-control glass mono text-[11px]">
-                  <Activity size={14} strokeWidth={1.75} style={{ color: modeColor }} />
-                  {modeLabel}
-                </span>
-              </Hint>
-              <Hint content="WebSocket">
-                <span className="inline-flex h-control glass mono text-[11px]">
-                  <Radio size={14} strokeWidth={1.75} style={{ color: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
-                  {wsState}
-                </span>
-              </Hint>
-            </div>
           </div>
           <div className="view-tabs glass p-0.5 flex gap-0.5 min-w-0 flex-1 overflow-x-auto scroll-thin max-sm:flex-wrap max-sm:overflow-visible" role="tablist" aria-label="Views">
             {MODES.map((m) => {
               const Icon = m.icon;
               return (
                 <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} onClick={() => setMode(m.id)} className={"inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] text-[11px] mono whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>
-                  <Icon size={14} strokeWidth={1.75} />
+                  <Icon size={14} strokeWidth={1.75} className="shrink-0" />
                   {m.label}
                 </button>
               );
             })}
           </div>
-          <div className="ml-auto hidden sm:flex items-center gap-1.5 shrink-0">
-            <Hint content={alertTitle}>
-              <button
-                type="button"
-                onClick={toggleNotify}
-                aria-pressed={notifyOn}
-                aria-label={notifyOn ? "Alerts on" : "Alerts"}
-                className={"inline-flex h-control glass mono text-[11px] " + (notifyOn ? "text-orange-300 border-accent/40" : "text-white/55 hover:text-white")}
-              >
-                {notifyOn ? <Bell size={16} strokeWidth={1.75} /> : <BellOff size={16} strokeWidth={1.75} />}
-                <span className="hidden lg:inline">{notifyOn ? "Alerts on" : "Alerts"}</span>
-              </button>
-            </Hint>
-            <Hint content={dataHint}>
-              <span className="inline-flex h-control glass mono text-[11px]">
-                <span className={"w-1.5 h-1.5 rounded-full " + (state?.mode === "live" || state?.mode === "demo" ? "pulse" : "")} style={{ background: modeColor }} />
-                {modeLabel}
-              </span>
-            </Hint>
-            <Hint content="WebSocket">
-              <span className="inline-flex h-control glass mono text-[11px]">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: wsState === "live" ? "#3ddc97" : "#ff3b5c" }} />
-                <span className="hidden min-[420px]:inline">WS </span>{wsState}
-              </span>
-            </Hint>
-            {state?.paperclipUrl && <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="inline-flex h-control glass mono text-[11px] text-white/60 hover:text-accent"><ExternalLink size={14} strokeWidth={1.75} /> Paperclip</a>}
-          </div>
+          {state?.paperclipUrl && (
+            <div className="ml-auto hidden sm:flex items-center gap-1.5 shrink-0">
+              <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="inline-flex h-control glass mono text-[11px] text-white/60 hover:text-accent"><ExternalLink size={14} strokeWidth={1.75} /> Paperclip</a>
+            </div>
+          )}
         </div>
-        {notifyErr && <div className="mt-1 mono text-[10px] text-yellow-300">{notifyErr}</div>}
         <div className="kpi-strip mt-2 grid grid-cols-4 gap-1.5 min-w-0 max-w-full" aria-label="Operational counters">
-          <div className="kpi-tile glass" title={k ? k.activeRuns + " active runs · " + workingN + " agents working" : ""}>
-            <span className="kpi-label">Active</span>
-            <span className="kpi-value">{k ? k.activeRuns : "—"}<span className="kpi-sub hidden sm:inline">{k ? " · " + workingN + " working" : ""}</span></span>
-          </div>
-          <button type="button" onClick={openInbox} className={"kpi-tile glass text-left hover:border-accent/40 " + (attentionN ? "kpi-warn" : "")} title={approvalsN + " approvals · " + gatesN + " playbook gates — open Inbox"}>
-            <span className="kpi-label">Attention</span>
-            <span className="kpi-value">{attentionN}<span className="kpi-sub hidden sm:inline">{gatesN ? " · " + gatesN + (gatesN === 1 ? " gate" : " gates") : ""}</span></span>
-          </button>
-          <button type="button" onClick={openInbox} className={"kpi-tile glass text-left hover:border-accent/40 " + (failedN + stuckN ? "kpi-bad" : "")} title={failedN + " failed · " + stuckN + " stuck — open Inbox"}>
-            <span className="kpi-label"><span className="sm:hidden">Fail/Stuck</span><span className="hidden sm:inline">Failed / Stuck</span></span>
-            <span className="kpi-value"><span className={failedN ? "text-red-300" : ""}>{failedN}</span><span className="text-white/35"> / </span><span className={stuckN ? "text-amber-300" : ""}>{stuckN}</span></span>
-          </button>
-          <button type="button" onClick={() => setMode("analytics")} className={"kpi-tile glass text-left hover:border-accent/40 " + (budgetSet && spendPct >= 100 ? "kpi-bad" : "")} title={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Analytics"}>
-            <span className="kpi-label"><span className="sm:hidden">Today</span><span className="hidden sm:inline">Spend today</span></span>
-            <span className="kpi-value">{fmtCost(todayCents)}{budgetSet && <span className="kpi-sub"> / ${Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0)}</span>}</span>
-          </button>
+          <Hint content={k ? k.activeRuns + " active runs · " + workingN + " agents working" : "Active runs"} side="bottom">
+            <div className="kpi-tile glass">
+              <span className="kpi-label">Active</span>
+              <span className="kpi-value">{k ? k.activeRuns : "—"}<span className="kpi-sub hidden sm:inline">{k ? " · " + workingN + " working" : ""}</span></span>
+            </div>
+          </Hint>
+          <Hint content={approvalsN + " approvals · " + gatesN + " playbook gates — open Inbox filtered to Attention"} side="bottom">
+            <button type="button" onClick={() => openInbox("attention")} className={"kpi-tile glass text-left " + (attentionN ? "kpi-warn" : "")}>
+              <span className="kpi-label">Attention</span>
+              <span className="kpi-value">{attentionN}<span className="kpi-sub hidden sm:inline">{gatesN ? " · " + gatesN + (gatesN === 1 ? " gate" : " gates") : ""}</span></span>
+            </button>
+          </Hint>
+          <Hint content={failedN + " failed · " + stuckN + " stuck — open Inbox filtered to Failed / Stuck"} side="bottom">
+            <button type="button" onClick={() => openInbox("failed")} className={"kpi-tile glass text-left " + (failedN + stuckN ? "kpi-bad" : "")}>
+              <span className="kpi-label"><span className="sm:hidden">Fail/Stuck</span><span className="hidden sm:inline">Failed / Stuck</span></span>
+              <span className="kpi-value"><span className={failedN ? "text-red-300" : ""}>{failedN}</span><span className="text-white/35"> / </span><span className={stuckN ? "text-amber-300" : ""}>{stuckN}</span></span>
+            </button>
+          </Hint>
+          <Hint content={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Analytics"} side="bottom">
+            <button type="button" onClick={() => setMode("analytics")} className={"kpi-tile glass text-left " + (budgetSet && spendPct >= 100 ? "kpi-bad" : "")}>
+              <span className="kpi-label"><span className="sm:hidden">Today</span><span className="hidden sm:inline">Spend today</span></span>
+              <span className="kpi-value">{fmtCost(todayCents)}{budgetSet && <span className="kpi-sub"> / ${Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0)}</span>}</span>
+            </button>
+          </Hint>
           {state?.dbError && <div className="col-span-4 glass px-2.5 py-1 mono text-[11px] text-yellow-300 truncate" title={state.dbError}>DB: {state.dbError}</div>}
         </div>
       </header>
@@ -517,11 +494,11 @@ export default function App() {
           : mode === "matrix" ? <MatrixView {...props} />
           : mode === "timeline" ? <TimelineView {...props} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} initialMissionId={initialLink.missionId} />
-          : mode === "nodes" ? <NodesPanel />
+          : mode === "nodes" ? <NodesPanel state={state} />
           : <AnalyticsView state={view} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
-        {inboxOpen && state && <AttentionInbox attention={attention} state={state} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
-        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} />}
+        {inboxOpen && state && <AttentionInbox attention={attention} state={state} filter={inboxFilter} onFilterChange={setInboxFilter} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} />}
       </main>
       {palette && paletteEnabled && (
         <CommandPalette

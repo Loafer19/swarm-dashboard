@@ -89,9 +89,13 @@ export default function StepActivity({ run, stepIndex, stepId, agents, runs }) {
       id: data?.step?.runId || (run.id + ":" + resolved.ref),
       status: consoleStatus(step.status),
       issueIdentifier: step.issueIdentifier || null,
-      inputTokens: step.tokens || 0,
+      inputTokens: step.tokens || run.tokens || 0,
       outputTokens: 0,
-      costCents: step.costUsd != null ? Math.round(step.costUsd * 10000) / 100 : null,
+      costCents: step.costUsd != null && step.costUsd > 0
+        ? Math.round(step.costUsd * 10000) / 100
+        : run.costUsd != null && run.costUsd > 0
+          ? Math.round(run.costUsd * 10000) / 100
+          : null,
       startedAt: step.startedAt || null,
       finishedAt: step.finishedAt || null,
     };

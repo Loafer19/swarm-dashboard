@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
 import { localRunDiff } from "../api.js";
-import { Input } from "../ui/index.js";
+import { CopyButton, Hint, Input } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
 import { BudgetBars } from "./BudgetBars.jsx";
@@ -20,11 +20,11 @@ function WorktreeCard({ run, live }) {
     <div className="wt-card glass px-3 py-2">
       <div className="mono text-[10px] uppercase tracking-widest text-white/40">Worktree &amp; diff</div>
       <div className="wt-meta">
-        {branch && <span className="adapter-badge" title={branch}>{branch}</span>}
+        {branch && <span className="copy-host inline-flex items-center gap-1"><Hint content={branch} side="top"><span className="adapter-badge">{branch}</span></Hint><CopyButton value={branch} label="Copy branch name" /></span>}
         <span className="mono text-[11px] text-white/70">{files.length} {files.length === 1 ? "file" : "files"}</span>
         <span className="mono text-[11px]"><span className="wt-add">+{insertions}</span> <span className="text-white/30">/</span> <span className="wt-del">-{deletions}</span></span>
       </div>
-      {worktreePath && <div className="mono text-[10px] text-white/45 break-all" title={worktreePath}>{worktreePath}</div>}
+      {worktreePath && <div className="copy-host flex items-center gap-1 min-w-0"><div className="mono text-[10px] text-white/45 truncate" title={worktreePath}>{worktreePath}</div><CopyButton value={worktreePath} label="Copy worktree path" /></div>}
       {note && <div className="text-[11px] text-white/50">{note}</div>}
       {(files.length > 0 || diff?.diffStat) && (
         <details className="tech-details">
@@ -253,7 +253,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
         )}
       </div>
       {issueId && (
-        <div className="p-3 border-t border-white/5 flex gap-2">
+        <div className="p-3 border-t border-white/10 flex gap-2 shrink-0 bg-inherit">
           <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 text-xs mono" />
           <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
         </div>

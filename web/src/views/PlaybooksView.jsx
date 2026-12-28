@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, Drawer, Hint, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import MissionsPanel from "../features/MissionsPanel.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
@@ -358,25 +358,35 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
     <Panel className="pb-card" data-playbook={pb.id}>
       <div className="pb-card-head">
         <div className="min-w-0">
-          <div className="pb-card-title truncate" title={pb.name}>{pb.name}</div>
+          <Hint content={pb.name} side="top">
+            <div className="pb-card-title truncate">{pb.name}</div>
+          </Hint>
           <div className="pb-card-kind mono">{pb.builtin ? "preset" : "custom"} · {pb.steps.length} steps</div>
         </div>
-        <Workflow size={16} strokeWidth={1.75} className="pb-card-icon" />
+        <Workflow size={16} strokeWidth={1.75} className="pb-card-icon shrink-0" />
       </div>
       <p className="pb-card-desc">{pb.description || "No description."}</p>
       <DagSummary steps={pb.steps} numbered fanoutPills />
       <div className="pb-card-badges">
-        <span className="pb-chip mono"><Coins size={11} strokeWidth={1.75} /> ${Number(pb.budgetCapUsd || 0).toFixed(2)} cap</span>
+        <span className="pb-chip mono"><Coins size={12} strokeWidth={1.75} /> ${Number(pb.budgetCapUsd || 0).toFixed(2)} cap</span>
         <span className={"pb-chip mono" + (pb.approveBeforePush ? " pb-chip-on" : "")}>
-          <ShieldCheck size={11} strokeWidth={1.75} /> {pb.approveBeforePush ? "Approve before push" : "No push gate"}
+          <ShieldCheck size={12} strokeWidth={1.75} /> {pb.approveBeforePush ? "Approve before push" : "No push gate"}
         </span>
       </div>
       <div className="pb-card-actions">
-        <Button variant="primary" onClick={() => onRun(pb)} data-action="run"><Play size={13} strokeWidth={2} /> Run</Button>
-        <div className="ml-auto flex items-center gap-1">
-          <Button variant="ghost" onClick={() => onEdit(pb)} aria-label={"Edit " + pb.name} title="Edit"><Pencil size={13} strokeWidth={1.75} /></Button>
-          <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name} title="Duplicate"><Copy size={13} strokeWidth={1.75} /></Button>
-          {!pb.builtin && <Button variant="ghost" onClick={() => onDelete(pb)} aria-label={"Delete " + pb.name} title="Delete"><Trash2 size={13} strokeWidth={1.75} /></Button>}
+        <Button variant="primary" onClick={() => onRun(pb)} data-action="run"><Play size={14} strokeWidth={1.75} /> Run</Button>
+        <div className="ml-auto flex items-center gap-1 hover-reveal-actions">
+          <Hint content="Edit playbook" side="top">
+            <Button variant="ghost" onClick={() => onEdit(pb)} aria-label={"Edit " + pb.name}><Pencil size={14} strokeWidth={1.75} /></Button>
+          </Hint>
+          <Hint content="Duplicate playbook" side="top">
+            <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name}><Copy size={14} strokeWidth={1.75} /></Button>
+          </Hint>
+          {!pb.builtin && (
+            <Hint content="Delete playbook" side="top">
+              <Button variant="ghost" onClick={() => onDelete(pb)} aria-label={"Delete " + pb.name}><Trash2 size={14} strokeWidth={1.75} /></Button>
+            </Hint>
+          )}
         </div>
       </div>
     </Panel>
@@ -424,7 +434,7 @@ function LaunchModal({ pb, onClose, onStart }) {
         </div>
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={busy || !task.trim()} data-action="start"><Play size={13} strokeWidth={2} /> Start run</Button>
+          <Button type="submit" variant="primary" disabled={busy || !task.trim()} data-action="start"><Play size={14} strokeWidth={1.75} /> Start run</Button>
         </div>
       </form>
     </Modal>
@@ -521,7 +531,7 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
       footer={(
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={save} disabled={busy} data-action="save-playbook"><Check size={13} strokeWidth={2} /> {editing ? "Save changes" : "Create playbook"}</Button>
+          <Button variant="primary" onClick={save} disabled={busy} data-action="save-playbook"><Check size={14} strokeWidth={1.75} /> {editing ? "Save changes" : "Create playbook"}</Button>
         </div>
       )}
     >
@@ -705,7 +715,7 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
           <div className="flex items-center gap-2 flex-wrap">
             <span className="mono text-[10px] tracking-[0.2em] text-accent">{active ? "ACTIVE DAG" : "RUN"}</span>
             <StatusPill status={run.status} />
-            <span className="mono text-[10px] text-white/50">{run.mode === "demo" ? "sandbox simulation" : run.mode === "local" ? "local CLI" : "Paperclip live"}</span>
+            <span className="mono text-[10px] text-white/50">{run.mode === "demo" ? "sandbox simulation" : run.mode === "local" ? "local CLI" : active ? "Paperclip live" : "Paperclip"}</span>
           </div>
           <div className="pb-run-title truncate" title={run.task}><span className="text-white/60">{run.playbookName}</span> · {run.task}</div>
         </div>
@@ -725,14 +735,14 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 
       {gates.map((gateStep) => (
         <div className="pb-gate" role="alert" data-gate={gateStep.id} key={gateStep.id}>
-          <Hand size={18} strokeWidth={1.75} className="shrink-0" />
+          <Hand size={16} strokeWidth={1.75} className="shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="font-semibold">Manual approve gate · {gateStep.label}</div>
             <div className="mono text-[11px] text-white/60">{gateStep.gateReason === "push" ? "Approve before push is on for this playbook." : "This step requires manual approval."} The same Approve / Reject buttons were sent to Telegram.</div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Button variant="primary" onClick={() => onAction(run, "approve", gateStep.id)} disabled={busy} data-action="approve"><Check size={13} strokeWidth={2} /> Approve &amp; Continue</Button>
-            <Button variant="danger" onClick={() => onAction(run, "reject", gateStep.id)} disabled={busy} data-action="reject"><X size={13} strokeWidth={2} /> Reject</Button>
+            <Button variant="primary" onClick={() => onAction(run, "approve", gateStep.id)} disabled={busy} data-action="approve"><Check size={14} strokeWidth={1.75} /> Approve &amp; Continue</Button>
+            <Button variant="danger" onClick={() => onAction(run, "reject", gateStep.id)} disabled={busy} data-action="reject"><X size={14} strokeWidth={1.75} /> Reject</Button>
           </div>
         </div>
       ))}
@@ -920,7 +930,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
                 : tab === "topology"
                   ? "Design agent graphs, memory links, and which scopes a mission can read or write"
                   : "Active Supervisor orchestrator loop: observe → decide → act across dynamic workers"}
-              {mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip live") : ""}
+              {mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip") : ""}
             </div>
           </div>
           {tab === "dag" && (
@@ -953,7 +963,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             </Panel>
           ) : (
             <Panel className="pb-empty">
-              <Play size={18} strokeWidth={1.75} />
+              <Play size={16} strokeWidth={1.75} />
               <div>
                 <div className="font-semibold">No runs yet</div>
                 <div className="mono text-[11px] text-white/55">Press Run on a playbook, describe the task, and watch the pipeline progress here.</div>

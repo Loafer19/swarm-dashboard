@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Check, Clock, Coins, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, BarChart3, Bot, Check, ChevronDown, ChevronUp, Clock, Coins, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
 import { api, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, Drawer, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, CopyButton, Drawer, Hint, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
@@ -374,7 +374,7 @@ function NewMissionModal({ agents, initialTopologyId = "", supervisorApiConfigur
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" disabled={busy || !goal.trim()} data-action="start-mission">
-            <Play size={13} strokeWidth={2} /> {busy ? "Starting…" : "Launch Mission"}
+            <Play size={14} strokeWidth={1.75} /> {busy ? "Starting…" : "Launch Mission"}
           </Button>
         </div>
       </form>
@@ -390,6 +390,8 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
   const [reviewEdges, setReviewEdges] = useState([]);
   const [svgSize, setSvgSize] = useState({ w: 0, h: 0 });
   const [nudgeText, setNudgeText] = useState("");
+  const [goalExpanded, setGoalExpanded] = useState(false);
+  useEffect(() => { setGoalExpanded(false); }, [mission?.id]);
 
   const workers = mission?.workers || [];
   const active = ACTIVE_STATUS.has(mission?.status);
@@ -477,8 +479,8 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
       <div className={"msn-hub msn-hub-" + mission.status} ref={hubRef} data-supervisor-hub="1">
         <div className="msn-hub-head">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="msn-hub-badge mono"><Cpu size={11} strokeWidth={2} /> SUPERVISOR</span>
-            <span className="text-[13.5px] font-semibold truncate">{mission.supervisorAgentName || "Supervisor"}</span>
+            <span className="msn-hub-badge mono"><Cpu size={12} strokeWidth={1.75} /> SUPERVISOR</span>
+            <span className="text-[14px] font-semibold truncate">{mission.supervisorAgentName || "Supervisor"}</span>
             {mission.supervisorBusy && <span className="mono text-[10px] text-accent">thinking…</span>}
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -487,26 +489,44 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
           </div>
         </div>
 
-        <div className="msn-hub-goal">{mission.goal}</div>
+        {(() => {
+          const goalText = String(mission.goal || "");
+          const isLong = goalText.length > 210 || goalText.split("\n").length > 3;
+          return (
+            <div>
+              <div className={"msn-hub-goal" + (isLong && !goalExpanded ? " is-collapsed" : "")}>{goalText}</div>
+              {isLong && (
+                <button
+                  type="button"
+                  className="msn-goal-toggle"
+                  onClick={() => setGoalExpanded((v) => !v)}
+                  aria-expanded={goalExpanded}
+                >
+                  {goalExpanded ? <><ChevronUp size={12} strokeWidth={1.75} /> Show less</> : <><ChevronDown size={12} strokeWidth={1.75} /> Show more</>}
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="msn-hub-stats mono">
-          <span><Coins size={11} strokeWidth={1.75} /> {fmtUsd(mission.costUsd)} / {fmtUsd(mission.budgetCapUsd)} ({spendPct}%)</span>
-          <span><Clock size={11} strokeWidth={1.75} /> {fmtSecs(mission.elapsedSec)}</span>
-          <span data-workers-live={workers.length}><Bot size={11} strokeWidth={1.75} /> {workers.length ? "×" + workers.length + " live · " : ""}{workers.length}/{mission.maxWorkers} workers</span>
+          <span><Coins size={12} strokeWidth={1.75} /> {fmtUsd(mission.costUsd)} / {fmtUsd(mission.budgetCapUsd)} ({spendPct}%)</span>
+          <span><Clock size={12} strokeWidth={1.75} /> {fmtSecs(mission.elapsedSec)}</span>
+          <span data-workers-live={workers.length}><Bot size={12} strokeWidth={1.75} /> {workers.length ? "×" + workers.length + " live · " : ""}{workers.length}/{mission.maxWorkers} workers</span>
           <span data-mission-tokens="1">
             {fmtTokens(mission.tokens)} tok
             {Number(mission.cachedTokens || 0) > 0 && <span className="text-white/45"> · {fmtTokens(mission.cachedTokens)} cached</span>}
           </span>
           {mission.prUrl && (
             <a href={mission.prUrl} target="_blank" rel="noopener noreferrer" className="msn-pr-chip mono" data-mission-pr="1">
-              <GitPullRequest size={10} /> {prLabel(mission.prUrl)} <ExternalLink size={9} />
+              <GitPullRequest size={12} /> {prLabel(mission.prUrl)} <ExternalLink size={12} />
             </a>
           )}
         </div>
 
         {lastDecision && (
           <div className="msn-hub-last mono">
-            <Sparkles size={11} strokeWidth={1.75} className="shrink-0 text-accent" />
+            <Sparkles size={12} strokeWidth={1.75} className="shrink-0 text-accent" />
             <span className="truncate" title={cleanFeedText(lastDecision.summary)}>C{lastDecision.cycle} · {cleanFeedText(lastDecision.summary)}</span>
           </div>
         )}
@@ -521,7 +541,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
         {mission.status === "waiting_human" && mission.escalation && (
           <div className="msn-escalation" data-mission-escalation="1">
             <div className="flex items-start gap-2 min-w-0">
-              <Hand size={14} strokeWidth={2} className="shrink-0 text-amber-300 mt-0.5" />
+              <Hand size={14} strokeWidth={1.75} className="shrink-0 text-amber-300 mt-0.5" />
               <div className="min-w-0 flex-1">
                 <div className="mono text-[10px] uppercase tracking-wider text-amber-300">Human Approval Requested</div>
                 <div className="text-[12.5px] text-white/90 mt-0.5">{mission.escalation.question}</div>
@@ -529,10 +549,10 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
             </div>
             <div className="flex items-center gap-2 mt-2">
               <Button variant="primary" disabled={busy} data-action="approve-mission" onClick={() => onAction(mission.id, "approve")}>
-                <Check size={13} strokeWidth={2} /> {(mission.escalation?.kind === "max_cycles" || mission.cycle >= mission.maxCycles) ? "Approve (+10 cycles)" : "Approve"}
+                <Check size={14} strokeWidth={1.75} /> {(mission.escalation?.kind === "max_cycles" || mission.cycle >= mission.maxCycles) ? "Approve (+10 cycles)" : "Approve"}
               </Button>
               <Button variant="danger" disabled={busy} data-action="reject-mission" onClick={() => onAction(mission.id, "reject")}>
-                <X size={13} strokeWidth={2} /> Reject
+                <X size={14} strokeWidth={1.75} /> Reject
               </Button>
             </div>
           </div>
@@ -546,7 +566,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                 : "Mission paused/stopped — Resume continues from Blackboard & current branch."}
             </div>
             <Button variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "resume")} data-action="resume-mission">
-              <RotateCcw size={12} strokeWidth={2} /> Resume Mission
+              <RotateCcw size={12} strokeWidth={1.75} /> Resume Mission
             </Button>
           </div>
         )}
@@ -561,11 +581,11 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                 aria-label="Nudge supervisor"
               />
               <Button variant="ghost" type="submit" disabled={busy || !nudgeText.trim()} title="Send guidance to Supervisor">
-                <Send size={13} strokeWidth={1.75} /> Nudge
+                <Send size={14} strokeWidth={1.75} /> Nudge
               </Button>
             </form>
             <Button variant="danger" disabled={busy} onClick={() => onAction(mission.id, "stop")} data-action="stop-mission">
-              <Square size={12} strokeWidth={2} /> Stop
+              <Square size={12} strokeWidth={1.75} /> Stop
             </Button>
           </div>
         )}
@@ -603,7 +623,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
               <div className="msn-worker-badges">
                 <span className={"msn-role mono " + roleInfo.cls}>{roleInfo.label}</span>
                 {(w.iteration || 1) > 1 && <span className="msn-iter mono">iter #{w.iteration}</span>}
-                {w.parentWorkerId && <span className="msn-iter mono" title="Linked review branch"><GitPullRequest size={10} /> review</span>}
+                {w.parentWorkerId && <span className="msn-iter mono" title="Linked review branch"><GitPullRequest size={12} /> review</span>}
                 {w.steeredCount > 0 && <span className="msn-iter mono">steered ×{w.steeredCount}</span>}
                 {(w.respawnCount || 0) > 0 && <span className="msn-iter mono" title="Watchdog fresh worktree respawns">respawn ×{w.respawnCount}</span>}
               </div>
@@ -619,7 +639,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                       data-worker-pr={w.id}
                       title={w.prUrl}
                     >
-                      <GitPullRequest size={10} /> {prLabel(w.prUrl)}
+                      <GitPullRequest size={12} /> {prLabel(w.prUrl)}
                     </a>
                   )}
                   {w.diffSummary && ((w.diffSummary.changedFiles || []).length > 0 || w.diffSummary.insertions > 0 || w.diffSummary.deletions > 0) && (
@@ -629,7 +649,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                   )}
                   {(w.lockConflicts || []).length > 0 && (
                     <span className="msn-lock-chip" data-worker-lock-conflict={w.id} title={w.lockConflicts.map((c) => c.file + " (locked by " + c.lockedBy + ")").join("; ")}>
-                      <Lock size={9} /> Lock conflict
+                      <Lock size={12} /> Lock conflict
                     </span>
                   )}
                 </div>
@@ -639,7 +659,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                 <span className="pb-node-status">{w.status === "stuck" ? "stuck" : st}</span>
                 {(w.status === "stuck" || ACTIVE_WORKER_UI.has(w.status)) && (
                   <span className={"msn-heartbeat mono" + (w.status === "stuck" ? " msn-heartbeat-stuck" : "")} title={"Last heartbeat " + fmtSecs(w.heartbeatAgeSec || 0) + " ago" + (w.stuckCount ? " · stuck ×" + w.stuckCount : "")}>
-                    {w.status === "stuck" ? "Stuck · " : "♥ "}
+                    {w.status === "stuck" ? "Stuck · " : <HeartPulse size={12} strokeWidth={1.75} className="inline mr-0.5 shrink-0" />}
                     {fmtSecs(w.heartbeatAgeSec || 0)}
                   </span>
                 )}
@@ -717,7 +737,7 @@ function BlackboardPanel({ mission, onUpdated }) {
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
             <Lock size={12} /> File Lock Conflicts ({lockConflicts.length})
           </div>
-          <ul className="mono text-[10.5px] mt-1 space-y-0.5 text-amber-100/90">
+          <ul className="mono text-[11px] mt-1 space-y-0.5 text-amber-100/90">
             {lockConflicts.map((c, idx) => (
               <li key={idx}>
                 <strong>{c.workerTitle}</strong> edited <code>{c.file}</code> (locked by {c.lockedBy})
@@ -737,7 +757,7 @@ function BlackboardPanel({ mission, onUpdated }) {
             <div className="mono text-[10px] uppercase tracking-wider text-white/50">{label} · {items.length}</div>
             <ul className="msn-bb-list">
               {items.map((item, i) => (
-                <li key={i} className="msn-bb-item mono text-[11.5px]">
+                <li key={i} className="msn-bb-item mono text-[12px]">
                   <span>{typeof item === "string" ? item : JSON.stringify(item)}</span>
                   <button type="button" className="msn-promote" data-action="promote-project" onClick={() => promote(key, item)}>Promote → Project</button>
                 </li>
@@ -749,7 +769,7 @@ function BlackboardPanel({ mission, onUpdated }) {
       <form onSubmit={submit} className="msn-bb-form">
         <Select ariaLabel="Blackboard section" value={section} onValueChange={setSection} options={BLACKBOARD_SECTIONS.map(([k, l]) => ({ value: k, label: l }))} />
         <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add note or lock…" aria-label="Blackboard note" />
-        <Button variant="ghost" type="submit" disabled={busy || !text.trim()} data-action="blackboard-add"><Plus size={13} strokeWidth={1.75} /> Add</Button>
+        <Button variant="ghost" type="submit" disabled={busy || !text.trim()} data-action="blackboard-add"><Plus size={14} strokeWidth={1.75} /> Add</Button>
       </form>
     </div>
   );
@@ -767,9 +787,11 @@ const GATE_LABEL = {
 function IntegrationGatePill({ gate }) {
   const status = gate?.status || "idle";
   return (
-    <span className={"msn-gate-pill mono msn-gate-" + status} data-gate-status={status} title={gate?.summary || "Integration & Merge-Conflict Gate"}>
-      <GitMerge size={11} strokeWidth={1.8} /> {GATE_LABEL[status] || ("Gate: " + status)}
-    </span>
+    <Hint content={gate?.summary || "Integration & Merge-Conflict Gate status"} side="top">
+      <span className={"msn-gate-pill mono msn-gate-" + status} data-gate-status={status}>
+        <GitMerge size={12} strokeWidth={1.75} className="shrink-0" /> {GATE_LABEL[status] || ("Gate: " + status)}
+      </span>
+    </Hint>
   );
 }
 
@@ -888,7 +910,7 @@ function TelemetryPanel({ mission }) {
           className="msn-scrubber"
           aria-label="Scrub mission cycle"
         />
-        <div className="msn-scrub-summary mono text-[10.5px]">
+        <div className="msn-scrub-summary mono text-[11px]">
           <span>Workers ≤ C{scrubCycle}: <strong>{scrubWorkers.length}</strong></span>
           <span>Cost: <strong>{fmtUsd(scrubMetric?.totalCostUsd ?? mission.costUsd)}</strong></span>
           <span>Tokens: <strong>{fmtTokens(scrubMetric?.totalTokens ?? mission.tokens)}</strong>{scrubMetric?.cycleTokens != null ? " (+" + fmtTokens(scrubMetric.cycleTokens) + " this cycle)" : ""}</span>
@@ -902,7 +924,7 @@ function TelemetryPanel({ mission }) {
             {scrubDecisions.map((d, idx) => (
               <div key={idx} className="msn-scrub-item">
                 <span className="mono text-[10px] text-accent uppercase">{d.action}</span>
-                <span className="text-[11.5px] text-white/85">{cleanFeedText(d.summary)}</span>
+                <span className="text-[12px] text-white/85">{cleanFeedText(d.summary)}</span>
               </div>
             ))}
           </div>
@@ -920,7 +942,7 @@ function TelemetryPanel({ mission }) {
                   <span className="text-accent">{msg.from} → {msg.to}</span>
                   <span className="text-white/45">{msg.delivered ? "delivered" : "unread"} · C{msg.cycle || 1}</span>
                 </div>
-                <div className="text-[11.5px] text-white/80 mt-0.5">{msg.message}</div>
+                <div className="text-[12px] text-white/80 mt-0.5">{msg.message}</div>
               </div>
             ))}
           </div>
@@ -1062,9 +1084,9 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
           <div className="mono text-[11px] text-white/50">Active observe → decide → act loop: dynamic worker spawning, stuck steering, Coder↔Reviewer cycles &amp; Telegram escalations</div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={13} strokeWidth={1.75} /></Button>
+          <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
           <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setNewOpen(true); }} data-action="new-mission">
-            <Plus size={14} strokeWidth={2} /> New Mission
+            <Plus size={14} strokeWidth={1.75} /> New Mission
           </Button>
         </div>
       </div>
@@ -1072,36 +1094,37 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       {missions.length > 0 && (
         <div className="msn-tabs scroll-thin" role="tablist" aria-label="Missions">
           {missions.slice(0, 12).map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="tab"
-              aria-selected={shown?.id === m.id}
-              className={"msn-tab" + (shown?.id === m.id ? " msn-tab-on" : "")}
-              onClick={() => { setSelectedId(m.id); setSelectedWorker(null); }}
-            >
-              <span className="truncate max-w-[160px]">{m.title}</span>
-              <span className="mono text-[10px] opacity-65">C{m.cycle}/{m.maxCycles}</span>
-              <MissionStatusPill status={m.status} />
-            </button>
+            <Hint key={m.id} content={m.title + " · Cycle " + m.cycle + "/" + m.maxCycles + " · " + m.status} side="bottom">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={shown?.id === m.id}
+                className={"msn-tab" + (shown?.id === m.id ? " msn-tab-on" : "")}
+                onClick={() => { setSelectedId(m.id); setSelectedWorker(null); }}
+              >
+                <span className="truncate max-w-[160px]">{m.title}</span>
+                <span className="mono text-[10px] opacity-65">C{m.cycle}/{m.maxCycles}</span>
+                <MissionStatusPill status={m.status} />
+              </button>
+            </Hint>
           ))}
         </div>
       )}
 
       {!shown && initialLoading ? (
         <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">
-          <RefreshCw size={18} strokeWidth={1.75} className="msn-loading-spin text-white/45" />
+          <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin text-white/45" />
           <div className="mono text-[11px] text-white/50">Loading Supervisor Missions…</div>
         </Panel>
       ) : !shown ? (
         <Panel className="msn-empty">
-          <Cpu size={24} strokeWidth={1.5} className="text-accent" />
+          <Cpu size={16} strokeWidth={1.75} className="text-accent" />
           <div className="text-[14px] font-semibold">No Supervisor Missions yet</div>
           <p className="text-[12px] text-white/55 max-w-md text-center">
             Give a high-level goal and budget cap. The Supervisor spawns parallel workers, steers stuck agents, runs review iterations, and escalates to you in Inbox &amp; Telegram before finishing.
           </p>
           <Button variant="primary" size="md" onClick={() => { setPresetTopologyId(""); setNewOpen(true); }} data-action="new-mission-empty">
-            <Plus size={14} strokeWidth={2} /> Launch First Mission
+            <Plus size={14} strokeWidth={1.75} /> Launch First Mission
           </Button>
         </Panel>
       ) : (
@@ -1110,8 +1133,9 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
             <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-white/10">
               <div className="min-w-0">
                 <div className="text-[14px] font-semibold truncate">{shown.title}</div>
-                <div className="mono text-[10px] text-white/45">
-                  {shown.id} · mode: {shown.adapterMode} · {shown.requireHumanApproval ? "human gate on" : "auto-complete"}
+                <div className="copy-host inline-flex items-center gap-1 mono text-[10px] text-white/45">
+                  <span>{shown.id} · mode: {shown.adapterMode} · {shown.requireHumanApproval ? "human gate on" : "auto-complete"}</span>
+                  <CopyButton value={shown.id} label="Copy mission ID" />
                 </div>
                 {(shown.topologyName || (shown.memoryBadges || []).length > 0) && (
                   <div className="msn-topo-badges">
@@ -1126,9 +1150,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
               </div>
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                 <IntegrationGatePill gate={shown.integrationGate} />
-                <Button variant="ghost" size="sm" className="msn-gate-run" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate" title="Run dry-run Integration & Merge-Conflict Gate">
-                  <GitMerge size={12} strokeWidth={1.75} /> Run Gate
-                </Button>
+                <Hint content="Run dry-run Integration & Merge-Conflict Gate" side="top">
+                  <Button variant="secondary" size="sm" className="msn-gate-run" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate">
+                    <GitMerge size={14} strokeWidth={1.75} /> Run Gate
+                  </Button>
+                </Hint>
                 <PolicyPill policy={shown.autonomyPolicy} />
               </div>
               {shown.summary && shown.status === "done" && (
@@ -1144,21 +1170,21 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
             </div>
 
             {(shown.parentMissionId || (shown.childMissionIds || []).length > 0 || (shown.mailbox || []).length > 0) && (
-              <div className="msn-hierarchy-links mono text-[10.5px]">
+              <div className="msn-hierarchy-links mono text-[11px]">
                 {shown.parentMissionId && (
                   <button type="button" className="msn-link-chip" onClick={() => setSelectedId(shown.parentMissionId)} data-parent-link={shown.parentMissionId}>
-                    <GitBranch size={11} /> Parent: {missions.find((x) => x.id === shown.parentMissionId)?.title || shown.parentMissionId}
+                    <GitBranch size={12} /> Parent: {missions.find((x) => x.id === shown.parentMissionId)?.title || shown.parentMissionId}
                   </button>
                 )}
                 {shown.domain && <span className="msn-domain-chip">domain: {shown.domain}</span>}
                 {(shown.childMissionIds || []).map((cid) => (
                   <button key={cid} type="button" className="msn-link-chip" onClick={() => setSelectedId(cid)} data-child-link={cid}>
-                    <GitBranch size={11} /> Sub: {missions.find((x) => x.id === cid)?.title || cid}
+                    <GitBranch size={12} /> Sub: {missions.find((x) => x.id === cid)?.title || cid}
                   </button>
                 ))}
                 {(shown.mailbox || []).length > 0 && (
                   <button type="button" className="msn-link-chip" onClick={() => setFeedTab("telemetry")} data-mailbox-pill="1">
-                    <Mail size={11} /> Mailbox: {shown.mailbox.length} ({shown.mailbox.filter((x) => !x.delivered).length} unread)
+                    <Mail size={12} /> Mailbox: {shown.mailbox.length} ({shown.mailbox.filter((x) => !x.delivered).length} unread)
                   </button>
                 )}
               </div>
@@ -1166,10 +1192,10 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
 
             {(shown.fileLockConflicts || []).length > 0 && (
               <div className="msn-lock-alert mb-2" data-mission-lock-conflicts="1">
-                <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-amber-300">
-                  <Lock size={13} /> File Lock Conflict: {shown.fileLockConflicts.length} locked file(s) edited by another worker
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-300">
+                  <Lock size={14} /> File Lock Conflict: {shown.fileLockConflicts.length} locked file(s) edited by another worker
                 </div>
-                <ul className="msn-gate-conflicts mono text-[10.5px]">
+                <ul className="msn-gate-conflicts mono text-[11px]">
                   {shown.fileLockConflicts.slice(-5).map((c, idx) => (
                     <li key={idx}>
                       <strong>{c.workerTitle}</strong> touched <code>{c.file}</code> (locked by {c.lockedBy})
@@ -1181,11 +1207,11 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
 
             {shown.integrationGate && (shown.integrationGate.status === "conflicts" || shown.integrationGate.status === "failed") && (
               <div className="msn-gate-alert" data-gate-conflicts="1">
-                <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-red-300">
-                  <AlertTriangle size={13} /> Integration Gate: {shown.integrationGate.summary}
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-red-300">
+                  <AlertTriangle size={14} /> Integration Gate: {shown.integrationGate.summary}
                 </div>
                 {(shown.integrationGate.conflicts || []).length > 0 && (
-                  <ul className="msn-gate-conflicts mono text-[10.5px]">
+                  <ul className="msn-gate-conflicts mono text-[11px]">
                     {shown.integrationGate.conflicts.map((c, idx) => (
                       <li key={idx}>
                         <strong>{c.branch}</strong>: {(c.files || []).join(", ")}
@@ -1211,7 +1237,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
             <div className="msn-feed-head pb-2 mb-2 border-b border-white/10">
               <div className="msn-feed-tabs" role="tablist" aria-label="Mission feed">
                 <button type="button" role="tab" aria-selected={feedTab === "feed"} className={"msn-feed-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => setFeedTab("feed")} data-feed-tab="feed">
-                  <Activity size={13} strokeWidth={1.75} className="text-accent" /> Feed
+                  <Activity size={14} strokeWidth={1.75} className="text-accent" /> Feed
                 </button>
                 <button type="button" role="tab" aria-selected={feedTab === "blackboard"} className={"msn-feed-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => setFeedTab("blackboard")} data-feed-tab="blackboard">
                   Blackboard ({blackboardCount(shown.blackboard)})
