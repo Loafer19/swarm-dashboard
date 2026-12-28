@@ -970,7 +970,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
           {playbooks.map((pb) => (
             <RecipeCard key={pb.id} pb={pb} onRun={setLaunch} onEdit={(p) => setEditor({ initial: p })} onDuplicate={duplicate} onDelete={remove} />
           ))}
-          {!playbooks.length && loaded.current && (loadError
+          {!playbooks.length && (loaded.current || loadError) && (loadError
             ? <LoadError title="playbooks" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
             : <div className="mono text-[11px] text-white/50">No playbooks yet.</div>)}
         </div>

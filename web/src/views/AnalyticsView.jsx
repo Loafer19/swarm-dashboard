@@ -442,7 +442,7 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
       {showOverview && <section className="glass p-3 sm:p-4" data-agent-usage-table="1">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Agent usage &amp; spend</div>
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Agent usage</div>
             {budgetValid && (
               <span className={"mono text-[10px] px-2 py-0.5 rounded-full border " + (pct >= 100 ? "border-red-500/50 text-red-300" : pct >= 80 ? "border-yellow-400/50 text-yellow-300" : "border-white/15 text-white/60")}>
                 Daily cap {fmtCost(today)} / ${Number(budgetUsd).toFixed(2)} ({pct.toFixed(0)}%)
@@ -463,8 +463,8 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
                 <th className="font-medium py-1.5 pr-3">Tokens 24h</th>
                 <th className="font-medium py-1.5 pr-3">Fresh</th>
                 <th className="font-medium py-1.5 pr-3">Cached</th>
-                <th className="font-medium py-1.5 pr-3">Today</th>
-                <th className="font-medium py-1.5 pr-3">Month</th>
+                {spendShown && <th className="font-medium py-1.5 pr-3">Today</th>}
+                {spendShown && <th className="font-medium py-1.5 pr-3">Month</th>}
                 <th className="font-medium py-1.5 w-[28%]">Cap</th>
               </tr>
             </thead>
@@ -485,8 +485,8 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
                     <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtNum(row24?.tokens || 0)}</td>
                     <td className="py-2 pr-3 mono text-xs text-white/60 tabular-nums">{fmtNum(row24?.freshTokens ?? row24?.tokens ?? 0)}</td>
                     <td className="py-2 pr-3 mono text-xs text-white/60 tabular-nums">{fmtNum(row24?.cachedTokens || 0)}</td>
-                    <td className="py-2 pr-3 mono text-xs tabular-nums">{fmtCost(b.spentTodayCents || 0)}</td>
-                    <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtCost(b.spentMonthCents || 0)}</td>
+                    {spendShown && <td className="py-2 pr-3 mono text-xs tabular-nums">{fmtCost(b.spentTodayCents || 0)}</td>}
+                    {spendShown && <td className="py-2 pr-3 mono text-xs text-white/75 tabular-nums">{fmtCost(b.spentMonthCents || 0)}</td>}
                     <td className="py-2">
                       {hasCap ? (
                         <div className="flex items-center gap-2">

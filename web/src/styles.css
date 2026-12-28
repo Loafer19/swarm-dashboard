@@ -3988,3 +3988,11 @@ button.kpi-tile:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text-muted);
 }
+[data-theme="paper"] .topo-tier-reasoning { fill: #5b3fc4; }
+[data-theme="paper"] .topo-tier-balanced { fill: #0369a1; }
+[data-theme="paper"] .topo-tier-fast { fill: #157a52; }
+[data-theme="paper"] .topo-role, [data-theme="paper"] .topo-node-role { fill: #3f3d38; }
+[data-theme="paper"] .topo-peer-head, [data-theme="paper"] .topo-mem-domain .topo-kicker { fill: #5b3fc4; }
+[data-theme="paper"] .topo-mem-global .topo-kicker { fill: #0f766e; }
+[data-theme="paper"] .topo-mem-project .topo-kicker { fill: #8a5a00; }
+[data-theme="paper"] .topo-mem-private .topo-kicker { fill: #475569; }

@@ -480,6 +480,7 @@ export default function ProjectsView({
   };
 
   // === ALL PROJECTS LIST ===
+  const pullStates = usePullStates(useMemo(() => collectArtifacts(missions.filter((m) => activeProject && (m.projectIds || []).includes(activeProject.id))).prs.map((p) => p.url), [missions, activeProject]));
   if (subView === "all" || !activeProject) {
     return (
       <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-projects-view="list">
@@ -632,7 +633,6 @@ export default function ProjectsView({
   const linkedScope = scopes.find((s) => s.id === activeProject.memoryScopeId) || null;
   const globalScope = scopes.find((s) => s.scopeType === "global") || null;
   const domainScopes = scopes.filter((s) => s.scopeType === "domain");
-  const pullStates = usePullStates(useMemo(() => collectArtifacts(missions.filter((m) => activeProject && (m.projectIds || []).includes(activeProject.id))).prs.map((p) => p.url), [missions, activeProject]));
   const envChecks = health?.environments || [];
   const envsOk = envChecks.filter((e) => e.status === "ok").length;
 
