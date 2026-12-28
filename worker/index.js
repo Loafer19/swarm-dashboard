@@ -487,6 +487,18 @@ function statusPaths(text) {
   return out;
 }
 
+async function diffBaseRef(cwd) {
+  for (const ref of ["origin/HEAD", "origin/main", "origin/master", "main", "master"]) {
+    try {
+      const sha = String(await git(cwd, ["merge-base", "HEAD", ref])).trim();
+      if (sha) return sha;
+    } catch { /* try the next candidate */ }
+  }
+  return "HEAD";
+}
+
+// Same rule as the hub: diff from the branch point so committed work counts,
+// plus untracked files from git status.
 async function captureDiff(job) {
   const summary = {
     branch: job.branch || null,
@@ -499,23 +511,58 @@ async function captureDiff(job) {
   };
   if (job.worktreePath && fs.existsSync(job.worktreePath)) {
     try {
-      const [status, stat, numstat] = await Promise.all([
-        git(job.worktreePath, ["status", "--short"]),
-        git(job.worktreePath, ["diff", "--stat", "HEAD"]),
-        git(job.worktreePath, ["diff", "--numstat", "HEAD"]),
+      const base = await diffBaseRef(job.worktreePath);
+      const [status, stat, numstat, names] = await Promise.all([
+        git(job.worktreePath, ["status", "--short", "--untracked-files=all"]),
+        git(job.worktreePath, ["diff", "--stat", base]),
+        git(job.worktreePath, ["diff", "--numstat", base]),
+        git(job.worktreePath, ["diff", "--name-only", base]),
       ]);
-      summary.changedFiles = statusPaths(status);
-      summary.diffStat = stat.trim();
-      for (const line of numstat.split("\n")) {
+      const files = [];
+      const seen = new Set();
+      const add = (f) => { const k = String(f || "").trim(); if (k && !seen.has(k)) { seen.add(k); files.push(k); } };
+      for (const f of String(names || "").split("\n")) add(f);
+      const untracked = [];
+      for (const line of String(status || "").split("\n")) {
+        if (!line.trim()) continue;
+        if (line.startsWith("??")) {
+          const f = line.slice(3).trim();
+          if (f && !seen.has(f)) untracked.push(f);
+          add(f);
+        } else {
+          for (const f of statusPaths(line)) add(f);
+        }
+      }
+      summary.changedFiles = files;
+      const statLines = [String(stat || "").trim()];
+      for (const f of untracked) {
+        let added = 0;
+        try {
+          const full = path.join(job.worktreePath, f);
+          const st = fs.statSync(full);
+          if (st.isFile() && st.size < 2 * 1024 * 1024) {
+            const text = fs.readFileSync(full, "utf8");
+            added = text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
+          }
+        } catch { /* binary or unreadable */ }
+        summary.insertions += added;
+        statLines.push(" " + f + " | " + added + " + (untracked)");
+      }
+      summary.diffStat = statLines.filter(Boolean).join("\n");
+      for (const line of String(numstat || "").split("\n")) {
         if (!line.trim()) continue;
         const [added, deleted] = line.split("\t");
         if (added === "-" || deleted === "-") continue;
         summary.insertions += Number(added) || 0;
         summary.deletions += Number(deleted) || 0;
       }
+      summary.base = base === "HEAD" ? "HEAD" : base.slice(0, 12);
+      summary.capturedAt = new Date().toISOString();
     } catch (err) {
       summary.note = [summary.note, "diff failed: " + String(err.message || err).slice(0, 180)].filter(Boolean).join(" · ");
     }
+  } else if (job.worktreePath && job.diffSummary && typeof job.diffSummary === "object") {
+    return job.diffSummary;
   }
   return summary;
 }

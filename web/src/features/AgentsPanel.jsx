@@ -338,7 +338,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
                     className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-white/[0.03] px-1.5 -mx-1.5 rounded transition"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs text-white/85 truncate">{r.summary || r.invocationSource || r.id}</div>
+                      <div className="text-xs text-white/85 truncate"><span title={r.id}>{r.issueTitle || r.summary || r.title || r.invocationSource || r.id}</span>{(r.issueTitle || r.summary) && <span className="text-white/35"> · {r.id}</span>}</div>
                       <div className="mono text-[10px] text-white/40 mt-0.5">
                         {ago(r.startedAt || r.createdAt)} · {fmtDur(r.startedAt || r.createdAt, r.finishedAt)}
                       </div>

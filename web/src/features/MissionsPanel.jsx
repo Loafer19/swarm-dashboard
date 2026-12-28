@@ -5,6 +5,8 @@ import {
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import WorkGrid from "./WorkGrid.jsx";
 import LiveRunPanel from "./LiveRunPanel.jsx";
+import { LoadError } from "../ui/LoadError.jsx";
+import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
@@ -740,6 +742,95 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
 }
 
 
+// Blackboard entries may be plain strings, JSON text, or typed note objects
+// ({ key, type, text, author }). Render all of them as readable text.
+function bbParseJson(value) {
+  if (typeof value !== "string") return null;
+  const t = value.trim();
+  if (!(t.startsWith("{") || t.startsWith("["))) return null;
+  try { return JSON.parse(t); } catch { return null; }
+}
+
+function bbEntryText(item) {
+  if (item == null) return "";
+  if (typeof item === "string") {
+    const parsed = bbParseJson(item);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const t = parsed.text ?? parsed.title ?? parsed.decision ?? parsed.contract ?? parsed.finding ?? parsed.note ?? parsed.message;
+      if (typeof t === "string" && t.trim()) return t.trim();
+    }
+    return item;
+  }
+  if (typeof item === "object") {
+    const t = item.text ?? item.title ?? item.decision ?? item.contract ?? item.file ?? item.path ?? item.finding ?? item.note;
+    if (typeof t === "string" && t.trim()) return t.trim();
+    try { return JSON.stringify(item); } catch { return ""; }
+  }
+  return String(item);
+}
+
+function bbEntryKey(item) {
+  if (item && typeof item === "object" && item.key) return String(item.key);
+  return "";
+}
+
+function bbEntryType(item) {
+  if (item && typeof item === "object" && item.type) return String(item.type);
+  return "";
+}
+
+function bbEntryAuthor(item) {
+  if (item && typeof item === "object" && item.author) return typeof item.author === "string" ? item.author : (item.author.name || "");
+  return "";
+}
+
+function parseLock(item) {
+  if (item && typeof item === "object") return { file: item.file || item.path || bbEntryText(item), owner: item.owner || item.lockedBy || null };
+  const raw = bbEntryText(item);
+  const paren = raw.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+  if (paren) return { file: paren[1].trim(), owner: paren[2].trim() };
+  const dash = raw.match(/^(.+?)\s+(?:→|[—–])\s+(.+)$/);
+  if (dash) return { file: dash[1].trim(), owner: dash[2].trim() };
+  return { file: raw, owner: null };
+}
+
+function StructuredValue({ value, depth = 0 }) {
+  if (value == null || typeof value !== "object") return <span className="msn-bb-val">{String(value)}</span>;
+  if (Array.isArray(value)) {
+    return (
+      <ul className="msn-bb-struct-list">
+        {value.map((v, i) => <li key={i}><StructuredValue value={v} depth={depth + 1} /></li>)}
+      </ul>
+    );
+  }
+  return (
+    <dl className="msn-bb-struct">
+      {Object.entries(value).map(([k, v]) => (
+        <div key={k} className="msn-bb-struct-row">
+          <dt className="mono">{k}</dt>
+          <dd><StructuredValue value={v} depth={depth + 1} /></dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function BlackboardEntry({ item }) {
+  const source = typeof item === "string" ? bbParseJson(item) : (item && typeof item === "object" ? item : null);
+  const text = bbEntryText(item);
+  const structured = Boolean(source && typeof source === "object" && (typeof item !== "string" || text === item.trim()));
+  if (structured) {
+    return (
+      <details className="msn-bb-structured" data-bb-structured="1">
+        <summary className="mono">{Array.isArray(source) ? "List · " + source.length + " items" : "Structured entry · " + Object.keys(source).slice(0, 4).join(", ")}</summary>
+        <StructuredValue value={source} />
+      </details>
+    );
+  }
+  // Plain text that itself contains an embedded JSON block: show text, offer structure.
+  return <div className="msn-bb-text">{text}</div>;
+}
+
 const BLACKBOARD_SECTIONS = [
   ["decisions", "Decisions"],
   ["contracts", "Contracts"],
@@ -759,11 +850,15 @@ function BlackboardPanel({ mission, onUpdated }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [projectScopes, setProjectScopes] = useState([]);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [showReleased, setShowReleased] = useState(false);
+  const missionEnded = !["running", "waiting_human"].includes(mission.status);
   useEffect(() => {
     listMemoryScopes().then((r) => setProjectScopes((r.scopes || []).filter((s) => s.scopeType === "project"))).catch(() => {});
   }, [mission.id]);
   const promote = async (category, item) => {
-    const entry = typeof item === "string" ? item : (item?.text || "");
+    const entry = bbEntryText(item);
     const targetScopeId = mission.projectScopeId || projectScopes[0]?.id;
     if (!targetScopeId) {
       pushToast({ ok: false, text: "Create a project memory scope first" });
@@ -794,9 +889,34 @@ function BlackboardPanel({ mission, onUpdated }) {
     }
   };
   const lockConflicts = Array.isArray(mission.fileLockConflicts) ? mission.fileLockConflicts : [];
+  const rows = useMemo(() => {
+    const out = [];
+    for (const [key, label] of BLACKBOARD_SECTIONS) {
+      const items = Array.isArray(bb[key]) ? bb[key] : [];
+      items.forEach((item, i) => out.push({ id: key + ":" + i, section: key, sectionLabel: label, item, ...(key === "lockedFiles" ? parseLock(item) : {}) }));
+    }
+    return out;
+  }, [bb.decisions, bb.contracts, bb.lockedFiles, bb.findings]);
+  const counts = useMemo(() => {
+    const c = { all: 0 };
+    for (const r of rows) {
+      if (r.section === "lockedFiles" && missionEnded) continue;
+      c[r.section] = (c[r.section] || 0) + 1;
+      c.all += 1;
+    }
+    return c;
+  }, [rows, missionEnded]);
+  const releasedLocks = missionEnded ? rows.filter((r) => r.section === "lockedFiles") : [];
+  const q = query.trim().toLowerCase();
+  const visible = rows.filter((r) => {
+    if (r.section === "lockedFiles" && missionEnded) return false;
+    if (filter !== "all" && r.section !== filter) return false;
+    if (!q) return true;
+    return (bbEntryText(r.item) + " " + (r.file || "") + " " + (r.owner || "") + " " + bbEntryKey(r.item)).toLowerCase().includes(q);
+  });
   return (
-    <div className="msn-blackboard scroll-thin" data-blackboard="1">
-      {lockConflicts.length > 0 && (
+    <div className="msn-blackboard msn-bb-v2 scroll-thin" data-blackboard="1">
+      {lockConflicts.length > 0 && !missionEnded && (
         <div className="msn-lock-alert" data-blackboard-lock-conflicts="1">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
             <Lock size={12} /> File Lock Conflicts ({lockConflicts.length})
@@ -810,26 +930,68 @@ function BlackboardPanel({ mission, onUpdated }) {
           </ul>
         </div>
       )}
+      <div className="msn-bb-toolbar" data-blackboard-toolbar="1">
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search blackboard…" aria-label="Search blackboard" className="msn-bb-search" />
+        <div className="msn-bb-filters" role="group" aria-label="Filter by type">
+          {[["all", "All"], ...BLACKBOARD_SECTIONS].map(([key, label]) => {
+            const n = key === "lockedFiles" && missionEnded ? releasedLocks.length : (counts[key] || 0);
+            return (
+              <button key={key} type="button" className={"msn-bb-filter mono" + (filter === key ? " on" : "")} aria-pressed={filter === key} onClick={() => { setFilter(key); if (key === "lockedFiles" && missionEnded) setShowReleased(true); }} data-bb-filter={key}>
+                {label} <span className="msn-bb-filter-n">{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       {blackboardCount(bb) === 0 && (
         <div className="mono text-[11px] text-white/40 py-3 text-center">Blackboard is empty. The Supervisor and workers share decisions, contracts, locked files and findings here.</div>
       )}
-      {BLACKBOARD_SECTIONS.map(([key, label]) => {
-        const items = Array.isArray(bb[key]) ? bb[key] : [];
-        if (!items.length) return null;
-        return (
-          <div key={key} className="msn-bb-section" data-bb-section={key}>
-            <div className="mono text-[10px] uppercase tracking-wider text-white/50">{label} · {items.length}</div>
-            <ul className="msn-bb-list">
-              {items.map((item, i) => (
-                <li key={i} className="msn-bb-item mono text-[12px]">
-                  <span>{typeof item === "string" ? item : JSON.stringify(item)}</span>
-                  <button type="button" className="msn-promote" data-action="promote-project" onClick={() => promote(key, item)}>Promote → Project</button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        );
-      })}
+      {blackboardCount(bb) > 0 && visible.length === 0 && !(filter === "lockedFiles" && missionEnded) && (
+        <div className="mono text-[11px] text-white/40 py-3 text-center">No entries match.</div>
+      )}
+      {visible.length > 0 && (
+        <ul className="msn-bb-rows" data-blackboard-rows="1">
+          {visible.map((r) => (
+            <li key={r.id} className="msn-bb-row" data-bb-row={r.section}>
+              <span className={"msn-bb-type mono msn-bb-type-" + r.section}>{bbEntryType(r.item) || r.sectionLabel.replace(/s$/, "")}</span>
+              <div className="msn-bb-body">
+                {r.section === "lockedFiles" ? (
+                  <div className="msn-bb-lock mono">
+                    <Lock size={12} className="shrink-0" /> <span className="break-all">{r.file}</span>
+                    {r.owner && <span className="msn-bb-meta">locked by {r.owner}</span>}
+                  </div>
+                ) : <BlackboardEntry item={r.item} />}
+                {(bbEntryKey(r.item) || bbEntryAuthor(r.item)) && (
+                  <div className="msn-bb-meta mono">
+                    {bbEntryKey(r.item) && <span>key: {bbEntryKey(r.item)}</span>}
+                    {bbEntryAuthor(r.item) && <span>· {bbEntryAuthor(r.item)}</span>}
+                  </div>
+                )}
+              </div>
+              <button type="button" className="msn-promote msn-bb-promote" data-action="promote-project" onClick={() => promote(r.section, r.item)} title="Promote to project memory">Promote → Project</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {releasedLocks.length > 0 && (filter === "all" || filter === "lockedFiles") && (
+        <details className="msn-bb-released" open={showReleased || filter === "lockedFiles"} onToggle={(e) => setShowReleased(e.currentTarget.open)} data-blackboard-released="1">
+          <summary className="mono text-[11px]">
+            <Lock size={12} className="inline mr-1" /> Released locks · {releasedLocks.length}
+            <span className="msn-bb-meta"> · mission {mission.status}, locks no longer held</span>
+          </summary>
+          <ul className="msn-bb-rows">
+            {releasedLocks.filter((r) => !q || (r.file + " " + (r.owner || "")).toLowerCase().includes(q)).map((r) => (
+              <li key={r.id} className="msn-bb-row msn-bb-row-released" data-bb-row="released">
+                <span className="msn-bb-type mono">Released</span>
+                <div className="msn-bb-body msn-bb-lock mono">
+                  <span className="break-all">{r.file}</span>
+                  {r.owner && <span className="msn-bb-meta">was locked by {r.owner}</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <form onSubmit={submit} className="msn-bb-form">
         <Select ariaLabel="Blackboard section" value={section} onValueChange={setSection} options={BLACKBOARD_SECTIONS.map(([k, l]) => ({ value: k, label: l }))} />
         <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add note or lock…" aria-label="Blackboard note" />
@@ -1018,6 +1180,7 @@ function TelemetryPanel({ mission }) {
 
 
 function MissionArtifactsPanel({ mission, state }) {
+  const pullStates = usePullStates([mission.prUrl, ...(mission.workers || []).map((w) => w.prUrl)].filter(Boolean));
   const prs = useMemo(() => {
     const out = [];
     const seen = new Set();
@@ -1047,22 +1210,42 @@ function MissionArtifactsPanel({ mission, state }) {
   }, [mission]);
 
   const handoffEvents = useMemo(() => {
-    const agentById = new Map((state?.agents || []).map((a) => [a.id, a.name]));
-    const missionAgentIds = new Set([
-      mission.supervisorAgentId,
-      ...(mission.workers || []).map((w) => w.agentId),
-    ].filter(Boolean));
-    const list = (state?.handoffs || []).filter((h) =>
-      !missionAgentIds.size || missionAgentIds.has(h.fromAgentId) || missionAgentIds.has(h.toAgentId)
-    );
-    return list.slice(0, 15).map((h) => ({
-      id: h.id || (h.fromAgentId + "-" + h.toAgentId + "-" + (h.lastAt || h.at || "")),
-      from: agentById.get(h.fromAgentId) || h.fromAgentId,
-      to: agentById.get(h.toAgentId) || h.toAgentId,
-      kind: h.kind || "handoff",
-      count: h.count || 1,
-      at: h.lastAt || h.at || null,
-    }));
+    const workers = mission.workers || [];
+    const byId = new Map(workers.map((w) => [w.id, w]));
+    const supervisor = mission.supervisorAgentName || "Supervisor";
+    const out = [];
+    // Mission handoffs: Supervisor → worker on spawn, worker → reviewer on review request,
+    // and mailbox messages between workers.
+    for (const w of workers) {
+      const parent = w.parentWorkerId ? byId.get(w.parentWorkerId) : null;
+      out.push({
+        id: "spawn-" + w.id,
+        from: parent ? (parent.agentName || parent.title) : supervisor,
+        to: w.agentName || w.title,
+        kind: (parent ? "review requested · " : "spawned · ") + (w.title || w.role || "worker"),
+        count: 1,
+        at: w.startedAt || null,
+      });
+    }
+    for (const msg of mission.mailbox || []) {
+      const from = byId.get(msg.from);
+      const to = byId.get(msg.to);
+      out.push({
+        id: "mail-" + (msg.id || out.length),
+        from: from ? (from.agentName || from.title) : (msg.from === "supervisor" ? supervisor : msg.from || supervisor),
+        to: to ? (to.agentName || to.title) : (msg.to === "supervisor" ? supervisor : msg.to || "worker"),
+        kind: "message · " + String(msg.message || msg.body || "").slice(0, 120),
+        count: 1,
+        at: msg.at || null,
+      });
+    }
+    if (!out.length) {
+      const agentById = new Map((state?.agents || []).map((a) => [a.id, a.name]));
+      for (const h of state?.handoffs || []) {
+        out.push({ id: h.id || (h.fromAgentId + "-" + h.toAgentId), from: agentById.get(h.fromAgentId) || h.fromAgentId, to: agentById.get(h.toAgentId) || h.toAgentId, kind: h.kind || "handoff", count: h.count || 1, at: h.lastAt || h.at || null });
+      }
+    }
+    return out.sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
   }, [mission, state?.agents, state?.handoffs]);
 
   return (
@@ -1080,7 +1263,10 @@ function MissionArtifactsPanel({ mission, state }) {
                 {pr.branch && <span className="mono text-[10px] text-white/45 truncate">· {pr.branch}</span>}
                 <ExternalLink size={10} className="shrink-0 opacity-60" />
               </a>
-              <span className="mono text-[10px] text-white/45 shrink-0">{pr.by}</span>
+              <span className="inline-flex items-center gap-2 shrink-0">
+                <span className="mono text-[10px] text-white/45">{pr.by}</span>
+                <PullStateBadge info={pullStates[pr.url]} />
+              </span>
             </div>
           ))}
         </div>
@@ -1139,6 +1325,7 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   const [feedTab, setFeedTab] = useState("overview");
   const loaded = useRef(false);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [supervisorApiConfigured, setSupervisorApiConfigured] = useState(false);
 
   const reload = useCallback(async () => {
@@ -1149,8 +1336,10 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
       setSupervisorApiConfigured(Boolean(res.supervisorApiConfigured));
       loaded.current = true;
       setInitialLoading(false);
-    } catch {
+      setLoadError("");
+    } catch (err) {
       // Don't spin forever if the first fetch fails; the 8s poll keeps retrying.
+      setLoadError(err?.message || "Request failed");
       if (!loaded.current) setInitialLoading(false);
     }
   }, []);
@@ -1309,6 +1498,8 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
           <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin text-white/45" />
           <div className="mono text-[11px] text-white/50">Loading Supervisor Missions…</div>
         </Panel>
+      ) : !shown && loadError ? (
+        <LoadError title="missions" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
       ) : !shown ? (
         <Panel className="msn-empty">
           <Cpu size={16} strokeWidth={1.75} className="text-accent" />

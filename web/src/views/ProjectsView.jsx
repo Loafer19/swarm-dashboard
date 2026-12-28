@@ -11,6 +11,8 @@ import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Input, Modal, Select, Textarea } from "../ui/index.js";
 import WorkGrid from "../features/WorkGrid.jsx";
+import { LoadError } from "../ui/LoadError.jsx";
+import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 
 const COLORS = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
 
@@ -24,6 +26,16 @@ function initials(name) {
 function prLabel(url) {
   const m = String(url || "").match(/\/pull\/(\d+)/);
   return m ? "PR #" + m[1] : "PR";
+}
+
+function groupBranchesByMission(branches) {
+  const map = new Map();
+  for (const b of branches) {
+    const g = map.get(b.missionId) || { missionId: b.missionId, missionTitle: b.missionTitle || b.missionId, items: [] };
+    g.items.push(b);
+    map.set(b.missionId, g);
+  }
+  return [...map.values()];
 }
 
 function collectArtifacts(projectMissions) {
@@ -377,14 +389,26 @@ export default function ProjectsView({
   const [newOpen, setNewOpen] = useState(false);
   const [health, setHealth] = useState(null);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [listHealth, setListHealth] = useState({});
+  const envProjectKey = projects.filter((p) => (p.environments || []).length).map((p) => p.id).join(",");
+  useEffect(() => {
+    if (subView !== "all" || !envProjectKey) return undefined;
+    let cancelled = false;
+    const load = () => Promise.all(envProjectKey.split(",").map((id) => getProjectHealth(id, false).then((r) => [id, r]).catch(() => [id, null])))
+      .then((rows) => { if (!cancelled) setListHealth(Object.fromEntries(rows)); });
+    load();
+    const t = setInterval(load, 60000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [subView, envProjectKey]);
   const [noteKey, setNoteKey] = useState("");
   const [noteText, setNoteText] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   const loadAll = useCallback(async () => {
     try {
       const [pRes, mRes, sRes, tRes, wRes] = await Promise.all([
-        listProjects().catch(() => ({ projects: [] })),
+        listProjects(),
         api("/api/missions").catch(() => ({ missions: [] })),
         api("/api/memory-scopes").catch(() => ({ scopes: [] })),
         api("/api/topologies").catch(() => ({ topologies: [] })),
@@ -397,6 +421,9 @@ export default function ProjectsView({
       setTopologies(tRes.topologies || []);
       setWorkers(wRes.nodes || []);
       onProjectsChanged?.(pList);
+      setLoadError("");
+    } catch (err) {
+      setLoadError(err?.message || "Request failed");
     } finally {
       setLoading(false);
     }
@@ -469,7 +496,11 @@ export default function ProjectsView({
 
         {loading && <div className="glass p-6 text-xs text-white/45 mono">Loading projects…</div>}
 
-        {!loading && projects.length === 0 && (
+        {!loading && loadError && (
+          <LoadError title="projects" message={loadError} onRetry={() => { setLoading(true); loadAll(); }} />
+        )}
+
+        {!loading && !loadError && projects.length === 0 && (
           <div className="glass p-8 text-center space-y-2">
             <div className="text-sm font-medium text-white/80">No projects yet</div>
             <p className="text-xs text-white/45">Create a project to link repositories, memory scopes, environments, and missions.</p>
@@ -536,6 +567,50 @@ export default function ProjectsView({
           })}
         </div>
 
+        {!loading && !loadError && (missions.length > 0 || projects.some((p) => (p.environments || []).length > 0)) && (
+          <div className="proj-recent" data-projects-recent="1">
+            <section className="glass p-4">
+              <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Recent missions · all projects</div>
+              {missions.length === 0 ? <div className="text-xs text-white/40 py-2">No missions yet.</div> : (
+                <div>
+                  {[...missions].sort((a, b) => new Date(b.finishedAt || b.startedAt || b.createdAt || 0) - new Date(a.finishedAt || a.startedAt || a.createdAt || 0)).slice(0, 8).map((m) => {
+                    const names = (m.projectIds || []).map((id) => projects.find((p) => p.id === id)?.name).filter(Boolean);
+                    return (
+                      <button key={m.id} type="button" className="proj-recent-row" onClick={() => onOpenMission?.(m.id)} data-recent-mission={m.id}>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-medium truncate">{m.title}</span>
+                          <span className="mono text-[10px] text-white/45">{names.length ? names.join(" · ") : "Unassigned"} · {(m.workers || []).length} workers</span>
+                        </span>
+                        <span className="mono text-[10px] text-white/40">{ago(m.finishedAt || m.startedAt || m.createdAt)}</span>
+                        <Badge variant={missionStatusTone(m.status)}>{m.status}</Badge>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+            <section className="glass p-4">
+              <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Environments</div>
+              {projects.every((p) => !(p.environments || []).length) ? <div className="text-xs text-white/40 py-2">No environments configured.</div> : (
+                <div className="divide-y divide-white/[0.06]">
+                  {projects.flatMap((p) => (p.environments || []).map((env) => {
+                    const chk = (listHealth[p.id]?.environments || []).find((c) => c.envId === env.id);
+                    return (
+                      <div key={p.id + env.id} className="py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{p.name} · {env.name}</div>
+                          {env.url && <a href={env.url} target="_blank" rel="noopener noreferrer" className="mono text-[10px] text-white/45 hover:text-accent truncate block">{env.url}</a>}
+                        </div>
+                        <HealthPill check={chk} />
+                      </div>
+                    );
+                  }))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
         {newOpen && (
           <NewProjectModal
             scopes={scopes}
@@ -556,6 +631,7 @@ export default function ProjectsView({
   const linkedScope = scopes.find((s) => s.id === activeProject.memoryScopeId) || null;
   const globalScope = scopes.find((s) => s.scopeType === "global") || null;
   const domainScopes = scopes.filter((s) => s.scopeType === "domain");
+  const pullStates = usePullStates(useMemo(() => collectArtifacts(missions.filter((m) => activeProject && (m.projectIds || []).includes(activeProject.id))).prs.map((p) => p.url), [missions, activeProject]));
   const envChecks = health?.environments || [];
   const envsOk = envChecks.filter((e) => e.status === "ok").length;
 
@@ -734,7 +810,7 @@ export default function ProjectsView({
                           <span className="truncate font-medium">{pr.label} · {pr.missionTitle}</span>
                           <ExternalLink size={11} className="shrink-0 opacity-60" />
                         </a>
-                        <Badge variant={missionStatusTone(pr.status)}>{pr.status}</Badge>
+                        <PullStateBadge info={pullStates[pr.url]} fallback={pr.status} />
                       </div>
                     ))}
                     {branches.slice(0, 3).map((b) => (
@@ -1069,7 +1145,7 @@ export default function ProjectsView({
                     </a>
                     <div className="flex items-center gap-2 shrink-0">
                       <button type="button" onClick={() => onOpenMission?.(pr.missionId)} className="mono text-[10px] text-white/45 hover:text-white">Mission →</button>
-                      <Badge variant={missionStatusTone(pr.status)}>{pr.status}</Badge>
+                      <PullStateBadge info={pullStates[pr.url]} fallback={pr.status} />
                     </div>
                   </div>
                 ))}
@@ -1082,18 +1158,29 @@ export default function ProjectsView({
             {branches.length === 0 ? (
               <div className="text-xs text-white/40">No worker branches recorded yet.</div>
             ) : (
-              <div className="divide-y divide-white/[0.06]">
-                {branches.map((b) => (
-                  <div key={b.branch} className="py-2 flex items-center justify-between gap-2">
-                    <div className="mono text-xs text-white/85 inline-flex items-center gap-1.5 min-w-0">
+              <div className="space-y-2" data-branch-groups="1">
+                {groupBranchesByMission(branches).map((g) => (
+                  <details key={g.missionId} className="branch-group" data-branch-group={g.missionId}>
+                    <summary>
                       <GitBranch size={13} className="text-white/45 shrink-0" />
-                      <span className="truncate">{b.branch}</span>
+                      <span className="truncate flex-1">{g.missionTitle}</span>
+                      <span className="mono text-[10px] text-white/45">{g.items.length} {g.items.length === 1 ? "branch" : "branches"}</span>
+                    </summary>
+                    <div className="divide-y divide-white/[0.06]">
+                      {g.items.map((b) => (
+                        <div key={b.branch} className="py-2 flex items-center justify-between gap-2">
+                          <div className="mono text-xs text-white/85 inline-flex items-center gap-1.5 min-w-0">
+                            <GitBranch size={13} className="text-white/45 shrink-0" />
+                            <span className="truncate">{b.branch}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 mono text-[10px] text-white/45">
+                            <span>{b.agentName}</span>
+                            <Badge variant={missionStatusTone(b.status)}>{b.status}</Badge>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 mono text-[10px] text-white/45">
-                      <span>{b.agentName}</span>
-                      <Badge variant={missionStatusTone(b.status)}>{b.status}</Badge>
-                    </div>
-                  </div>
+                  </details>
                 ))}
               </div>
             )}
