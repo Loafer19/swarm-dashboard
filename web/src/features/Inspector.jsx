@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Activity, ArrowRight, Bot, FileText } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
-import { deleteIssue, localRunDiff } from "../api.js";
+import { deleteIssue } from "../api.js";
 import { pushToast } from "../toast.js";
 import { ConfirmDeleteButton, CopyButton, DrawerShell, Hint, Input } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
+import LiveRunPanel, { runIsActive } from "./LiveRunPanel.jsx";
 import { BudgetBars } from "./BudgetBars.jsx";
 
 function WorktreeCard({ run, live }) {
@@ -69,20 +70,20 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
   const agentRuns = agent ? state.runs.filter((r) => r.agentId === agent.id) : state.runs.filter((r) => r.issueId === issue?.id);
   const agentIssues = agent ? state.issues.filter((i) => i.assigneeAgentId === agent.id).slice(0, 12) : [];
   const assignee = issue?.assigneeAgentId ? state.agents.find((a) => a.id === issue.assigneeAgentId) : null;
+  const issueRuns = issue ? state.runs.filter((r) => r.issueId === issue.id) : [];
   const diffRun = focusRun
     || (agent ? state.runs.find((r) => r.id === (agent.activeRunId || agent.lastRunId)) : null)
-    || (issue ? state.runs.find((r) => r.issueId === issue.id && (r.branch || r.worktreePath || r.diffSummary)) : null)
+    || issueRuns.find((r) => ["running", "queued", "starting"].includes(r.status))
+    || issueRuns.find((r) => r.branch || r.worktreePath || r.diffSummary || r.prUrl)
+    || issueRuns[0]
     || null;
   const [diffLive, setDiffLive] = useState(null);
-  useEffect(() => {
-    if (!diffRun) { setDiffLive(null); return; }
-    const localBoard = state?.source === "local" || state?.adapter?.id === "local";
-    if (!localBoard && !diffRun.branch && !diffRun.worktreePath && !diffRun.diffSummary) { setDiffLive(null); return; }
-    if (!localBoard) { setDiffLive(null); return; }
-    let cancelled = false;
-    localRunDiff(diffRun.id).then((row) => { if (!cancelled) setDiffLive(row); }).catch(() => { if (!cancelled) setDiffLive(null); });
-    return () => { cancelled = true; };
-  }, [diffRun?.id, diffRun?.status, state?.source, state?.adapter?.id, state?.generatedAt]);
+  const [panelSteer, setPanelSteer] = useState(false);
+  const steerIssueId = diffRun?.issueId || issue?.id || agent?.currentIssue?.id || null;
+  const steerAgentId = diffRun?.agentId || agent?.id || assignee?.id || null;
+  const previewActive = runIsActive(diffRun);
+  const onPreview = useCallback((row) => setDiffLive(row), []);
+  const onSteerReady = useCallback((ready) => setPanelSteer(Boolean(ready)), []);
 
   const canDeleteIssue = Boolean(
     issue &&
@@ -102,10 +103,10 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
   };
 
   const sendSteer = async () => {
-    if (!issueId || !steer.trim()) return;
-    await run("steer", "/api/control/issues/" + issueId + "/steer", { body: steer.trim(), agentId: agent?.id || assignee?.id });
+    if (!steerIssueId || !steer.trim()) return;
+    await run("steer", "/api/control/issues/" + encodeURIComponent(steerIssueId) + "/steer", { body: steer.trim(), agentId: steerAgentId });
     setSteer("");
-    api("/api/issues/" + issueId + "/comments").then(setComments).catch(() => {});
+    if (issueId) api("/api/issues/" + issueId + "/comments").then(setComments).catch(() => {});
   };
 
   const kindIcon = selected.kind === "agent"
@@ -137,9 +138,9 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
         </div>
       ) : null}
       bodyClassName={tab === "console" && (agent || focusRun) ? "flex flex-col overflow-hidden" : "space-y-4"}
-      footer={issueId ? (
+      footer={steerIssueId && !panelSteer ? (
         <div className="flex gap-2 w-full">
-          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder="Steer: comment + wake agent…" className="flex-1 text-xs mono" />
+          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder={previewActive ? "Steer this run…" : "Steer: comment + wake agent…"} className="flex-1 text-xs mono" />
           <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
         </div>
       ) : null}
@@ -261,6 +262,26 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
         )}
 
         {diffRun && <WorktreeCard run={diffRun} live={diffLive} />}
+
+        {(agent || focusRun || issue) && (
+          <LiveRunPanel
+            runId={diffRun?.id || null}
+            status={diffRun?.status || ""}
+            stuck={Boolean(diffRun?.stuck)}
+            stdoutTail={diffRun?.stdoutTail || ""}
+            stderrTail={diffRun?.stderrTail || ""}
+            branch={diffLive?.branch || diffRun?.branch || null}
+            prUrl={diffLive?.prUrl || diffRun?.prUrl || null}
+            diffSummary={diffLive?.diffSummary || diffRun?.diffSummary || null}
+            diffStat={diffLive?.diffStat || diffRun?.diffStat || ""}
+            logs={agentLogs}
+            steerIssueId={steerIssueId}
+            steerAgentId={steerAgentId}
+            onPreview={onPreview}
+            onSteered={() => { if (issueId) api("/api/issues/" + issueId + "/comments").then(setComments).catch(() => {}); }}
+            onSteerReady={onSteerReady}
+          />
+        )}
 
         <div>
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Runs</div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Box, CheckSquare, CircleDot, Command, Compass, Eye, Flame, FolderKanban, Inbox, Layers, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal } from "lucide-react";
+import { Box, CheckSquare, CircleDot, Columns3, Command, Compass, Eye, Flame, FolderKanban, GanttChart, Inbox, Layers, LayoutGrid, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal } from "lucide-react";
 import { api } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Modal } from "../ui/index.js";
@@ -7,7 +7,7 @@ import { Modal } from "../ui/index.js";
 
 // Upgraded ⌘K: searches Agents, Tasks, Playbooks (presets + runs) and Views,
 // with inline quick actions (Wake / Pause / Stop / Inspect, Run playbook, Inbox, Settings → Plugins).
-export default function CommandPalette({ state, modes, mode, sceneMode, showLabels, heatmap, plugins = {}, onClose, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap }) {
+export default function CommandPalette({ state, modes, mode, workspaceView, sceneMode, showLabels, heatmap, plugins = {}, onClose, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap }) {
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const [error, setError] = useState("");
@@ -68,6 +68,10 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
 
     // Navigation / views
     for (const m of modes) out.push({ id: "view-" + m.id, icon: m.icon || Compass, group: "Navigation", label: "Go to " + m.label, hint: mode === m.id ? "current view" : "switch view", run: () => onMode(m.id) });
+    const workspaceHint = (id) => (mode === "workspace" && workspaceView === id ? "current view" : "Workspace");
+    out.push({ id: "view-cards", icon: LayoutGrid, group: "Navigation", label: "Go to Cards", hint: workspaceHint("cards"), run: () => onMode("cards") });
+    out.push({ id: "view-matrix", icon: Columns3, group: "Navigation", label: "Go to Live Matrix", hint: workspaceHint("matrix"), run: () => onMode("matrix") });
+    out.push({ id: "view-timeline", icon: GanttChart, group: "Navigation", label: "Go to Timeline", hint: workspaceHint("timeline"), run: () => onMode("timeline") });
     out.push({ id: "nav-inbox", icon: Inbox, group: "Navigation", label: "Open Inbox", hint: "approvals, gates, failed, stuck", run: () => onInbox() });
     out.push({ id: "nav-settings", icon: Settings, group: "Navigation", label: "Open Settings", hint: "Telegram bridge", run: () => onSettings?.() });
     out.push({ id: "nav-plugins", icon: SlidersHorizontal, group: "Navigation", label: "Open Settings → Plugins", hint: "3D graph, scrubber, ⌘K", run: () => onSettings?.("plugins") });
@@ -80,7 +84,7 @@ export default function CommandPalette({ state, modes, mode, sceneMode, showLabe
     out.push({ id: "labels", icon: Tags, group: "Actions", label: showLabels ? "Hide graph labels" : "Show graph labels", hint: "Swarm", run: () => onLabels(!showLabels) });
     out.push({ id: "heatmap", icon: Flame, group: "Actions", label: heatmap ? "Heatmap off" : "Heatmap on", hint: "load coloring", run: () => onHeatmap?.(!heatmap) });
     return out;
-  }, [state, modes, mode, sceneMode, showLabels, heatmap, allow3d, playbooks, pbRuns, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap]);
+  }, [state, modes, mode, workspaceView, sceneMode, showLabels, heatmap, allow3d, playbooks, pbRuns, onNewTask, onMode, onProject, onSelect, onScene, onLabels, onInbox, onSettings, onHeatmap]);
 
   const filtered = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);

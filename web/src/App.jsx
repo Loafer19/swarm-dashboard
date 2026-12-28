@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, ExternalLink, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
+import { Activity, Bell, BellOff, ChartColumn, Check, Columns3, Command, Cpu, ExternalLink, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, Plus, Radio, Server, Settings, Workflow } from "lucide-react";
 import CardsView from "./views/CardsView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
 import MatrixView from "./views/MatrixView.jsx";
 import TimelineView from "./views/TimelineView.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
 import PlaybooksView from "./views/PlaybooksView.jsx";
+import MissionsPanel from "./features/MissionsPanel.jsx";
 import Inspector from "./features/Inspector.jsx";
 import NewTaskModal from "./features/NewTaskModal.jsx";
 import CommandPalette from "./features/CommandPalette.jsx";
@@ -13,13 +14,14 @@ import ShortcutsModal from "./features/ShortcutsModal.jsx";
 import AttentionInbox from "./features/AttentionInbox.jsx";
 import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
-import { api } from "./api.js";
+import { api, listWorkers } from "./api.js";
 import { pushToast, subscribeToast } from "./toast.js";
 import { emitWsMessage } from "./wsBus.js";
 import { Button, Hint, Input, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
 import NodesPanel from "./features/NodesPanel.jsx";
+import { isNodeOnline, WORKERS_POLL_MS } from "./features/workerNodes.js";
 import { usePlugins } from "./plugins.js";
 
 export { api };
@@ -46,6 +48,15 @@ export function fmtNum(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
   if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
   return String(Math.round(n));
+}
+function fmtCompact(n) {
+  n = Number(n || 0);
+  const abs = Math.abs(n);
+  const unit = abs >= 1e9 ? [1e9, "B"] : abs >= 1e6 ? [1e6, "M"] : abs >= 1e3 ? [1e3, "k"] : null;
+  if (!unit) return String(Math.round(n));
+  const scaled = abs / unit[0];
+  const text = scaled >= 100 ? String(Math.round(scaled)) : scaled.toFixed(1).replace(/\.0$/, "");
+  return (n < 0 ? "-" : "") + text + unit[1];
 }
 export function fmtCost(c) { return "$" + (Number(c || 0) / 100).toFixed(2); }
 export function fmtDur(from, to) {
@@ -111,15 +122,28 @@ function Login({ onOk }) {
   );
 }
 
-const MODES = [
+const WORKSPACE_VIEWS = [
   { id: "cards", label: "Cards", icon: LayoutGrid },
-  { id: "3d", label: "Swarm", icon: Hexagon },
-  { id: "matrix", label: "Live Matrix", icon: Columns3 },
+  { id: "matrix", label: "Matrix", icon: Columns3 },
   { id: "timeline", label: "Timeline", icon: GanttChart },
-  { id: "analytics", label: "Analytics", icon: ChartColumn },
+];
+const BASE_MODES = [
+  { id: "workspace", label: "Workspace", icon: LayoutGrid },
+  { id: "missions", label: "Missions", icon: Cpu },
   { id: "playbooks", label: "Playbooks", icon: Workflow },
   { id: "nodes", label: "Nodes", icon: Server },
+  { id: "analytics", label: "Analytics", icon: ChartColumn },
 ];
+const SWARM_MODE = { id: "3d", label: "Swarm", icon: Hexagon };
+const KNOWN_MODES = new Set([...BASE_MODES.map((m) => m.id), SWARM_MODE.id]);
+
+function isWorkspaceView(id) {
+  return id === "cards" || id === "matrix" || id === "timeline";
+}
+
+function readStored(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
 
 function initialScene() {
   try {
@@ -131,7 +155,8 @@ function initialScene() {
 }
 
 function readDeepLink() {
-  if (typeof window === "undefined") return { mode: null, runId: null, tab: "dag", missionId: null, selected: null };
+  const empty = { mode: null, workspace: null, runId: null, tab: "dag", missionId: null, selected: null };
+  if (typeof window === "undefined") return empty;
   try {
     const sp = new URLSearchParams(window.location.search);
     const viewParam = sp.get("view");
@@ -139,14 +164,31 @@ function readDeepLink() {
     const missionId = sp.get("mission");
     const agentId = sp.get("agent");
     const issueId = sp.get("issue");
-    const isMissions = viewParam === "missions" || Boolean(missionId);
-    const validMode = MODES.some((m) => m.id === viewParam) ? viewParam : null;
-    const mode = (runId || isMissions) ? "playbooks" : validMode;
     const selected = agentId ? { kind: "agent", id: agentId } : issueId ? { kind: "issue", id: issueId } : null;
-    return { mode, runId: runId || null, tab: isMissions ? "missions" : "dag", missionId: missionId || null, selected };
+    let mode = null;
+    let workspace = null;
+    let tab = "dag";
+    // Legacy cards / matrix / timeline links land on Workspace with that subview.
+    if (missionId || viewParam === "missions") mode = "missions";
+    else if (runId) mode = "playbooks";
+    else if (isWorkspaceView(viewParam)) { mode = "workspace"; workspace = viewParam; }
+    else if (viewParam === "workspace") mode = "workspace";
+    else if (viewParam === "topology") { mode = "playbooks"; tab = "topology"; }
+    else if (viewParam && KNOWN_MODES.has(viewParam)) mode = viewParam;
+    return { mode, workspace, runId: runId || null, tab, missionId: missionId || null, selected };
   } catch {
-    return { mode: null, runId: null, tab: "dag", missionId: null, selected: null };
+    return empty;
   }
+}
+
+function resolveInitialNav(link) {
+  const storedMode = readStored("swarm.mode");
+  const raw = link.mode || storedMode || "workspace";
+  const mode = isWorkspaceView(raw) ? "workspace" : (KNOWN_MODES.has(raw) ? raw : "workspace");
+  let workspace = link.workspace;
+  if (!isWorkspaceView(workspace)) workspace = isWorkspaceView(raw) ? raw : readStored("swarm.workspace");
+  if (!isWorkspaceView(workspace)) workspace = "cards";
+  return { mode, workspace };
 }
 
 export default function App() {
@@ -156,7 +198,12 @@ export default function App() {
   const [logs, setLogs] = useState([]);
   const [wsState, setWsState] = useState("connecting");
   const initialLink = useMemo(() => readDeepLink(), []);
-  const [mode, setMode] = useState(() => initialLink.mode || localStorage.getItem("swarm.mode") || "cards");
+  const initialNav = useMemo(() => resolveInitialNav(initialLink), [initialLink]);
+  const [mode, setMode] = useState(initialNav.mode);
+  const [workspaceView, setWorkspaceView] = useState(initialNav.workspace);
+  const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
+  const [missionLaunch, setMissionLaunch] = useState(null);
+  const [nodeStats, setNodeStats] = useState({ online: null, total: null });
   const [project, setProject] = useState(() => localStorage.getItem("swarm.project") || "all");
   const [selected, setSelected] = useState(() => initialLink.selected); // { kind: 'agent'|'issue'|'run', id }
   const [palette, setPalette] = useState(false);
@@ -179,13 +226,34 @@ export default function App() {
   const stateRef = useRef(null);
   const overlayRef = useRef({});
   const [plugins, togglePlugin] = usePlugins();
+  const modes = useMemo(() => (plugins["swarm-3d"] ? [...BASE_MODES, SWARM_MODE] : BASE_MODES), [plugins]);
+  const modesRef = useRef(modes);
+  modesRef.current = modes;
   const paletteEnabled = plugins["command-palette"] !== false;
   const paletteEnabledRef = useRef(paletteEnabled);
   paletteEnabledRef.current = paletteEnabled;
   useEffect(() => { if (!paletteEnabled) setPalette(false); }, [paletteEnabled]);
 
   useEffect(() => { api("/api/session").then(setSession).catch(() => setSession({ authRequired: false, authed: true })); }, []);
+  useEffect(() => {
+    if (!session?.authed) return;
+    let alive = true;
+    const load = () => {
+      listWorkers().then((data) => {
+        if (!alive) return;
+        const nodes = Array.isArray(data?.nodes) ? data.nodes.filter((n) => n && String(n.id || "").trim()) : [];
+        setNodeStats({ online: nodes.filter(isNodeOnline).length, total: nodes.length });
+      }).catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, WORKERS_POLL_MS);
+    return () => { alive = false; clearInterval(timer); };
+  }, [session?.authed]);
   useEffect(() => { localStorage.setItem("swarm.mode", mode); }, [mode]);
+  useEffect(() => { localStorage.setItem("swarm.workspace", workspaceView); }, [workspaceView]);
+  useEffect(() => {
+    if (mode === "3d" && !plugins["swarm-3d"]) setMode("workspace");
+  }, [mode, plugins]);
   useEffect(() => { localStorage.setItem("swarm.project", project); }, [project]);
   useEffect(() => { localStorage.setItem("swarm.scene", sceneMode); }, [sceneMode]);
   useEffect(() => { localStorage.setItem("swarm.labels", showLabels ? "1" : "0"); }, [showLabels]);
@@ -225,7 +293,7 @@ export default function App() {
       }
       if (o.palette || o.taskOpen || o.shortcutsOpen) return;
       if (e.key >= "1" && e.key <= "7") {
-        const targetMode = MODES[Number(e.key) - 1];
+        const targetMode = modesRef.current[Number(e.key) - 1];
         if (targetMode) { e.preventDefault(); setMode(targetMode.id); }
         return;
       }
@@ -396,10 +464,26 @@ export default function App() {
   const stuckN = (attention.stuckRuns || []).length;
   const workingN = k ? (view?.agents || []).filter((a) => a.status === "running").length : 0;
   const todayCents = Number(state?.analytics?.todayCostCents ?? 0);
+  const tokens24h = Number(state?.analytics?.tokens24h || 0);
   const dailyBudget = state?.analytics?.dailyBudgetUsd ?? state?.dailyBudgetUsd;
   const budgetSet = dailyBudget != null && Number(dailyBudget) > 0;
   const spendPct = budgetSet ? (todayCents / (Number(dailyBudget) * 100)) * 100 : 0;
+  const showSpend = todayCents >= 0.5;
+  const nodesOnlineLabel = nodeStats.total == null ? "—" : nodeStats.online + " / " + nodeStats.total;
   const openInbox = (filter = "all") => { setSettingsOpen(false); setInboxFilter(typeof filter === "string" ? filter : "all"); setInboxOpen(true); };
+  const goMode = (id) => {
+    if (isWorkspaceView(id)) {
+      setWorkspaceView(id);
+      setMode("workspace");
+      return;
+    }
+    setMode(id);
+  };
+  const openMission = (id) => {
+    setSelected(null);
+    if (id) setMissionFocus(String(id));
+    setMode("missions");
+  };
 
   const props = { state: view, logs, selected, setSelected, loadLogs };
 
@@ -474,7 +558,7 @@ export default function App() {
             <Select ariaLabel="Project" value={project} onValueChange={setProject} options={projectOptions} className="glass min-w-0 flex-1 bg-transparent" />
           </div>
           <div className="view-tabs glass p-0.5 flex gap-0.5 min-w-0 flex-1 overflow-x-auto scroll-thin max-sm:flex-wrap max-sm:overflow-visible" role="tablist" aria-label="Views">
-            {MODES.map((m) => {
+            {modes.map((m) => {
               const Icon = m.icon;
               return (
                 <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} onClick={() => setMode(m.id)} className={"inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] text-[11px] mono whitespace-nowrap " + (mode === m.id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>
@@ -484,13 +568,26 @@ export default function App() {
               );
             })}
           </div>
+          {mode === "workspace" && (
+            <div className="ws-switch" role="tablist" aria-label="Workspace view">
+              {WORKSPACE_VIEWS.map((v) => {
+                const Icon = v.icon;
+                return (
+                  <button key={v.id} type="button" role="tab" aria-selected={workspaceView === v.id} data-workspace={v.id} onClick={() => setWorkspaceView(v.id)} className="ws-switch-btn">
+                    <Icon size={12} strokeWidth={1.75} className="shrink-0" />
+                    {v.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {state?.paperclipUrl && (
             <div className="ml-auto hidden sm:flex items-center gap-1.5 shrink-0">
               <a href={state.paperclipUrl} target="_blank" rel="noreferrer" className="inline-flex h-control glass mono text-[11px] text-white/60 hover:text-accent"><ExternalLink size={14} strokeWidth={1.75} /> Paperclip</a>
             </div>
           )}
         </div>
-        <div className="kpi-strip mt-2 grid grid-cols-4 gap-1.5 min-w-0 max-w-full" aria-label="Operational counters">
+        <div className="kpi-strip mt-2 grid grid-cols-2 gap-1.5 min-w-0 max-w-full" aria-label="Operational counters">
           <Hint content={k ? k.activeRuns + " active runs · " + workingN + " agents working" : "Active runs"} side="bottom">
             <div className="kpi-tile glass">
               <span className="kpi-label">Active</span>
@@ -509,24 +606,45 @@ export default function App() {
               <span className="kpi-value"><span className={failedN ? "text-red-300" : ""}>{failedN}</span><span className="text-white/35"> / </span><span className={stuckN ? "text-amber-300" : ""}>{stuckN}</span></span>
             </button>
           </Hint>
-          <Hint content={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Analytics"} side="bottom">
-            <button type="button" onClick={() => setMode("analytics")} className={"kpi-tile glass text-left " + (budgetSet && spendPct >= 100 ? "kpi-bad" : "")}>
-              <span className="kpi-label"><span className="sm:hidden">Today</span><span className="hidden sm:inline">Spend today</span></span>
-              <span className="kpi-value">{fmtCost(todayCents)}{budgetSet && <span className="kpi-sub"> / ${Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0)}</span>}</span>
+          <Hint content={tokens24h.toLocaleString("en-US") + " tokens in the last 24 hours — open Analytics"} side="bottom">
+            <button type="button" onClick={() => setMode("analytics")} className="kpi-tile glass text-left">
+              <span className="kpi-label">Tokens 24h</span>
+              <span className="kpi-value">{state ? fmtCompact(tokens24h) : "—"}</span>
             </button>
           </Hint>
-          {state?.dbError && <div className="col-span-4 glass px-2.5 py-1 mono text-[11px] text-yellow-300 truncate" title={state.dbError}>DB: {state.dbError}</div>}
+          <Hint content={(nodeStats.total == null ? "Worker nodes" : nodeStats.online + " of " + nodeStats.total + " nodes online") + " — open Nodes"} side="bottom">
+            <button type="button" onClick={() => setMode("nodes")} className="kpi-tile glass text-left">
+              <span className="kpi-label"><span className="sm:hidden">Nodes</span><span className="hidden sm:inline">Nodes online</span></span>
+              <span className="kpi-value">{nodesOnlineLabel}</span>
+            </button>
+          </Hint>
+          {showSpend && (
+            <Hint content={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Analytics"} side="bottom">
+              <button type="button" onClick={() => setMode("analytics")} className={"kpi-tile glass text-left " + (budgetSet && spendPct >= 100 ? "kpi-bad" : "")}>
+                <span className="kpi-label"><span className="sm:hidden">Today</span><span className="hidden sm:inline">Spend today</span></span>
+                <span className="kpi-value">{fmtCost(todayCents)}{budgetSet && <span className="kpi-sub"> / ${Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0)}</span>}</span>
+              </button>
+            </Hint>
+          )}
+          {state?.dbError && <div className="col-span-2 sm:col-span-full glass px-2.5 py-1 mono text-[11px] text-yellow-300 truncate" title={state.dbError}>DB: {state.dbError}</div>}
         </div>
       </header>
 
       <main ref={mainRef} className={"flex-1 min-h-0 min-w-0 relative overflow-hidden " + (selected ? "has-inspector " : "") + ((inboxOpen || settingsOpen) ? "has-side" : "") + (mode === "3d" && plugins["scrubber-24h"] ? " has-scrubber" : "")}>
         {!view ? (
           <div className="h-full flex items-center justify-center mono text-white/40">connecting to Paperclip…</div>
-        ) : mode === "cards" ? <CardsView {...props} />
+        ) : mode === "workspace" && workspaceView === "matrix" ? <MatrixView {...props} />
+          : mode === "workspace" && workspaceView === "timeline" ? <TimelineView {...props} />
+          : mode === "workspace" ? <CardsView {...props} onOpenMission={openMission} />
+          : mode === "missions" ? (
+            <div className="pb-view scroll-thin" data-view="missions">
+              <div className="pb-view-inner">
+                <MissionsPanel state={state} container={mainRef.current} initialMissionId={missionFocus} launchRequest={missionLaunch} />
+              </div>
+            </div>
+          )
           : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
-          : mode === "matrix" ? <MatrixView {...props} />
-          : mode === "timeline" ? <TimelineView {...props} />
-          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} initialMissionId={initialLink.missionId} />
+          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "nodes" ? <NodesPanel state={state} />
           : <AnalyticsView state={view} onOpenSettings={(section = null) => { setSettingsFocus(section); setSettingsOpen(true); }} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
@@ -536,14 +654,15 @@ export default function App() {
       {palette && paletteEnabled && (
         <CommandPalette
           state={state}
-          modes={MODES}
+          modes={modes}
           mode={mode}
+          workspaceView={workspaceView}
           sceneMode={sceneMode}
           showLabels={showLabels}
           selected={selected}
           onClose={() => setPalette(false)}
           onNewTask={() => { setPalette(false); setTaskOpen(true); }}
-          onMode={(id) => setMode(id)}
+          onMode={goMode}
           onProject={(id) => setProject(id)}
           onSelect={(sel) => setSelected(sel)}
           onScene={(next) => setSceneMode(next)}
@@ -556,7 +675,7 @@ export default function App() {
         />
       )}
       {taskOpen && state && <NewTaskModal state={state} onClose={() => setTaskOpen(false)} />}
-      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} modes={modes} />}
       <Toasts />
     </div>
     </TooltipProvider>

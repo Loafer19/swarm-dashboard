@@ -192,16 +192,96 @@ function AgentCard({ a, state, setSelected }) {
   );
 }
 
-const NOISE_RE = /^(heartbeat\.succeeded|agent\.woke)$/i;
+const NOISE_RE = /^(heartbeat\.|agent\.woke)/i;
 
-export default function CardsView({ state, setSelected }) {
+function eventDetails(event) {
+  return event?.details && typeof event.details === "object" ? event.details : {};
+}
+
+function activityGroupKey(event, runsById, issues) {
+  const details = eventDetails(event);
+  const missionId = details.missionId || details.mission_id || (String(event.entityType || "").toLowerCase() === "mission" ? event.entityId : null);
+  if (missionId) return { kind: "mission", id: String(missionId) };
+
+  const run = (event.runId && runsById.get(event.runId))
+    || (String(event.entityType || "") === "heartbeat_run" && event.entityId ? runsById.get(event.entityId) : null);
+  let issueId = (String(event.entityType || "").toLowerCase() === "issue" && event.entityId) || details.issueId || details.issue_id || run?.issueId || null;
+  if (!issueId && (details.issue || details.identifier)) {
+    const token = String(details.issue || details.identifier);
+    const found = issues.find((issue) => issue.identifier === token || issue.id === token);
+    if (found) issueId = found.id;
+  }
+  if (issueId) return { kind: "issue", id: String(issueId) };
+
+  const runId = run?.id || event.runId || (String(event.entityType || "") === "heartbeat_run" ? event.entityId : null);
+  if (runId) return { kind: "run", id: String(runId) };
+  if (event.agentId) return { kind: "agent", id: String(event.agentId) };
+  return { kind: "event", id: String(event.id || event.action || "activity") };
+}
+
+function groupLabel(group, issuesById, runsById, agentsById) {
+  if (group.kind === "issue") {
+    const issue = issuesById.get(group.id);
+    if (issue) return [issue.identifier, issue.title].filter(Boolean).join(" ") || "Task";
+    const ident = eventDetails(group.latest).identifier || eventDetails(group.latest).issue;
+    return ident ? String(ident) : "Task";
+  }
+  if (group.kind === "mission") {
+    const title = eventDetails(group.latest).title || eventDetails(group.latest).missionTitle || eventDetails(group.latest).name;
+    return title ? "Mission · " + title : "Mission";
+  }
+  if (group.kind === "run") {
+    const run = runsById.get(group.id);
+    if (run?.issueIdentifier) return [run.issueIdentifier, run.issueTitle || run.task].filter(Boolean).join(" ");
+    return "Run " + String(group.id).slice(0, 8);
+  }
+  if (group.kind === "agent") return agentsById.get(group.id)?.name || "Agent";
+  return group.latest?.action || "Activity";
+}
+
+export default function CardsView({ state, setSelected, onOpenMission }) {
   const [showHeartbeats, setShowHeartbeats] = useState(false);
   const agents = [...state.agents].sort((a, b) => (a.status === "running" ? -1 : 0) - (b.status === "running" ? -1 : 0) || a.name.localeCompare(b.name));
   const noiseCount = useMemo(() => state.activity.filter((x) => NOISE_RE.test(x.action || "")).length, [state.activity]);
-  const visibleActivity = useMemo(
-    () => (showHeartbeats ? state.activity : state.activity.filter((x) => !NOISE_RE.test(x.action || ""))).slice(0, 30),
-    [state.activity, showHeartbeats]
-  );
+  const activityGroups = useMemo(() => {
+    const source = showHeartbeats ? state.activity : state.activity.filter((x) => !NOISE_RE.test(x.action || ""));
+    const runs = state.runs || [];
+    const issues = state.issues || [];
+    const runsById = new Map(runs.map((run) => [run.id, run]));
+    const issuesById = new Map(issues.map((issue) => [issue.id, issue]));
+    const agentsById = new Map((state.agents || []).map((agent) => [agent.id, agent]));
+    const order = [];
+    const grouped = new Map();
+    for (const event of source || []) {
+      const key = activityGroupKey(event, runsById, issues);
+      const id = key.kind + ":" + key.id;
+      let group = grouped.get(id);
+      if (!group) {
+        group = { ...key, key: id, count: 0, latest: event };
+        grouped.set(id, group);
+        order.push(group);
+      }
+      group.count += 1;
+    }
+    return order.slice(0, 24).map((group) => {
+      const agent = agentsById.get(group.latest.agentId);
+      return {
+        ...group,
+        label: groupLabel(group, issuesById, runsById, agentsById),
+        who: agent?.name || group.latest.actorType || "",
+      };
+    });
+  }, [state.activity, state.runs, state.issues, state.agents, showHeartbeats]);
+
+  const openGroup = (group) => {
+    if (group.kind === "mission") {
+      onOpenMission?.(group.id);
+      return;
+    }
+    if (group.kind === "issue" || group.kind === "run" || group.kind === "agent") {
+      setSelected?.({ kind: group.kind, id: group.id });
+    }
+  };
 
   return (
     <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden scroll-thin p-3 sm:p-4 lg:p-6 space-y-5">
@@ -212,62 +292,49 @@ export default function CardsView({ state, setSelected }) {
           {agents.map((a) => <AgentCard key={a.id} a={a} state={state} setSelected={setSelected} />)}
         </div>
       )}
-      <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-2 gap-4">
-        <div className="glass p-4 min-w-0">
-          <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-2">Projects</div>
-          <div className="space-y-2">
-            {state.projects.map((p) => {
-              const iss = state.issues.filter((i) => i.projectId === p.id);
-              return (
-                <div key={p.id} className="flex items-start justify-between gap-3 border-b border-white/5 pb-2 last:border-b-0 last:pb-0">
-                  <div className="min-w-0">
-                    <div className="font-medium text-sm">{p.name}</div>
-                    {p.description && <div className="text-[11px] text-white/40 line-clamp-2">{p.description}</div>}
-                    {p.workspaces?.map((w) => (
-                      <div key={w.id} className="copy-host flex items-center gap-1 min-w-0 mt-0.5">
-                        <span className="mono text-[11px] text-accent/80 truncate">{w.repoUrl} {w.ref ? "@" + w.ref : ""}</span>
-                        {w.repoUrl && <CopyButton value={w.repoUrl} label="Copy repo path" />}
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mono text-[11px] text-white/50 shrink-0">{iss.filter((i) => !["done", "cancelled"].includes(i.status)).length} open · {iss.filter((i) => i.status === "done").length} done{iss.some((i) => i.status === "cancelled") ? " · " + iss.filter((i) => i.status === "cancelled").length + " cancelled" : ""}</div>
-                </div>
-              );
-            })}
-          </div>
+      <div className="glass p-4 min-w-0">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="mono text-[10px] uppercase tracking-widest text-white/40">Recent activity</div>
+          {noiseCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowHeartbeats((v) => !v)}
+              className="mono text-[10px] text-white/45 hover:text-white px-1.5 py-0.5 rounded border border-white/10"
+              aria-pressed={showHeartbeats}
+            >
+              {showHeartbeats ? "Hide heartbeats" : "Show heartbeats (" + noiseCount + ")"}
+            </button>
+          )}
         </div>
-        <div className="glass p-4 min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="mono text-[10px] uppercase tracking-widest text-white/40">Recent activity</div>
-            {noiseCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowHeartbeats((v) => !v)}
-                className="mono text-[10px] text-white/45 hover:text-white px-1.5 py-0.5 rounded border border-white/10"
-              >
-                {showHeartbeats ? "Hide heartbeats" : "Show heartbeats (" + noiseCount + ")"}
+        <div className="space-y-1 max-h-80 overflow-y-auto scroll-thin">
+          {activityGroups.map((group) => {
+            const interactive = group.kind === "mission" || group.kind === "issue" || group.kind === "run" || group.kind === "agent";
+            const label = group.label + (group.count > 1 ? ", " + group.count + " events" : "") + (group.latest?.action ? ", latest " + group.latest.action : "");
+            const body = (
+              <>
+                <span className="activity-group-title">
+                  <span className="truncate">{group.label}</span>
+                  {group.count > 1 && <span className="activity-count mono shrink-0">{group.count}</span>}
+                </span>
+                <span className="activity-group-meta mono truncate">
+                  <span className="text-white/25">{ago(group.latest?.createdAt)}</span>{" "}
+                  {group.who && <span className="text-white/80">{group.who} </span>}
+                  {group.latest?.action}
+                </span>
+              </>
+            );
+            if (!interactive) return <div key={group.key} className="activity-group">{body}</div>;
+            return (
+              <button key={group.key} type="button" className="activity-group" onClick={() => openGroup(group)} aria-label={label}>
+                {body}
               </button>
-            )}
-          </div>
-          <div className="space-y-1 max-h-72 overflow-y-auto scroll-thin">
-            {visibleActivity.map((x) => {
-              const ag = state.agents.find((a) => a.id === x.agentId);
-              const showEntity = x.entityType && !(x.action || "").toLowerCase().includes(String(x.entityType).toLowerCase());
-              return (
-                <div key={x.id} className="mono text-[11px] text-white/55 truncate">
-                  <span className="text-white/25">{ago(x.createdAt)}</span>{" "}
-                  <span className="text-white/80">{ag?.name || x.actorType}</span>{" "}
-                  {x.action}
-                  {showEntity && <span className="text-white/30"> · {x.entityType}</span>}
-                </div>
-              );
-            })}
-            {visibleActivity.length === 0 && (
-              <div className="text-white/35 text-xs py-2">
-                {noiseCount > 0 ? "Only routine heartbeats recorded." : "No activity yet."}
-              </div>
-            )}
-          </div>
+            );
+          })}
+          {activityGroups.length === 0 && (
+            <div className="text-white/35 text-xs py-2">
+              {noiseCount > 0 ? "Only routine heartbeats recorded." : "No activity yet."}
+            </div>
+          )}
         </div>
       </div>
     </div>

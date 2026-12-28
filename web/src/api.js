@@ -38,3 +38,30 @@ export const deleteMission = (id) => api("/api/missions/" + encodeURIComponent(i
 export const clearFinishedMissions = () => api("/api/missions", { method: "DELETE" });
 export const deleteWorkerNode = (id) => api("/api/workers/" + encodeURIComponent(id), { method: "DELETE" });
 export const deleteIssue = (id) => api("/api/issues/" + encodeURIComponent(id), { method: "DELETE" });
+
+export const refreshWorkerRepos = (id) => api("/api/workers/" + encodeURIComponent(id) + "/refresh-repos", { method: "POST", body: "{}" });
+export const setWorkerDraining = (id, draining) => api("/api/workers/" + encodeURIComponent(id) + "/drain", {
+  method: "POST",
+  body: JSON.stringify({ draining: Boolean(draining) }),
+});
+
+function looksLikeRunPreview(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  return "stdoutTail" in row || "stderrTail" in row || "diffSummary" in row || "diffStat" in row || "prUrl" in row || "branch" in row || "runId" in row || "id" in row;
+}
+
+// Prefer the task detail route, then the local run detail route, then the
+// existing diff route. The first two land with the backend contract.
+export async function fetchRunPreview(id) {
+  const key = encodeURIComponent(id);
+  const paths = ["/api/tasks/" + key, "/api/local/runs/" + key, "/api/local/runs/" + key + "/diff"];
+  for (const path of paths) {
+    try {
+      const row = await api(path);
+      if (looksLikeRunPreview(row)) return row;
+    } catch {
+      /* try the next detail route */
+    }
+  }
+  return null;
+}

@@ -3,6 +3,7 @@ import {
   Activity, AlertTriangle, BarChart3, Bot, ClipboardList, LayoutDashboard, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
+import LiveRunPanel from "./LiveRunPanel.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
@@ -988,6 +989,10 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
   }, [launchRequest]);
 
   useEffect(() => {
+    if (initialMissionId) setSelectedId(initialMissionId);
+  }, [initialMissionId]);
+
+  useEffect(() => {
     const active = missions.filter((m) => ACTIVE_STATUS.has(m.status)).length;
     onActiveCountChange?.(active);
   }, [missions, onActiveCountChange]);
@@ -1387,6 +1392,19 @@ export default function MissionsPanel({ state, container, initialMissionId, onAc
                 {liveSelectedWorker.error}
               </div>
             )}
+            <LiveRunPanel
+              runId={liveSelectedWorker.runId || null}
+              status={liveSelectedWorker.status || ""}
+              stuck={liveSelectedWorker.status === "stuck"}
+              stdoutTail={liveSelectedWorker.stdoutTail || ""}
+              stderrTail={liveSelectedWorker.stderrTail || ""}
+              branch={liveSelectedWorker.branch || null}
+              prUrl={liveSelectedWorker.prUrl || null}
+              diffSummary={liveSelectedWorker.diffSummary || null}
+              diffStat={liveSelectedWorker.diffStat || liveSelectedWorker.diffSummary?.diffStat || ""}
+              steerIssueId={liveSelectedWorker.issueId || null}
+              steerAgentId={liveSelectedWorker.agentId || null}
+            />
             <div>
               <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Worker Output / Logs</div>
               <pre className="msn-worker-log scroll-thin mono text-[11px] whitespace-pre-wrap break-words">
