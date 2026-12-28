@@ -417,7 +417,12 @@ export function createProjectsPanel(deps) {
   }
 
   // Register an extra approval source, e.g. memory retro proposals:
-  //   { id: "retro", label: "Retro proposals", list: () => [{ id, title, detail }], actions?: (item) => rows }
+  //   { id: "retro", label: "Retro proposals", list: () => [{ id, title, detail }], actions?: (item) => rows,
+  //     onAction?: (action, itemId) => note }. Buttons built with sourceButton() route to onAction.
+  function sourceButton(sourceId, action, label, itemId) {
+    return btn(label, "cp:src:" + sourceId + ":" + action + ":" + ref(itemId));
+  }
+
   function registerApprovalSource(source) {
     if (!source || !source.id || typeof source.list !== "function") throw new Error("approval source needs id and list()");
     const i = approvalSources.findIndex((s) => s.id === source.id);
@@ -597,6 +602,13 @@ export function createProjectsPanel(deps) {
       if (op === "msn") return { panel: missionCard(deref(a1)), note: "Mission" };
       if (op === "nodes") return { panel: nodesPanel(), note: "Nodes" };
       if (op === "approvals") return { panel: approvalsPanel(), note: "Approvals" };
+      if (op === "src") {
+        // cp:src:<sourceId>:<action>:<itemRef> — generic action on an extra approval source
+        const src = approvalSources.find((x) => x.id === a1);
+        if (!src || typeof src.onAction !== "function") return { panel: approvalsPanel(), note: "Source not available" };
+        const note = await src.onAction(a2, deref(parts[4]));
+        return { panel: approvalsPanel(), note: note || "Done" };
+      }
       if (op === "spend") return { panel: spendPanel(), note: "Spend" };
       if (op === "drain") {
         const id = deref(a1);
@@ -742,6 +754,7 @@ export function createProjectsPanel(deps) {
     handleText,
     isPanelMissionMessage,
     registerApprovalSource,
+    sourceButton,
     checkEnvironments,
     startEnvWatch,
     menuRow,

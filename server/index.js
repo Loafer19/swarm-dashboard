@@ -16,6 +16,7 @@ import { mountRoutes } from "./routes/index.js";
 import { createPlaybooks } from "./store/playbooks.js";
 import { createMissions } from "./store/missions.js";
 import { createMemoryScopes } from "./store/memory-scopes.js";
+import { createMemoryRetro } from "./store/memory-retro.js";
 import { createTopologies } from "./store/topologies.js";
 import { createProjects } from "./store/projects.js";
 import { authed } from "./routes/auth.js";
@@ -35,7 +36,8 @@ runtime.setPlaybooks(playbooks);
 const memoryScopes = createMemoryScopes();
 const topologies = createTopologies();
 const projects = createProjects({ memoryScopes, topologies });
-const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, projects });
+const memoryRetro = createMemoryRetro({ memoryScopes, projects });
+const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, memoryRetro, projects });
 projects.setMissions(missions);
 memoryScopes.setMissions(missions);
 runtime.setMissions(missions);
@@ -46,7 +48,7 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "256kb" }));
-mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, topologies, projects });
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects });
 
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
@@ -105,6 +107,25 @@ memory.telegram = createTelegram({
   budgets: { effective: () => effectiveCompanyDailyBudget(DAILY_BUDGET_USD) },
 });
 memory.telegram.start();
+// Retro proposals from Memory v1 appear in the Telegram Approvals screen.
+if (memory.telegram.registerApprovalSource && memory.telegram.sourceButton) {
+  const sb = memory.telegram.sourceButton;
+  memory.telegram.registerApprovalSource({
+    id: "retro",
+    label: "Retro proposals",
+    list: () => memoryRetro.list({ status: "pending" }).map((p) => ({
+      id: p.id,
+      title: p.op + " · " + (p.targetScopeName || p.targetScopeId) + (p.key ? " · " + p.key : ""),
+      detail: p.text,
+    })),
+    actions: (it) => [sb("retro", "a", "✅ Apply", it.id), sb("retro", "r", "❌ Reject", it.id)],
+    onAction: (action, id) => {
+      if (action === "a") { memoryRetro.approve(id, { actor: "telegram" }); return "Applied"; }
+      if (action === "r") { memoryRetro.reject(id, { actor: "telegram" }); return "Rejected"; }
+      return null;
+    },
+  });
+}
 
 server.listen(PORT, "0.0.0.0", () => console.log("swarm-dashboard listening on " + PORT + " (db=" + Boolean(pool) + ", control=" + Boolean(PAPERCLIP_API_KEY) + ", auth=" + Boolean(DASHBOARD_PASSWORD) + ", adapter=" + getActiveAdapter().id + ", workers=" + Boolean(process.env.SWARM_WORKER_TOKEN) + ")"));
 refreshHubInventory().catch(() => {});
