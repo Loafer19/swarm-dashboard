@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Copy, Database, Plus, Rocket, Save, Trash2, UserRound } from "lucide-react";
 import { Button, ConfirmDeleteButton, Input, Select } from "../ui/index.js";
 import { pushToast } from "../toast.js";
+import MemoryManager from "./MemoryManager.jsx";
 import {
   cloneTopology, createMemoryScope, createTopology, deleteMemoryScope, deleteTopology,
   listMemoryScopes, listTopologies, updateMemoryScope, updateTopology,
@@ -114,145 +115,15 @@ function memoryLink(edges, agentId, memoryId) {
 }
 
 function MemoryScopesTab({ scopes, setScopes }) {
-  const [name, setName] = useState("");
-  const [scopeType, setScopeType] = useState("project");
-  const [description, setDescription] = useState("");
-  const [drafts, setDrafts] = useState({});
-  const [busy, setBusy] = useState(false);
-
-  const grouped = useMemo(() => {
-    const order = ["global", "project", "domain"];
-    return order.map((type) => ({ type, items: scopes.filter((s) => s.scopeType === type) })).filter((g) => g.items.length || g.type !== "global");
-  }, [scopes]);
-
-  const replace = (scope) => setScopes((prev) => prev.map((s) => (s.id === scope.id ? scope : s)));
-
-  const addScope = async (e) => {
-    e?.preventDefault();
-    if (!name.trim()) return;
-    setBusy(true);
+  const reload = async () => {
     try {
-      const res = await createMemoryScope({ name: name.trim(), scopeType, description: description.trim() });
-      setScopes((prev) => [...prev, res.scope]);
-      setName("");
-      setDescription("");
-      pushToast({ ok: true, text: "Created " + res.scope.name });
-    } catch (err) { pushToast({ ok: false, text: err.message }); }
-    finally { setBusy(false); }
+      const s = await listMemoryScopes();
+      setScopes(s.scopes || []);
+    } catch {}
   };
-
-  const saveMeta = async (scope, patch) => {
-    try {
-      const res = await updateMemoryScope(scope.id, patch);
-      replace(res.scope);
-    } catch (err) { pushToast({ ok: false, text: err.message }); }
-  };
-
-  const addItem = async (scope) => {
-    const draft = drafts[scope.id] || { key: "", text: "" };
-    if (!draft.text?.trim()) return;
-    try {
-      const items = [...(scope.items || []), { key: draft.key.trim() || "note", text: draft.text.trim() }];
-      const res = await updateMemoryScope(scope.id, { items });
-      replace(res.scope);
-      setDrafts((prev) => ({ ...prev, [scope.id]: { key: "", text: "" } }));
-    } catch (err) { pushToast({ ok: false, text: err.message }); }
-  };
-
-  const removeItem = async (scope, itemId) => {
-    try {
-      const res = await updateMemoryScope(scope.id, { items: (scope.items || []).filter((it) => it.id !== itemId) });
-      replace(res.scope);
-    } catch (err) { pushToast({ ok: false, text: err.message }); }
-  };
-
-  const editItem = async (scope, item, text) => {
-    const next = text.trim();
-    if (!next || next === item.text) return;
-    try {
-      const items = (scope.items || []).map((it) => (it.id === item.id ? { ...it, text: next } : it));
-      const res = await updateMemoryScope(scope.id, { items });
-      replace(res.scope);
-    } catch (err) { pushToast({ ok: false, text: err.message }); }
-  };
-
-  const removeScope = async (scope) => {
-    if (scope.builtin || scope.id === "global") return;
-    try {
-      await deleteMemoryScope(scope.id);
-      setScopes((prev) => prev.filter((s) => s.id !== scope.id));
-      pushToast({ ok: true, text: "Deleted " + scope.name });
-    } catch (err) { pushToast({ ok: false, text: err.message }); }
-  };
-
   return (
-    <div className="topo-scopes scroll-thin">
-      <form onSubmit={addScope} className="topo-scope-create">
-        <div className="mono text-[10px] tracking-[0.16em] text-white/45">NEW SCOPE</div>
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Scope name" aria-label="New scope name" />
-        <Select ariaLabel="Scope type" value={scopeType} onValueChange={setScopeType} options={[{ value: "project", label: "Project" }, { value: "domain", label: "Domain" }]} />
-        <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Short description" aria-label="New scope description" />
-        <Button variant="primary" type="submit" disabled={busy || !name.trim()} data-action="new-scope"><Plus size={13} strokeWidth={2} /> New Scope</Button>
-      </form>
-      {grouped.map((group) => (
-        <div key={group.type} className="topo-scope-group">
-          <div className="mono text-[10px] tracking-[0.16em] text-white/45">{SCOPE_LABEL[group.type] || group.type} MEMORY</div>
-          {group.items.map((scope) => (
-            <section key={scope.id} className="topo-scope-card" data-scope={scope.id}>
-              <div className="topo-scope-head">
-                <span className={"topo-scope-pill topo-scope-" + scope.scopeType}>{SCOPE_LABEL[scope.scopeType]}</span>
-                <input
-                  className="topo-inline"
-                  defaultValue={scope.name}
-                  aria-label={"Scope name " + scope.name}
-                  onBlur={(e) => { if (e.target.value.trim() && e.target.value.trim() !== scope.name) saveMeta(scope, { name: e.target.value }); }}
-                />
-                {!scope.builtin && scope.id !== "global" && (
-                  <ConfirmDeleteButton iconOnly tooltip={"Delete " + scope.name} ariaLabel={"Delete " + scope.name} onConfirm={() => removeScope(scope)} />
-                )}
-              </div>
-              <input
-                className="topo-inline topo-inline-muted"
-                defaultValue={scope.description || ""}
-                placeholder="Description"
-                aria-label={"Description for " + scope.name}
-                onBlur={(e) => { if (e.target.value !== (scope.description || "")) saveMeta(scope, { description: e.target.value }); }}
-              />
-              <ul className="topo-scope-items">
-                {(scope.items || []).map((item) => (
-                  <li key={item.id}>
-                    <span className="mono topo-item-key">{item.key}</span>
-                    <input
-                      className="topo-inline"
-                      defaultValue={item.text}
-                      aria-label={item.key}
-                      onBlur={(e) => editItem(scope, item, e.target.value)}
-                    />
-                    <button type="button" className="topo-icon-btn" onClick={() => removeItem(scope, item.id)} aria-label={"Delete entry " + item.key}><Trash2 size={12} /></button>
-                  </li>
-                ))}
-                {!(scope.items || []).length && <li className="mono text-[10px] text-white/40">No entries yet.</li>}
-              </ul>
-              <div className="topo-item-add">
-                <Input
-                  value={drafts[scope.id]?.key || ""}
-                  onChange={(e) => setDrafts((prev) => ({ ...prev, [scope.id]: { ...prev[scope.id], key: e.target.value } }))}
-                  placeholder="key"
-                  aria-label={"New key for " + scope.name}
-                />
-                <Input
-                  value={drafts[scope.id]?.text || ""}
-                  onChange={(e) => setDrafts((prev) => ({ ...prev, [scope.id]: { ...prev[scope.id], text: e.target.value } }))}
-                  placeholder="Memory entry"
-                  aria-label={"New entry for " + scope.name}
-                />
-                <Button variant="ghost" type="button" onClick={() => addItem(scope)} disabled={!drafts[scope.id]?.text?.trim()} data-action="add-scope-item"><Plus size={13} /></Button>
-              </div>
-            </section>
-          ))}
-          {!group.items.length && <div className="mono text-[10px] text-white/40">None yet.</div>}
-        </div>
-      ))}
+    <div className="p-2 overflow-y-auto scroll-thin flex-1">
+      <MemoryManager scopes={scopes} onRefresh={reload} showScopeCrud />
     </div>
   );
 }
