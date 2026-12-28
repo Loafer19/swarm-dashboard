@@ -1,11 +1,14 @@
 // Supervisor Missions engine: active orchestrator (observe -> decide -> act) loop
 // across Paperclip, Local CLI, and Demo adapters.
 import crypto from "node:crypto";
+import fs from "node:fs";
+import { execFile } from "node:child_process";
 import { readJson, writeJson } from "./data-dir.js";
 import { describeNodeLinks, resolveAgentNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf } from "./run-preview.js";
+import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
 import {
   pc, fetchLogs, PAPERCLIP_API_KEY,
   meaningfulLogText, runResultText, fetchPaperclipRunResult, fetchPaperclipIssueComments, agentCommentText,
@@ -35,7 +38,10 @@ const MAX_WORKER_RESPAWNS = 2;
 const RESUMABLE_STATUS = new Set(["stopped", "budget_stopped", "failed", "cancelled"]);
 const BLACKBOARD_KEYS = ["decisions", "contracts", "lockedFiles", "findings"];
 const BLACKBOARD_MAX_ITEMS = 40;
-const SUPERVISOR_PROMPT_CAP = 8000;
+const SUPERVISOR_OUTPUT_TAIL_CHARS = 700;
+const TITLE_SIMILARITY_THRESHOLD = 0.7;
+const REPETITION_CYCLE_LIMIT = Math.max(2, Number(process.env.SWARM_MISSION_REPETITION_CYCLES) || 3);
+const PR_CHECK_TTL_MS = 60000;
 const SUPERVISOR_BLACKBOARD_CAP = 2400;
 const SUPERVISOR_MODES = new Set(["auto", "api", "agent"]);
 const RUN_ACTIVE = new Set(["pending", "running", "starting", "queued", "in_progress"]);
@@ -266,6 +272,43 @@ function cappedBlackboardText(m, maxChars = SUPERVISOR_BLACKBOARD_CAP) {
   return lines.join("\n");
 }
 
+// Supervisor blackboard summary: newest entries first, but round-robin across sections so one
+// chatty section (e.g. 40 decisions) cannot hide contracts, locked files or findings.
+function balancedBlackboardText(m, maxChars) {
+  const bb = ensureBlackboard(m);
+  if (!blackboardCount(bb)) return "BLACKBOARD: (empty — record agreed decisions, contracts, locked files and findings with update_blackboard)";
+  const queues = BLACKBOARD_KEYS.filter((k) => bb[k].length).map((k) => ({ k, items: bb[k].slice().reverse(), taken: [] }));
+  let used = 120;
+  let omitted = 0;
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const q of queues) {
+      if (q.taken.length >= q.items.length) continue;
+      const line = "  - " + String(q.items[q.taken.length]).slice(0, 240);
+      if (used + line.length + 1 > maxChars) { omitted += q.items.length - q.taken.length; q.taken.length = q.items.length; q.exhausted = true; continue; }
+      q.taken.push(line);
+      used += line.length + 1;
+      progressed = true;
+    }
+  }
+  const lines = ["BLACKBOARD (shared mission memory — respect locked files and agreed contracts; newest entries first):"];
+  for (const q of queues) {
+    lines.push(q.k + ":");
+    if (q.taken.length) lines.push(...q.taken);
+    else lines.push("  - (" + q.items.length + " entr" + (q.items.length === 1 ? "y" : "ies") + " omitted)");
+  }
+  if (omitted) lines.push("  … " + omitted + " older blackboard entr" + (omitted === 1 ? "y" : "ies") + " omitted");
+  return lines.join("\n");
+}
+
+// Memory injection embeds the full blackboard; swap it for the capped newest-first summary.
+function summarizeInjectedMemory(m, injected) {
+  const full = blackboardText(m);
+  if (!blackboardCount(m.blackboard) || !injected.includes(full)) return injected;
+  return injected.replace(full, balancedBlackboardText(m, SUPERVISOR_BLACKBOARD_CAP * 2));
+}
+
 function heartbeatAgeSec(w) {
   const at = w.lastActivityAt || w.startedAt;
   if (!at) return 0;
@@ -493,6 +536,61 @@ function decorateMission(m) {
     cycleMetrics: Array.isArray(m.cycleMetrics) ? m.cycleMetrics.slice(-60) : [],
     mailbox: Array.isArray(m.mailbox) ? m.mailbox.slice(-80) : [],
   };
+}
+
+// ---------- Supervisor context helpers ----------
+const TITLE_STOP_WORDS = new Set(["and", "the", "a", "an", "to", "one", "for", "of", "on", "onto", "with", "in"]);
+
+function titleTokens(title) {
+  return new Set(String(title || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ")
+    .filter((t) => t && !TITLE_STOP_WORDS.has(t)));
+}
+
+// Jaccard similarity of significant title words: "Frontend: Live Log, Steer, and Node Controls" vs
+// "Frontend: Live log, diff/PR, steer, node controls" scores 0.75.
+function titleSimilarity(a, b) {
+  const A = titleTokens(a);
+  const B = titleTokens(b);
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  for (const t of A) if (B.has(t)) inter += 1;
+  return inter / (A.size + B.size - inter);
+}
+
+function oneLine(text, max) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  return s.length > max ? s.slice(0, max - 1) + "…" : s;
+}
+
+// Short result for the ledger: the last substantive line of the worker output (or its error).
+function workerResultLine(w) {
+  if (w.error && !DONE_WORKER.has(w.status)) return "error: " + oneLine(w.error, 140);
+  const lines = String(w.output || "").split("\n").map((l) => l.trim()).filter((l) => l && !/^[-=\x60*#\s]+$/.test(l));
+  if (!lines.length) return w.error ? "error: " + oneLine(w.error, 140) : "-";
+  return oneLine(lines[lines.length - 1], 140);
+}
+
+function missionPrUrl(m) {
+  return m.prUrl || (m.workers || []).map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || extractPrUrl(m.summary, m.lastSupervisorOutput) || null;
+}
+
+function isActiveWorker(w) {
+  return ACTIVE_WORKER.has(w.status) || w.status === "stuck";
+}
+
+function viewPr(url, cwd) {
+  return new Promise((resolve) => {
+    const opts = {
+      timeout: 10000,
+      maxBuffer: 2 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+    };
+    if (cwd && fs.existsSync(cwd)) opts.cwd = cwd;
+    execFile("gh", ["pr", "view", url, "--json", "state,headRefName,files,commits"], opts, (err, stdout) => {
+      if (err) return resolve(null);
+      try { resolve(JSON.parse(String(stdout))); } catch { resolve(null); }
+    });
+  });
 }
 
 export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, projects = null }) {
@@ -1418,8 +1516,52 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   // ---------- Worker dispatch across Paperclip / Local / Demo ----------
-  function spawnWorker(m, spec) {
+  // Returns an existing worker that makes this spawn redundant, or null.
+  // Duplicate = same role + near-identical title, and that worker already succeeded (or is still
+  // active). Only enforced when the mission already has a PR, or the twin succeeded recently,
+  // so a genuinely new attempt after a failure is still allowed.
+  function findDuplicateWorker(m, spec, role) {
+    const title = String(spec.title || "").trim();
+    if (!title) return null;
     const workers = m.workers || [];
+    const prExists = Boolean(missionPrUrl(m));
+    const cycle = m.cycle || 1;
+    for (const w of [...workers].reverse()) {
+      if ((w.role || "coder") !== role) continue;
+      if (titleSimilarity(w.title, title) < TITLE_SIMILARITY_THRESHOLD) continue;
+      if (isActiveWorker(w)) return { worker: w, why: "already running" };
+      if (!DONE_WORKER.has(w.status)) continue;
+      const recent = cycle - (w.cycleSpawned || 1) <= REPETITION_CYCLE_LIMIT + 1;
+      if (prExists || recent) return { worker: w, why: prExists ? "already succeeded and the mission PR exists" : "already succeeded recently" };
+    }
+    return null;
+  }
+
+  function blockDuplicateSpawn(m, spec, role, dup, action) {
+    const w = dup.worker;
+    const note = "Server blocked duplicate " + action + " \"" + oneLine(spec.title, 80) + "\" (" + role + "): "
+      + w.id + " \"" + oneLine(w.title, 80) + "\" " + dup.why + " (status " + w.status
+      + (w.branch ? ", branch " + w.branch : "") + (w.prUrl ? ", PR " + w.prUrl : "") + ")."
+      + (missionPrUrl(m) ? " Mission PR: " + missionPrUrl(m) + ". If the PR satisfies the goal, emit complete; otherwise steer/retry that worker with a specific fix." : " Use retry_worker on it if a revision is needed.");
+    mergeBlackboard(m, { findings: [note] }, "server");
+    recordDecision(m, {
+      action: "skip_duplicate",
+      targetWorkerId: w.id,
+      summary: "Blocked duplicate " + action + ": " + oneLine(spec.title || role, 100),
+      reason: note,
+    });
+    // Nothing new is running, so wake the supervisor again; the repetition detector escalates if this repeats.
+    m._needsDecision = true;
+    return null;
+  }
+
+  function spawnWorker(m, spec, action = null) {
+    const workers = m.workers || [];
+    const role = ROLES.has(spec.role) ? spec.role : "coder";
+    if (!spec.allowDuplicate) {
+      const dup = findDuplicateWorker(m, spec, role);
+      if (dup) return blockDuplicateSpawn(m, spec, role, dup, action || (spec.parentWorkerId ? "request_review" : "spawn_worker"));
+    }
     const activeWorkers = workers.filter((w) => w.status === "running" || w.status === "queued");
     if (activeWorkers.length >= m.maxWorkers) {
       recordDecision(m, {
@@ -1429,7 +1571,6 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       });
       return null;
     }
-    const role = ROLES.has(spec.role) ? spec.role : "coder";
     const agents = memory.state?.agents || [];
     const poolIds = m.workerAgentIds?.length ? new Set(m.workerAgentIds) : null;
     const poolAgents = poolIds ? agents.filter((a) => poolIds.has(a.id)) : agents;
@@ -1734,15 +1875,54 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // ---------- Live Supervisor Turn (Paperclip / Local) ----------
   function buildSupervisorPrompt(m) {
     const agents = (memory.state?.agents || []).map((a) => ({ id: a.id, name: a.name, role: a.role || a.title || "" }));
+    const workers = m.workers || [];
+    const prUrl = missionPrUrl(m);
+    const pr = m.prCheck && m.prCheck.url === prUrl ? m.prCheck : null;
+    const prHead = pr?.headRefName || (prUrl ? (workers.filter((w) => w.prUrl === prUrl && w.branch).slice(-1)[0]?.branch || null) : null);
+    const gate = m.integrationGate || emptyIntegrationGate();
+
+    // Compact ledger: one line per worker, always kept in full (oldest lines dropped only as a last resort).
+    const ledgerLines = [
+      "WORKER LEDGER (" + workers.length + " worker" + (workers.length === 1 ? "" : "s") + "; id | role | agent | title | status | cycle | branch | PR | result):",
+      ...workers.map((w) => "- " + [
+        w.id,
+        w.role,
+        w.agentName || "-",
+        oneLine(w.title, 80),
+        w.status + (w.iteration > 1 ? " iter#" + w.iteration : ""),
+        "c" + (w.cycleSpawned || 1),
+        w.branch || "-",
+        w.prUrl || "-",
+        workerResultLine(w),
+      ].join(" | ")),
+    ];
+    if (!workers.length) ledgerLines.push("- (none spawned yet)");
+
+    const prLines = [
+      "MISSION PR: " + (prUrl
+        ? prUrl + " | state: " + (pr?.state || "unknown (not checked)") + " | head branch: " + (prHead || "unknown")
+          + (pr?.filesCount != null ? " | files: " + pr.filesCount : "")
+        : "none yet"),
+      "INTEGRATION GATE: " + (gate.status || "idle") + (gate.summary ? " — " + oneLine(gate.summary, 200) : "")
+        + (gate.baseRef ? " (baseRef: " + gate.baseRef + ")" : "")
+        + (Array.isArray(gate.branchesChecked) && gate.branchesChecked.length ? " | branches: " + gate.branchesChecked.join(", ") : ""),
+    ];
+    if (m._gateFeedback) prLines.push("GATE FEEDBACK: " + oneLine(JSON.stringify(m._gateFeedback.conflicts || m._gateFeedback.summary || ""), 400));
+    if (m._repetition?.stagnantCycles) prLines.push("PROGRESS: no new commits/PR/worker state change for " + m._repetition.stagnantCycles + " supervisor cycle(s).");
+    const blocked = (m.decisions || []).filter((d) => d.action === "skip_duplicate").slice(-3);
+    for (const d of blocked) prLines.push("SERVER BLOCKED: " + oneLine(d.reason || d.summary, 300));
+
+    // Details (with output tails) only for active workers and the most recent failed worker.
+    const lastFailed = [...workers].reverse().find((w) => FAIL_WORKER.has(w.status)) || null;
+    const detailWorkers = workers.filter((w) => isActiveWorker(w) || (lastFailed && w.id === lastFailed.id));
     const snapshot = {
       missionId: m.id,
       title: m.title,
-      goal: m.goal,
       cycle: m.cycle,
       maxCycles: m.maxCycles,
       maxWorkers: m.maxWorkers,
-      activeWorkers: (m.workers || []).filter((w) => w.status === "running" || w.status === "queued").length,
-      workersSpawned: (m.workers || []).length,
+      activeWorkers: workers.filter((w) => w.status === "running" || w.status === "queued").length,
+      workersSpawned: workers.length,
       budgetCapUsd: m.budgetCapUsd,
       spentUsd: m.costUsd,
       tokensUsed: Math.round(Number(m.tokens || 0)),
@@ -1753,12 +1933,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       autonomyPolicy: policyOf(m),
       stuckTimeoutSec: m.stuckTimeoutSec || DEFAULT_STUCK_TIMEOUT_SEC,
       humanNudges: (m.pendingNudges || []).slice(-5),
-      integrationGate: m.integrationGate || null,
-      gateFeedback: m._gateFeedback || null,
       childMissionIds: m.childMissionIds || [],
       unreadMailboxCount: (m.mailbox || []).filter((x) => !x.delivered).length,
       availableAgents: agents.slice(0, 12),
-      workers: (m.workers || []).map((w) => ({
+      workerDetails: detailWorkers.map((w) => ({
         id: w.id,
         title: w.title,
         role: w.role,
@@ -1770,23 +1948,23 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         stuckCount: w.stuckCount || 0,
         nudgeCount: w.nudgeCount || 0,
         respawnCount: w.respawnCount || 0,
-        costUsd: w.costUsd,
-        tokens: Math.round(Number(w.tokens || 0)),
         branch: w.branch || null,
         prUrl: w.prUrl || null,
         error: w.error,
-        outputTail: String(w.output || "").slice(-700),
+        outputTail: String(w.output || "").slice(-SUPERVISOR_OUTPUT_TAIL_CHARS),
       })),
     };
+
     const injected = renderMemoryInjection(m, supervisorActor(m));
     const actionEnum = injected
       ? '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"send_peer_message"|"spawn_sub_mission"|"update_blackboard"|"write_memory"|"escalate_to_human"|"complete"'
       : '"spawn_worker"|"steer_worker"|"retry_worker"|"request_review"|"send_peer_message"|"spawn_sub_mission"|"update_blackboard"|"escalate_to_human"|"complete"';
-    // Memory injection may embed the full blackboard; cap it so state is never pushed past the prompt cap.
-    let memoryBlock = injected || cappedBlackboardText(m);
-    if (memoryBlock.length > SUPERVISOR_BLACKBOARD_CAP + 1200) {
-      memoryBlock = memoryBlock.slice(0, SUPERVISOR_BLACKBOARD_CAP + 1200) + "\n… (memory truncated)";
-    }
+    // Blackboard summary: newest entries first, capped per section so a bloated blackboard
+    // (this mission reached 128 entries) cannot crowd out the state.
+    const memoryText = injected
+      ? summarizeInjectedMemory(m, injected)
+      : balancedBlackboardText(m, SUPERVISOR_BLACKBOARD_CAP * 2);
+
     const head = [
       "You are the Supervisor Orchestrator for a Swarm Mission. Observe the current state and decide the next concrete actions.",
       "SINGLE-TURN DECISION: Do NOT run shell, file, search or git tools, and do NOT explore or read the repository. Everything you need is in the Mission State and Blackboard below. Decide in ONE turn and output the JSON immediately. Delegate all repository reading, coding and testing to workers (tell them which files/branches to inspect in their prompt).",
@@ -1796,6 +1974,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "- Spawn parallel workers for independent subtasks (up to maxWorkers).",
       "- Steer stuck workers or retry failed/rejected workers. Workers marked stuck had no heartbeat for stuckTimeoutSec.",
       "- Request a reviewer worker before completing important code changes.",
+      "- Check the WORKER LEDGER before spawning: do not spawn or request_review a worker whose role and task already succeeded (the server blocks such duplicates and records why). If MISSION PR shows an open PR that satisfies the goal, emit complete instead of re-running finished work.",
       '- Record agreed decisions, contracts, locked files and findings via { "type": "update_blackboard", "decisions": [], "contracts": [], "lockedFiles": [], "findings": [] }.',
       '- Send peer-to-peer messages with { "type": "send_peer_message", "from": "<role|workerId>", "to": "<role|workerId>", "message": "..." } (requires a peer edge in topology).',
       '- Delegate a domain branch to a sub-supervisor with { "type": "spawn_sub_mission", "domain": "backend|frontend|...", "title": "...", "goal": "..." }.',
@@ -1809,13 +1988,21 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           : "- Autonomy: guardrailed. Work autonomously within budget and worker limits; emit escalate_to_human on blockers or errors, and complete once verified.",
       m._jsonReminder ? "- IMPORTANT: your previous reply was not valid JSON. Reply with ONLY the JSON object, no prose." : "",
     ];
-    // Live mission state BEFORE the capped Blackboard, so state survives the prompt cap.
-    const stateBlock = ["", "STATE JSON:", JSON.stringify(snapshot, null, 2)];
-    const text = [...head, ...stateBlock, "", memoryBlock].join("\n");
-    if (text.length <= SUPERVISOR_PROMPT_CAP) return text;
-    // Too long: shrink worker output tails first, then hard-cap (state stays in front).
-    snapshot.workers = snapshot.workers.map((w) => ({ ...w, outputTail: String(w.outputTail || "").slice(-250) }));
-    return [...head, "", "STATE JSON:", JSON.stringify(snapshot, null, 2), "", memoryBlock].join("\n").slice(0, SUPERVISOR_PROMPT_CAP);
+
+    const goalLines = String(m.goal || "").split("\n");
+    const memoryLines = String(memoryText || "").split("\n");
+    const stateLines = ["STATE JSON:", ...JSON.stringify(snapshot, null, 1).split("\n")];
+
+    // Trim order (lowest priority first): worker detail tails inside STATE JSON, then older
+    // blackboard/memory lines, then STATE JSON. Goal, ledger, PR and gate state are pinned.
+    return fitSections([
+      { lines: head, priority: 100, minLines: head.length },
+      { lines: ["GOAL:", ...goalLines], priority: 100, minLines: goalLines.length + 1 },
+      { lines: ledgerLines, priority: 95, keep: "tail", minLines: 1 },
+      { lines: prLines, priority: 100, minLines: prLines.length },
+      { lines: stateLines, priority: 70, keep: "head", minLines: stateLines.length },
+      { lines: memoryLines, priority: 60, keep: "head", minLines: Math.min(memoryLines.length, 6) },
+    ], SUPERVISOR_PROMPT_CAP, "\n\n");
   }
 
   function supervisorSystemPrompt() {
@@ -1906,6 +2093,147 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
   }
 
+  // ---------- PR-aware completion + repetition detector ----------
+  async function refreshPrCheck(m, { force = false } = {}) {
+    const url = missionPrUrl(m);
+    if (!url) return null;
+    const prev = m.prCheck && m.prCheck.url === url ? m.prCheck : null;
+    if (!force && prev && Date.now() - (prev.checkedAtMs || 0) < PR_CHECK_TTL_MS) return prev;
+    const repoPath = collectGateContext(m).repoPath || m.repoPath || null;
+    const info = await viewPr(url, repoPath);
+    const check = {
+      url,
+      checkedAt: nowIso(),
+      checkedAtMs: Date.now(),
+      available: Boolean(info),
+      state: info?.state ? String(info.state).toUpperCase() : (prev?.state || null),
+      headRefName: info?.headRefName || prev?.headRefName || null,
+      filesCount: Array.isArray(info?.files) ? info.files.length : (prev?.filesCount ?? null),
+      commitsCount: Array.isArray(info?.commits) ? info.commits.length : (prev?.commitsCount ?? null),
+      headOid: Array.isArray(info?.commits) && info.commits.length ? (info.commits[info.commits.length - 1]?.oid || null) : (prev?.headOid || null),
+    };
+    m.prCheck = check;
+    return check;
+  }
+
+  function prFingerprint(m) {
+    const c = m.prCheck;
+    if (!c) return "";
+    return [c.url, c.state || "", c.headRefName || "", c.headOid || "", c.commitsCount ?? "", c.filesCount ?? ""].join(":");
+  }
+
+  // Everything that counts as mission progress; supervisor cycles alone do not.
+  function progressSignature(m) {
+    const workers = (m.workers || []).map((w) => [
+      w.id, w.status, w.iteration || 1, w.branch || "", w.prUrl || "", diffStatOf(w.diffSummary) || "",
+    ].join(":"));
+    return [missionPrUrl(m) || "", prFingerprint(m), workers.join("|")].join("||");
+  }
+
+  function gatePassed(gate) {
+    return Boolean(gate) && (gate.status === "passed" || gate.status === "skipped") && !(gate.conflicts && gate.conflicts.length);
+  }
+
+  function prReadyKey(m, check) {
+    return [check?.url || missionPrUrl(m), check?.headOid || "", check?.commitsCount ?? ""].join("@");
+  }
+
+  // Mission has a PR and nothing is running: verify the PR, run the integration gate, then finish
+  // (full_auto) or ask the owner. Returns true when it completed or escalated the mission.
+  async function maybeCompleteFromPr(m) {
+    const url = missionPrUrl(m);
+    if (!url || m.cycle < 1) return false;
+    const workers = m.workers || [];
+    if (!workers.length || workers.some(isActiveWorker)) return false;
+    if ((m.pendingNudges || []).length) return false;
+    const check = await refreshPrCheck(m);
+    if (m.status !== "running") return false;
+    if (check?.state === "CLOSED") return false;
+    const key = prReadyKey(m, check);
+    // The owner already saw this PR state and chose to continue (nudge/approve): let the supervisor decide.
+    if (m._prReadyHandledKey === key) return false;
+    const merged = check?.state === "MERGED";
+    const reviewed = workers.some((w) => w.role === "reviewer" && DONE_WORKER.has(w.status));
+    // A PR opened mid-mission (e.g. a backend-only PR) is not enough on its own: wait for a
+    // successful review, a merged PR, or repeated cycles without progress.
+    const stagnant = (m._repetition?.stagnantCycles || 0) >= 2;
+    if (!merged && !reviewed && !stagnant) return false;
+
+    let gate = m.integrationGate || null;
+    if (m.requireIntegrationGate !== false) {
+      gate = await executeGateCheck(m);
+      if (m.status !== "running") return false;
+      const gateSig = key + "|" + gate.status + "|" + (gate.summary || "");
+      if (m._prGateLoggedSig !== gateSig) recordDecision(m, {
+        action: "integration_gate",
+        summary: "Integration Gate auto-run for " + url + " (" + gate.status + "): " + gate.summary,
+        reason: (gate.conflicts || []).map((c) => c.branch + ": " + (c.files || []).join(", ")).join(" | ") || gate.summary,
+      });
+      m._prGateLoggedSig = gateSig;
+      // "skipped" only counts when there was simply nothing local to merge; a missing repo
+      // means the gate could not verify anything, so leave the decision to the supervisor/owner.
+      const skippedUnverified = gate.status === "skipped" && /repository path not found|not a git repository/i.test(String(gate.reason || gate.summary || ""));
+      if (!gatePassed(gate) || skippedUnverified) {
+        if (m._prGateFailedKey !== key) {
+          m._prGateFailedKey = key;
+          m._gateFeedback = gate;
+          mergeBlackboard(m, { findings: ["Integration Gate for " + url + " did not pass: " + oneLine(gate.summary, 200)] }, "server");
+        }
+        return false;
+      }
+    }
+    m._prReadyHandledKey = key;
+    const prLabel = url + (check?.state ? " (" + check.state.toLowerCase() + (check.headRefName ? ", " + check.headRefName : "") + ")" : "");
+    if (policyOf(m) === "full_auto") {
+      recordDecision(m, {
+        action: "complete",
+        summary: "PR ready and integration gate " + (gate?.status || "not required") + "; completed automatically (full_auto): " + prLabel,
+        reason: "Mission PR exists, no active workers, gate passed",
+      });
+      finishMission(m, "done", { summary: "Completed automatically: PR " + prLabel + " is ready and the integration gate passed." });
+      return true;
+    }
+    m._pendingCompleteSummary = ("PR ready: " + prLabel).slice(0, 500);
+    escalateToHuman(m, "PR ready — approve? " + prLabel + ". Approve to complete the mission, or Nudge to continue.", "Mission PR is ready for approval");
+    if (m.escalation) m.escalation.kind = "pr_ready";
+    return true;
+  }
+
+  // Count consecutive supervisor cycles without new workers, status changes, commits or PR changes.
+  function updateRepetition(m) {
+    const sig = progressSignature(m);
+    const rep = m._repetition || { sig: null, stagnantCycles: 0 };
+    if (rep.sig !== null && rep.sig === sig) rep.stagnantCycles += 1;
+    else rep.stagnantCycles = 0;
+    rep.sig = sig;
+    m._repetition = rep;
+    return rep.stagnantCycles;
+  }
+
+  function maybeEscalateRepetition(m) {
+    const rep = m._repetition;
+    if (!rep || rep.stagnantCycles < REPETITION_CYCLE_LIMIT) return false;
+    if ((m.workers || []).some(isActiveWorker)) return false;
+    if ((m.pendingNudges || []).length) return false;
+    if (m._repetitionEscalatedSig === rep.sig) return false;
+    m._repetitionEscalatedSig = rep.sig;
+    const url = missionPrUrl(m);
+    recordDecision(m, {
+      action: "repetition_detected",
+      summary: "No progress for " + rep.stagnantCycles + " supervisor cycles; asking the owner instead of spawning more workers",
+      reason: "No new workers, commits or PR changes",
+    });
+    escalateToHuman(
+      m,
+      "Mission made no progress for " + rep.stagnantCycles + " supervisor cycles (no new commits, PR changes or worker state changes)."
+        + (url ? " PR: " + url + "." : "") + " Approve to complete, Nudge with guidance, or Reject to stop.",
+      "Repeated supervisor cycles without progress"
+    );
+    if (m.escalation) m.escalation.kind = "no_progress";
+    m._pendingCompleteSummary = "Completed after no-progress check (approved by owner).";
+    return true;
+  }
+
   async function dispatchSupervisorTurn(m) {
     if (m.cycle >= m.maxCycles) {
       escalateToHuman(
@@ -1945,14 +2273,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
     if (mode === "api") {
       // No Paperclip/local supervisor issue or run is created in API mode.
-      await runApiSupervisorTurn(m, prompt.slice(0, SUPERVISOR_PROMPT_CAP));
+      await runApiSupervisorTurn(m, prompt);
       return;
     }
 
     try {
       const created = await adapter.createTask({
         title: ("[Supervisor · Cycle " + m.cycle + "] " + m.title).slice(0, 180),
-        description: prompt.slice(0, 8000),
+        description: prompt,
         priority: "high",
         status: "todo",
         assigneeAgentId: supAgent.id,
@@ -2330,6 +2658,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     // human nudge/approval, or mailbox activity.
     const supBusy = m._supervisorApiInFlight || (m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status));
     if (m.status === "running" && !supBusy && (m.cycle === 0 || m._needsDecision || (m.pendingNudges || []).length)) {
+      if (missionPrUrl(m)) await refreshPrCheck(m);
+      updateRepetition(m);
+      if (await maybeCompleteFromPr(m)) return;
+      if (m.status !== "running") return;
+      if (maybeEscalateRepetition(m)) return;
       await dispatchSupervisorTurn(m);
       return;
     }
