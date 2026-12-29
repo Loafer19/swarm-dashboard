@@ -609,14 +609,9 @@ function EditorDag({ steps, selectedId, onSelect, m }) {
   );
 }
 
-function GeneralFields({ m, isBuiltin }) {
+function GeneralFields({ m }) {
   return (
     <div className="pbe-general">
-      {isBuiltin && (
-        <div className="pb-note mono">
-          Built-in preset. Edits are saved in place; use Duplicate to keep the original.
-        </div>
-      )}
       <label className="pb-field">
         <span>Name</span>
         <Input
@@ -1124,7 +1119,6 @@ export default function PlaybookEditor({ initial, agents = [], projects = [], to
           </div>
           <div className="pbe-head-sub mono">
             {m.form.steps.length} {m.form.steps.length === 1 ? "step" : "steps"} · ${Number(m.form.budgetCapUsd || 0).toFixed(2)} cap · ~{fmtDur(criticalPath(m.form.steps))}
-            {initial?.builtin ? " · preset" : ""}
             {m.dirty ? " · unsaved" : ""}
           </div>
         </div>
@@ -1172,7 +1166,7 @@ export default function PlaybookEditor({ initial, agents = [], projects = [], to
         <aside className="pbe-a-left scroll-thin">
           <section className="pbe-sec pbe-sec-general">
             <div className="pbe-sec-title mono">Playbook</div>
-            <GeneralFields m={m} isBuiltin={Boolean(initial?.builtin)} />
+            <GeneralFields m={m} />
           </section>
           <section className="pbe-sec pbe-sec-steps">
             <div className="pbe-sec-title mono">Steps · {m.form.steps.length}</div>

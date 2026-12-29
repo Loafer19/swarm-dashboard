@@ -1,4 +1,4 @@
-// Playbooks: preset + custom DAG pipelines, run history, and the execution engine.
+// Playbooks: default seeds + user DAG pipelines, run history, and the execution engine.
 // Linear playbooks (steps without dependsOn) stay sequential. Steps with dependsOn run
 // in parallel when their dependencies have all succeeded, and fan-out planners can
 // spawn dynamic workers that a downstream join waits for.
@@ -57,7 +57,6 @@ export function presetPlaybooks() {
       description: "Reproduce, fix, and review a bug, then open a PR after your approval.",
       budgetCapUsd: 10,
       approveBeforePush: true,
-      builtin: true,
       steps: [
         step("bf-plan", "Planner", "You are the planner. Investigate this bug and write a short fix plan with the files to touch and how to verify it.\n\nTask:\n{{task}}", 60, { dependsOn: [] }),
         step("bf-code", "Coder", "You are the coder. Implement the fix from the plan below, add or update tests, and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan from the previous step:\n{{prev_output}}", 180, { dependsOn: ["bf-plan"] }),
@@ -72,7 +71,6 @@ export function presetPlaybooks() {
       description: "Plan and build a feature, audit the UI/UX in the browser, then review before push.",
       budgetCapUsd: 15,
       approveBeforePush: true,
-      builtin: true,
       steps: [
         step("fu-plan", "Planner", "You are the planner. Break this feature into implementation steps and acceptance criteria.\n\nTask:\n{{task}}", 90, { dependsOn: [] }),
         step("fu-code", "Coder", "You are the coder. Implement the feature according to the plan and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan:\n{{prev_output}}", 300, { dependsOn: ["fu-plan"] }),
@@ -88,7 +86,6 @@ export function presetPlaybooks() {
       description: "Analyze hot spots, refactor safely, and verify with the test suite. Runs unattended.",
       budgetCapUsd: 8,
       approveBeforePush: false,
-      builtin: true,
       steps: [
         step("nr-analyze", "Analyzer", "You are the analyzer. Find refactoring candidates for this scope and rank them by risk and value.\n\nTask:\n{{task}}", 60, { dependsOn: [] }),
         step("nr-refactor", "Refactorer", "You are the refactorer. Apply the top refactorings below without changing behavior, and commit them.\n\nTask:\n{{task}}\n\nCandidates:\n{{prev_output}}", 240, { dependsOn: ["nr-analyze"] }),
@@ -103,7 +100,6 @@ export function presetPlaybooks() {
       description: "A planner fans out into parallel workers. Reviewer & QA joins them, then a manual gate clears the merge.",
       budgetCapUsd: 20,
       approveBeforePush: false,
-      builtin: true,
       steps: [
         step("spf-plan", "Planner", "You are the planner. Split this feature into independent slices that can land on separate branches.\n\nTask:\n{{task}}" + FANOUT_HINT, 70, {
           dependsOn: [],
@@ -122,7 +118,6 @@ export function presetPlaybooks() {
       description: "Scope the change, then audit backend, frontend, and security in parallel. Synthesis writes the PR plan and waits on a manual gate.",
       budgetCapUsd: 16,
       approveBeforePush: false,
-      builtin: true,
       steps: [
         step("paf-scope", "Scope & Triage", "You are the triage lead. Scope this change, list the risks, and name what backend, frontend, and security should each check.\n\nTask:\n{{task}}", 60, { dependsOn: [] }),
         step("paf-be", "Backend Audit", "You are the backend auditor. Audit APIs, data, and tests for the scope below. Fix safe issues on your branch and summarize findings.\n\nTask:\n{{task}}\n\nScope:\n{{prev_output}}", 150, { dependsOn: ["paf-scope"] }),
@@ -141,7 +136,6 @@ export function presetPlaybooks() {
       projectId: null,
       budgetCapUsd: 25,
       approveBeforePush: false,
-      builtin: true,
       steps: [
         {
           id: "analyze",
@@ -354,9 +348,6 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   function setMissions(ref) { missionsRef = ref || null; }
   function setProjects(ref) { projectsRef = ref || null; }
   let playbooks = null;
-  // Built-in presets the user hid ("deleted"). Kept in the playbooks envelope
-  // (removedBuiltins) so an edited preset comes back unchanged on restore.
-  let removedBuiltins = [];
   let runs = null;
   let timer = null;
   let lastPersist = 0;
@@ -370,19 +361,23 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return pool ? "paperclip" : "demo";
   };
 
+  // Defaults are seeded once. After that every stored playbook is an ordinary
+  // playbook; deleting one is permanent until the user restores defaults.
   function loadPlaybooks() {
     if (playbooks) return playbooks;
     const raw = readJson(PLAYBOOKS_FILE, null);
     if (raw && Array.isArray(raw.playbooks)) {
-      removedBuiltins = [...new Set((Array.isArray(raw.removedBuiltins) ? raw.removedBuiltins : []).map(String))];
-      let changed = false;
-      playbooks = raw.playbooks.map((p) => {
+      let changed = Number(raw.version || 1) < 2;
+      playbooks = [];
+      for (const p of raw.playbooks) {
         const migrated = migratePlaybook(p);
         if (migrated.changed) changed = true;
-        return migrated.playbook;
-      });
-      for (const p of presetPlaybooks()) {
-        if (!playbooks.some((x) => x.id === p.id) && !(raw.removedBuiltins || []).includes(p.id)) { playbooks.push(p); changed = true; }
+        const next = migrated.playbook;
+        if (Object.prototype.hasOwnProperty.call(next, "builtin")) {
+          delete next.builtin;
+          changed = true;
+        }
+        playbooks.push(next);
       }
       if (changed) savePlaybooks();
     } else {
@@ -393,7 +388,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   }
 
   function savePlaybooks() {
-    writeJson(PLAYBOOKS_FILE, { version: 1, playbooks: playbooks || [], removedBuiltins: removedBuiltins || [] });
+    writeJson(PLAYBOOKS_FILE, { version: 2, playbooks: playbooks || [] });
   }
 
   function hydrateRun(run) {
@@ -513,7 +508,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   }
 
   function broadcastList() {
-    try { const l = list(); memory.sendAll({ type: "playbooks", playbooks: l.playbooks, hiddenPresets: l.hiddenPresets }); } catch {}
+    try { const l = list(); memory.sendAll({ type: "playbooks", playbooks: l.playbooks }); } catch {}
   }
 
   async function telegram(text, rows) {
@@ -1458,17 +1453,8 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     }
   }
 
-  function isHidden(p) {
-    return Boolean(p?.builtin) && removedBuiltins.includes(p.id);
-  }
-
-  function hiddenSummary() {
-    return loadPlaybooks().filter(isHidden).map((p) => ({ id: p.id, name: p.name, description: p.description || "", steps: (p.steps || []).length }));
-  }
-
   function list() {
-    const all = loadPlaybooks();
-    return { playbooks: all.filter((p) => !isHidden(p)), hiddenPresets: hiddenSummary(), mode: mode() };
+    return { playbooks: loadPlaybooks(), mode: mode() };
   }
 
   function activeRunsOf(id) {
@@ -1483,7 +1469,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
 
   function create(body) {
     const clean = cleanPlaybook(body || {});
-    const p = { id: uid("pb"), ...clean, builtin: false, createdAt: nowIso(), updatedAt: nowIso() };
+    const p = { id: uid("pb"), ...clean, createdAt: nowIso(), updatedAt: nowIso() };
     loadPlaybooks().push(p);
     savePlaybooks();
     broadcastList();
@@ -1500,42 +1486,26 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   }
 
   function remove(id) {
-    const p = get(id);
+    get(id);
     const active = activeRunsOf(id);
     if (active.length) {
-      throw bad((p.builtin ? "preset" : "playbook") + " has " + active.length + " active run" + (active.length === 1 ? "" : "s") + "; stop " + (active.length === 1 ? "it" : "them") + " first", 409);
-    }
-    if (p.builtin) {
-      // Presets live in code, so "delete" hides them for this install.
-      if (!removedBuiltins.includes(id)) removedBuiltins.push(id);
-      savePlaybooks();
-      broadcastList();
-      return { id, hidden: true };
+      throw bad("playbook has " + active.length + " active run" + (active.length === 1 ? "" : "s") + "; stop " + (active.length === 1 ? "it" : "them") + " first", 409);
     }
     playbooks = loadPlaybooks().filter((x) => x.id !== id);
     savePlaybooks();
     broadcastList();
-    return { id, hidden: false };
+    return { id };
   }
 
-  function restore(id) {
+  function restoreDefaults() {
     loadPlaybooks();
-    const p = playbooks.find((x) => x.id === id);
-    if (!p || !p.builtin) throw bad("hidden preset not found", 404);
-    if (!removedBuiltins.includes(id)) throw bad("preset is not hidden", 409);
-    removedBuiltins = removedBuiltins.filter((x) => x !== id);
-    savePlaybooks();
-    broadcastList();
-    return { id, playbook: p };
-  }
-
-  function restoreAll() {
-    loadPlaybooks();
-    const ids = playbooks.filter(isHidden).map((p) => p.id);
-    removedBuiltins = [];
-    savePlaybooks();
-    broadcastList();
-    return { restored: ids };
+    const missing = presetPlaybooks().filter((p) => !playbooks.some((x) => x.id === p.id));
+    if (missing.length) {
+      playbooks.push(...missing);
+      savePlaybooks();
+      broadcastList();
+    }
+    return { restored: missing.map((p) => p.id), playbooks };
   }
 
   function duplicate(id) {
@@ -1551,7 +1521,6 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
       ...structuredClone(p),
       id: uid("pb"),
       name: (p.name + " copy").slice(0, 80),
-      builtin: false,
       steps,
       createdAt: nowIso(),
       updatedAt: nowIso(),
@@ -1867,5 +1836,5 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return run.tgMessageId;
   }
 
-  return { setMissions, setProjects, list, get, create, update, remove, restore, restoreAll, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
+  return { setMissions, setProjects, list, get, create, update, remove, restoreDefaults, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }

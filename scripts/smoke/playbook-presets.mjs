@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Playbooks: a user playbook is deleted, a built-in preset is hidden (and stays
-// hidden across a restart), lists exclude hidden presets, restore brings back an
+// Playbooks: defaults are ordinary playbooks. Deletion persists across restarts,
+// restoring defaults adds only missing ones, and active runs prevent deletion.
 // edited preset with its edits, and a playbook with an active run cannot be removed.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -9,6 +9,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { presetPlaybooks } from "../../server/store/playbooks.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -60,82 +62,127 @@ async function client(server) {
   };
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-playbook-presets-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-playbook-defaults-"));
 let server;
+
+function withDb(fn) {
+  const db = new DatabaseSync(path.join(tmp, "swarm.sqlite"));
+  try { return fn(db); } finally { db.close(); }
+}
+
 try {
   server = await startServer(tmp);
   let api = await client(server);
   let list = (await api("GET", "/api/playbooks")).body;
-  const presetIds = list.playbooks.filter((p) => p.builtin).map((p) => p.id);
-  assert.ok(presetIds.length >= 2, "presets exist");
-  assert.deepEqual(list.hiddenPresets, []);
+  const defaults = presetPlaybooks();
+  const defaultIds = defaults.map((p) => p.id);
+  assert.ok(defaultIds.length >= 2, "defaults are seeded");
+  assert.deepEqual(list.playbooks.map((p) => p.id), defaultIds);
+  assert.ok(list.playbooks.every((p) => !("builtin" in p)), "defaults are ordinary playbooks");
+  assert.equal("hiddenPresets" in list, false);
 
   // User playbook: create, delete.
-  const src = list.playbooks.find((p) => p.id === presetIds[0]);
+  const src = list.playbooks.find((p) => p.id === defaultIds[0]);
   const created = await api("POST", "/api/playbooks", { name: "Smoke custom", description: "x", steps: src.steps, budgetCapUsd: 1 });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const customId = created.body.playbook.id;
   const del = await api("DELETE", "/api/playbooks/" + customId);
   assert.equal(del.status, 200, JSON.stringify(del.body));
-  assert.equal(del.body.hidden, false);
-  list = (await api("GET", "/api/playbooks")).body;
-  assert.ok(!list.playbooks.some((p) => p.id === customId), "deleted user playbook is gone");
+  assert.deepEqual(del.body, { ok: true, id: customId });
   assert.equal((await api("GET", "/api/playbooks/" + customId)).status, 404);
 
-  // Edit a preset in place, then hide it.
-  const presetId = presetIds[1];
-  const preset = list.playbooks.find((p) => p.id === presetId);
-  const edited = await api("PUT", "/api/playbooks/" + presetId, { ...preset, name: preset.name + " edited" });
+  // Existing install migration keeps edited defaults unchanged.
+  const keptId = defaultIds[0];
+  const kept = list.playbooks.find((p) => p.id === keptId);
+  const edited = await api("PUT", "/api/playbooks/" + keptId, { ...kept, name: kept.name + " edited" });
   assert.equal(edited.status, 200, JSON.stringify(edited.body));
-  const hide = await api("DELETE", "/api/playbooks/" + presetId);
-  assert.equal(hide.status, 200, JSON.stringify(hide.body));
-  assert.equal(hide.body.hidden, true);
-  list = (await api("GET", "/api/playbooks")).body;
-  assert.ok(!list.playbooks.some((p) => p.id === presetId), "hidden preset excluded from list");
-  assert.deepEqual(list.hiddenPresets.map((h) => h.id), [presetId]);
-  assert.equal(list.hiddenPresets[0].name, preset.name + " edited");
+  const editedPlaybook = (await api("GET", "/api/playbooks/" + keptId)).body.playbook;
 
-  // Hidden survives a restart and is not re-seeded from code.
+  await stopServer(server);
+  server = null;
+  withDb((db) => {
+    for (const row of db.prepare("SELECT id, data FROM playbooks").all()) {
+      const p = JSON.parse(row.data);
+      db.prepare("UPDATE playbooks SET data = ? WHERE id = ?").run(JSON.stringify({ ...p, builtin: defaultIds.includes(p.id) }), row.id);
+    }
+    const row = db.prepare("SELECT key, value FROM meta WHERE value LIKE '%\"version\"%'").all()
+      .filter((r) => r.key.includes("playbooks.json"));
+    assert.equal(row.length, 1, JSON.stringify(row));
+    db.prepare("UPDATE meta SET value = ? WHERE key = ?").run(JSON.stringify({ version: 1 }), row[0].key);
+  });
+  server = await startServer(tmp);
+  api = await client(server);
+  list = (await api("GET", "/api/playbooks")).body;
+  assert.deepEqual(list.playbooks.find((p) => p.id === keptId), editedPlaybook, "migration preserves edited default");
+  assert.ok(list.playbooks.every((p) => !("builtin" in p)));
+  withDb((db) => {
+    const stored = db.prepare("SELECT data FROM playbooks").all().map((r) => JSON.parse(r.data));
+    assert.ok(stored.every((p) => !("builtin" in p)), "migration persisted in SQLite");
+    const meta = db.prepare("SELECT value FROM meta").all();
+    assert.ok(meta.every((r) => !String(r.value).includes("removedBuiltins")));
+  });
+
+  // Delete a default: it is really removed and stays deleted after restart.
+  const deletedId = defaultIds[1];
+  const removed = await api("DELETE", "/api/playbooks/" + deletedId);
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.equal((await api("GET", "/api/playbooks/" + deletedId)).status, 404);
+  withDb((db) => assert.equal(db.prepare("SELECT id FROM playbooks WHERE id = ?").get(deletedId), undefined));
+
   await stopServer(server);
   server = await startServer(tmp);
   api = await client(server);
   list = (await api("GET", "/api/playbooks")).body;
-  assert.ok(!list.playbooks.some((p) => p.id === presetId), "hidden preset stays hidden after restart");
-  assert.deepEqual(list.hiddenPresets.map((h) => h.id), [presetId]);
+  assert.ok(!list.playbooks.some((p) => p.id === deletedId), "deleted default stays deleted after restart");
 
-  // Restore brings back the edited version.
-  const restored = await api("POST", "/api/playbooks/" + presetId + "/restore", {});
+  assert.equal((await api("POST", "/api/playbooks/restore-hidden", {})).status, 404);
+  assert.equal((await api("POST", "/api/playbooks/" + deletedId + "/restore", {})).status, 404);
+
+  // Restore defaults re-creates only missing defaults.
+  const custom = await api("POST", "/api/playbooks", { name: "Keep custom", steps: src.steps });
+  assert.equal(custom.status, 201);
+  const restored = await api("POST", "/api/playbooks/restore-defaults", {});
   assert.equal(restored.status, 200, JSON.stringify(restored.body));
-  assert.equal(restored.body.playbook.name, preset.name + " edited");
-  assert.equal(restored.body.playbook.builtin, true);
+  assert.deepEqual(restored.body.restored, [deletedId]);
   list = (await api("GET", "/api/playbooks")).body;
-  assert.ok(list.playbooks.some((p) => p.id === presetId && p.name === preset.name + " edited"), "restored preset keeps edits");
-  assert.deepEqual(list.hiddenPresets, []);
-  assert.equal((await api("POST", "/api/playbooks/" + presetId + "/restore", {})).status, 409, "restoring a visible preset is rejected");
+  assert.deepEqual(list.playbooks.find((p) => p.id === keptId), editedPlaybook, "restore does not overwrite existing default");
+  assert.equal(list.playbooks.find((p) => p.id === deletedId).name, defaults[1].name);
+  assert.ok(list.playbooks.some((p) => p.id === custom.body.playbook.id), "custom playbook remains");
+  const again = await api("POST", "/api/playbooks/restore-defaults", {});
+  assert.deepEqual(again.body.restored, []);
 
-  // Restore all.
-  for (const id of presetIds.slice(0, 2)) assert.equal((await api("DELETE", "/api/playbooks/" + id)).status, 200);
-  assert.equal((await api("GET", "/api/playbooks")).body.hiddenPresets.length, 2);
-  const all = await api("POST", "/api/playbooks/restore-hidden", {});
-  assert.equal(all.status, 200);
-  assert.equal(all.body.restored.length, 2);
-  list = (await api("GET", "/api/playbooks")).body;
-  assert.deepEqual(list.hiddenPresets, []);
-  for (const id of presetIds) assert.ok(list.playbooks.some((p) => p.id === id), "preset " + id + " visible again");
-
-  // Active run blocks removal.
-  const run = await api("POST", "/api/playbooks/" + presetIds[0] + "/run", { task: "smoke active run" });
+  // Active run blocks deletion.
+  const gateSteps = [{ id: "gate", label: "Wait for approval", type: "gate", gate: true, dependsOn: [], gateConfig: { message: "Approve?" } }];
+  const gated = await api("POST", "/api/playbooks", { name: "Active run smoke", steps: gateSteps });
+  assert.equal(gated.status, 201, JSON.stringify(gated.body));
+  const gatedId = gated.body.playbook.id;
+  const run = await api("POST", "/api/playbooks/" + gatedId + "/run", { task: "smoke active run" });
   assert.equal(run.status, 201, JSON.stringify(run.body));
-  const active = ["running", "waiting_approval", "waiting_gate"].includes(run.body.run.status);
-  if (active) {
-    const blocked = await api("DELETE", "/api/playbooks/" + presetIds[0]);
-    assert.equal(blocked.status, 409, "active run blocks hiding");
-    await api("POST", "/api/playbook-runs/" + run.body.run.id + "/stop", {});
-    assert.equal((await api("DELETE", "/api/playbooks/" + presetIds[0])).status, 200, "hide works after stop");
-  } else {
-    console.log("note: demo run finished immediately (" + run.body.run.status + "), active-run block not exercised");
+  const current = (await api("GET", "/api/playbook-runs?limit=40")).body;
+  const currentRuns = Array.isArray(current) ? current : current.runs || [];
+  const state = currentRuns.find((r) => r.id === run.body.run.id) || run.body.run;
+  assert.ok(["running", "waiting_approval", "waiting_gate"].includes(state.status), "run is active: " + state.status);
+  const blocked = await api("DELETE", "/api/playbooks/" + gatedId);
+  assert.equal(blocked.status, 409, "active run blocks deletion");
+  await api("POST", "/api/playbook-runs/" + run.body.run.id + "/stop", {});
+  assert.equal((await api("DELETE", "/api/playbooks/" + gatedId)).status, 200, "deletion works after stop");
+
+  const defaultRun = await api("POST", "/api/playbooks/" + keptId + "/run", { task: "smoke default active run" });
+  assert.equal(defaultRun.status, 201, JSON.stringify(defaultRun.body));
+  assert.ok(["running", "waiting_approval", "waiting_gate"].includes(defaultRun.body.run.status), "default run is active");
+  assert.equal((await api("DELETE", "/api/playbooks/" + keptId)).status, 409, "active run blocks deleting a default");
+  await api("POST", "/api/playbook-runs/" + defaultRun.body.run.id + "/stop", {});
+
+  // Deleting every playbook must leave an empty list after restart.
+  for (const p of (await api("GET", "/api/playbooks")).body.playbooks) {
+    assert.equal((await api("DELETE", "/api/playbooks/" + p.id)).status, 200);
   }
-  console.log("playbook-presets smoke passed");
+  await stopServer(server);
+  server = await startServer(tmp);
+  api = await client(server);
+  assert.deepEqual((await api("GET", "/api/playbooks")).body.playbooks, [], "empty library stays empty after restart");
+
+  console.log("playbook defaults smoke passed");
 } catch (err) {
   console.error(err && err.stack ? err.stack : err);
   process.exitCode = 1;

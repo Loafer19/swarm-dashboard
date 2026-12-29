@@ -343,7 +343,6 @@ function writePlaybooks(db, value) {
   });
   const envelope = {};
   if (value.version != null) envelope.version = value.version;
-  if (Array.isArray(value.removedBuiltins)) envelope.removedBuiltins = value.removedBuiltins;
   metaSet(db, envelopeKey("playbooks.json"), jsonText(envelope, "playbooks.json"));
   markPresent(db, "playbooks.json", "rows");
 }
@@ -356,7 +355,6 @@ function readPlaybooks(db, fallback) {
     version: envelope.version != null ? envelope.version : 1,
     playbooks: selectData(db, "SELECT data FROM playbooks ORDER BY position ASC, id ASC"),
   };
-  if (Array.isArray(envelope.removedBuiltins)) out.removedBuiltins = envelope.removedBuiltins;
   return out;
 }
 
