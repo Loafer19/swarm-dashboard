@@ -365,7 +365,8 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
   useEffect(() => {
     let timer = null;
     const off = onWsMessage((m) => {
-      if (!["mission", "mission_deleted", "missions_cleared", "ws_open"].includes(m?.type)) return;
+      const missionReplay = m?.type === "sync_replay" && m.entity === "mission";
+      if (!["mission", "mission_deleted", "missions_cleared", "sync_reset"].includes(m?.type) && !missionReplay) return;
       if (timer) return;
       timer = setTimeout(() => { timer = null; loadBreakdown(); }, 1000);
     });

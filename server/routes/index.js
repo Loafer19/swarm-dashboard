@@ -15,6 +15,7 @@ import { mountWorkers } from "./workers.js";
 import { mountProjects } from "./projects.js";
 import { mountArtifacts } from "./artifacts.js";
 import { mountBackup } from "./backup.js";
+import { readSyncSince, syncHead } from "../store/sync-log.js";
 import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects }) {
@@ -49,5 +50,14 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (missions) mountArtifacts(app, missions);
   if (projects) mountProjects(app, projects);
   mountBackup(app);
+  // Sync log catch-up: missed events after `since`, or reset when older than retention.
+  app.get("/api/events", (req, res) => {
+    try {
+      if (req.query?.since == null) return res.json({ seq: syncHead(), events: [], reset: false });
+      res.json(readSyncSince(req.query.since, req.query.limit));
+    } catch (e) {
+      res.status(500).json({ error: String(e.message || e) });
+    }
+  });
   app.use("/api", (_req, res) => res.status(404).json({ error: "not_found" }));
 }

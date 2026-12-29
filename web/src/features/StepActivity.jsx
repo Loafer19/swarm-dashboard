@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Radio } from "lucide-react";
 import { api } from "../api.js";
 import LiveConsole from "./LiveConsole.jsx";
-import { onWsMessage } from "../wsBus.js";
+import { isWsLive, onWsMessage } from "../wsBus.js";
 
 const STEP_ACTIVE = new Set(["running", "starting"]);
 const STEP_QUEUED = new Set(["waiting_approval", "waiting_gate", "pending", "skipped"]);
@@ -57,8 +57,16 @@ export default function StepActivity({ run, stepIndex, stepId, agents, runs }) {
       }
     };
     load();
-    const t = live ? setInterval(load, 1500) : null;
-    return () => { cancelled = true; if (t) clearInterval(t); };
+    // Live step logs: refresh when the socket pushes log lines or the run changes;
+    // poll at 1.5 s only while the socket is down.
+    const t = live ? setInterval(() => { if (!isWsLive()) load(); }, 1500) : null;
+    let deb = null;
+    const offLive = live ? onWsMessage((m) => {
+      const hit = m?.type === "logs" || m?.type === "playbook_run" || m?.type === "state" || m?.type === "sync_reset";
+      if (!hit || deb) return;
+      deb = setTimeout(() => { deb = null; load(); }, 500);
+    }) : null;
+    return () => { cancelled = true; if (t) clearInterval(t); if (offLive) offLive(); if (deb) clearTimeout(deb); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, live, step?.status, logCount]);
 
