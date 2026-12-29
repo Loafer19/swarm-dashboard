@@ -131,7 +131,7 @@ export default function CommandPalette({
     }
     out.push({ id: "view-agents", icon: Eye, group: "Views", label: "Go to Machines › Agents", hint: "agent cards & limits", run: () => onMode("nodes", "agents") });
     out.push({ id: "view-timeline", icon: GanttChart, group: "Views", label: "Go to Analytics › Timeline", hint: "run timeline", run: () => onMode("analytics", "timeline") });
-    out.push({ id: "view-budgets", icon: SlidersHorizontal, group: "Views", label: "Go to Analytics › Budgets", hint: "usage & spend", run: () => onMode("analytics", "budgets") });
+    out.push({ id: "view-budgets", icon: SlidersHorizontal, group: "Views", label: "Open Settings › Budgets", hint: "daily spend cap", run: () => onMode("analytics", "budgets") });
 
     // Agents: inspect + inline controls
     for (const a of agents) {

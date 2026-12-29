@@ -137,7 +137,6 @@ const NODES_SUBVIEWS = [
 const ANALYTICS_SUBVIEWS = [
   { id: "overview", label: "Overview", icon: ChartColumn },
   { id: "timeline", label: "Timeline", icon: GanttChart },
-  { id: "budgets", label: "Budgets", icon: DollarSign },
 ];
 const BASE_MODES = [
   { id: "projects", label: "Projects", icon: Folder },
@@ -178,6 +177,8 @@ function readDeepLink() {
     const agentId = sp.get("agent");
     const issueId = sp.get("issue");
     const selected = agentId ? { kind: "agent", id: agentId } : issueId ? { kind: "issue", id: issueId } : null;
+    // Budgets moved into Settings: old links open the Budgets section there.
+    const openBudgets = viewParam === "budgets" || (viewParam === "analytics" && subParam === "budgets");
     let mode = null;
     let sub = subParam || null;
     let tab = "dag";
@@ -188,11 +189,11 @@ function readDeepLink() {
     else if (viewParam === "cards" || viewParam === "agents") { mode = "nodes"; sub = "agents"; }
     else if (viewParam === "matrix") { mode = "projects"; sub = "overview"; }
     else if (viewParam === "timeline") { mode = "analytics"; sub = "timeline"; }
-    else if (viewParam === "budgets") { mode = "analytics"; sub = "budgets"; }
+    else if (viewParam === "budgets") { mode = "analytics"; }
     else if (viewParam === "workspace") { mode = "projects"; sub = "all"; }
     else if (viewParam === "topology") { mode = "playbooks"; tab = "topology"; }
     else if (viewParam && KNOWN_MODES.has(viewParam)) mode = viewParam;
-    return { mode, sub, projectId: projectId || null, runId: runId || null, tab, missionTab, missionId: missionId || null, selected };
+    return { mode, sub, projectId: projectId || null, runId: runId || null, tab, missionTab, missionId: missionId || null, selected, openBudgets };
   } catch {
     return empty;
   }
@@ -216,7 +217,7 @@ function resolveInitialNav(link) {
   if (link.sub) {
     if (mode === "projects" && (link.sub === "overview" || link.sub === "all")) projectsSub = link.sub;
     if (mode === "nodes" && (link.sub === "nodes" || link.sub === "agents")) nodesSub = link.sub;
-    if (mode === "analytics" && ["overview", "usage", "timeline", "budgets"].includes(link.sub)) analyticsSub = link.sub === "usage" ? "overview" : link.sub;
+    if (mode === "analytics" && ["overview", "usage", "timeline"].includes(link.sub)) analyticsSub = link.sub === "usage" ? "overview" : link.sub;
   }
   return { mode, projectsSub, nodesSub, analyticsSub, projectId: link.projectId };
 }
@@ -257,6 +258,10 @@ export default function App() {
   const [notifyErr, setNotifyErr] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocus, setSettingsFocus] = useState(null);
+  useEffect(() => {
+    if (initialLink.openBudgets) { setSettingsFocus("budgets"); setSettingsOpen(true); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [heatmap, setHeatmap] = useState(() => localStorage.getItem("swarm.heatmap") === "1");
   const [, tick] = useState(0);
   const mainRef = useRef(null);
@@ -579,7 +584,7 @@ export default function App() {
     if (id === "machines") { setNodesSub(sub || "nodes"); setMode("nodes"); return; }
     if (id === "cards" || id === "agents") { setNodesSub("agents"); setMode("nodes"); return; }
     if (id === "timeline") { setAnalyticsSub("timeline"); setMode("analytics"); return; }
-    if (id === "budgets") { setAnalyticsSub("budgets"); setMode("analytics"); return; }
+    if (id === "budgets" || (id === "analytics" && sub === "budgets")) { openSettings("budgets"); return; }
     if (id === "matrix" || id === "workspace") { setProjectsSub(id === "matrix" ? "overview" : "all"); setMode("projects"); return; }
     if (sub) {
       if (id === "projects") setProjectsSub(sub);
@@ -884,7 +889,7 @@ export default function App() {
           </Hint>
           {showSpend && (
             <Hint content={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Budgets"} side="bottom">
-              <button type="button" onClick={() => goMode("analytics", "budgets")} className={"status-pill mono" + (budgetSet && spendPct >= 100 ? " is-bad" : "")} data-status-pill="spend">
+              <button type="button" onClick={() => openSettings("budgets")} className={"status-pill mono" + (budgetSet && spendPct >= 100 ? " is-bad" : "")} data-status-pill="spend">
                 <span className="status-pill-k">Today</span>
                 <strong>{fmtCost(todayCents)}{budgetSet ? " / $" + Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0) : ""}</strong>
               </button>
@@ -937,7 +942,7 @@ export default function App() {
           : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} filter={inboxFilter} onFilterChange={setInboxFilter} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
-        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} onOpenBudgets={() => { setAnalyticsSub("budgets"); setMode("analytics"); }} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
       </main>
       <nav className="mobile-bottom-nav sm:hidden" aria-label="Mobile navigation" data-mobile-nav="1">
         {modes.map((m) => {

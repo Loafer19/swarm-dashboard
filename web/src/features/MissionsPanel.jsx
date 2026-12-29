@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bot, ClipboardList, Database, Folder, FolderGit2, Layers, LayoutDashboard, Search, SlidersHorizontal, Workflow, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
+  Activity, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bot, ClipboardList, Database, Folder, FolderGit2, Layers, LayoutDashboard, Search, SlidersHorizontal, Workflow, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, Flag, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import LiveRunPanel from "./LiveRunPanel.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
+import { Markdown } from "../ui/Markdown.jsx";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
@@ -549,6 +550,175 @@ function NewMissionModal({
         </div>
       </form>
     </Modal>
+  );
+}
+
+const FINISHED_UI = new Set(["done", "failed", "stopped", "cancelled", "budget_stopped", "error"]);
+
+function plainExcerpt(text, max = 220) {
+  return String(text || "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+// Prominent final report for finished missions.
+function MissionResultPanel({ mission, onSelectWorker }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!FINISHED_UI.has(mission.status)) return null;
+  const result = mission.result || "";
+  const workers = mission.workers || [];
+  const summary = String(mission.summary || "").trim();
+  const showSummary = summary && plainExcerpt(summary) !== plainExcerpt(result) && !result.startsWith(summary.replace(/…$/, ""));
+  const long = result.length > 2400 || result.split("\n").length > 40;
+  const failed = mission.status !== "done";
+  return (
+    <section className={"msn-result" + (failed ? " msn-result-bad" : "")} data-mission-result="1" aria-label="Mission result">
+      <div className="msn-result-head">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <span className="mono text-[11px] uppercase tracking-[0.16em] font-semibold msn-result-title">
+            <Flag size={13} strokeWidth={1.75} className="inline mr-1 -mt-0.5" />
+            {mission.status === "done" ? "Result" : "Result · " + String(mission.status).replace(/_/g, " ")}
+          </span>
+          <MissionStatusPill status={mission.status} />
+          {mission.finishedAt && <span className="mono text-[10px] text-white/45">{fmtMissionTime(mission.finishedAt)}</span>}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {mission.prUrl && (
+            <a href={mission.prUrl} target="_blank" rel="noopener noreferrer" className="msn-pr-chip mono" data-result-pr="1">
+              <GitPullRequest size={12} /> {prLabel(mission.prUrl)} <ExternalLink size={12} />
+            </a>
+          )}
+          {result && <CopyButton value={result} label="Copy result" alwaysVisible />}
+        </div>
+      </div>
+      {failed && mission.error && (
+        <div className="msn-result-error mono">{mission.error}</div>
+      )}
+      {result ? (
+        <div className={"msn-result-body scroll-thin" + (long && !expanded ? " is-collapsed" : "")} data-mission-result-body="1">
+          <Markdown text={result} />
+        </div>
+      ) : (
+        <div className="mono text-[11px] text-white/45">No final report was recorded for this mission.</div>
+      )}
+      {long && (
+        <button type="button" className="msn-goal-toggle" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} data-action="toggle-result">
+          {expanded ? <><ChevronUp size={12} /> Show less</> : <><ChevronDown size={12} /> Show full result</>}
+        </button>
+      )}
+      {showSummary && (
+        <div className="msn-result-summary"><span className="mono text-[10px] uppercase tracking-wider text-white/45 mr-1.5">Summary</span>{summary}</div>
+      )}
+      {workers.length > 0 && (
+        <div className="msn-result-workers" data-result-workers="1">
+          <span className="mono text-[10px] uppercase tracking-wider text-white/45">Worker outputs</span>
+          <div className="flex flex-wrap gap-1.5 mt-1">
+            {workers.map((w) => (
+              <button key={w.id} type="button" className="msn-result-worker mono" onClick={() => onSelectWorker(w)} data-result-worker={w.id} title={w.output ? plainExcerpt(w.output, 300) : "Open worker"}>
+                <span className={"pb-node-dot msn-dot-" + workerVisualStatus(w.status)} />
+                {w.title}
+                <span className="text-white/40">· {w.status}</span>
+                <ArrowRight size={11} />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// Supervisor (Architect) details opened from the live topology.
+function SupervisorDrawer({ mission, onClose, container, onSelectWorker }) {
+  const decisions = [...(mission.decisions || [])].reverse();
+  const mailbox = [...(mission.mailbox || [])].reverse();
+  const supTokens = Number(mission.supervisorTokens || 0);
+  return (
+    <Drawer open onOpenChange={(o) => { if (!o) onClose(); }} title={(mission.supervisorAgentName || "Supervisor") + " · Supervisor"} label="Supervisor details" container={container}>
+      <div className="space-y-3" data-supervisor-drawer="1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <MissionStatusPill status={mission.status} />
+          <span className="pb-chip mono">Cycle {mission.cycle || 0}/{mission.maxCycles || 0}</span>
+          <span className="pb-chip mono">{(mission.decisions || []).length} decisions</span>
+          <span className="pb-chip mono">{fmtTokens(supTokens)} supervisor tok</span>
+          <span className="pb-chip mono">{fmtTokens(mission.tokens)} mission tok{Number(mission.cachedTokens || 0) > 0 ? " · " + fmtTokens(mission.cachedTokens) + " cached" : ""}</span>
+          {Number(mission.costUsd || 0) > 0 && <span className="pb-chip mono">{fmtUsd(mission.costUsd)}</span>}
+          <span className="pb-chip mono">{mission.supervisorModeActive || mission.supervisorMode || "auto"}</span>
+        </div>
+        {mission.result && (
+          <div>
+            <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Result</div>
+            <div className="msn-result-body scroll-thin"><Markdown text={mission.result} /></div>
+          </div>
+        )}
+        {mission.lastSupervisorOutput && (
+          <details className="msn-sup-out" open={!mission.result}>
+            <summary className="mono text-[10px] text-white/50 cursor-pointer select-none">LAST SUPERVISOR OUTPUT</summary>
+            <pre className="msn-sup-pre scroll-thin mono">{mission.lastSupervisorOutput}</pre>
+          </details>
+        )}
+        <div>
+          <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Decisions ({decisions.length})</div>
+          {decisions.length === 0 ? <div className="mono text-[11px] text-white/40">No decisions yet.</div> : (
+            <div className="msn-feed scroll-thin" style={{ maxHeight: 320 }}>
+              {decisions.map((d, i) => (
+                <div key={i} className="msn-feed-item">
+                  <div className="flex items-center justify-between gap-2 mono text-[10px] text-white/50">
+                    <span className="text-accent font-semibold">Cycle {d.cycle} · {d.action}</span>
+                    <span>{d.at ? new Date(d.at).toLocaleTimeString("en-GB", { hour12: false }) : ""}</span>
+                  </div>
+                  <div className="text-[12px] mt-0.5">{cleanFeedText(d.summary || d.action)}</div>
+                  {d.reason && <div className="mono text-[10px] text-white/45 mt-0.5">{d.reason}</div>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div>
+          <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Mailbox ({mailbox.length})</div>
+          {mailbox.length === 0 ? <div className="mono text-[11px] text-white/40">No peer messages.</div> : (
+            <div className="space-y-1 scroll-thin" style={{ maxHeight: 240, overflowY: "auto" }}>
+              {mailbox.map((msg, i) => (
+                <div key={msg.id || i} className="msn-feed-item">
+                  <div className="mono text-[10px] text-white/50">C{msg.cycle || 1} · {msg.from} → {msg.to}</div>
+                  <div className="text-[12px] mt-0.5 whitespace-pre-wrap">{msg.message}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {(mission.workers || []).length > 0 && (
+          <div>
+            <div className="mono text-[10px] uppercase tracking-wider text-white/45 mb-1">Workers</div>
+            <div className="flex flex-wrap gap-1.5">
+              {(mission.workers || []).map((w) => (
+                <button key={w.id} type="button" className="msn-result-worker mono" onClick={() => { onClose(); onSelectWorker(w); }}>
+                  {w.title} <span className="text-white/40">· {w.status}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function WorkerGroupDrawer({ group, onClose, container, onSelectWorker }) {
+  return (
+    <Drawer open onOpenChange={(o) => { if (!o) onClose(); }} title={group.label || "Workers"} label="Worker group" container={container}>
+      <div className="space-y-1.5" data-worker-group-drawer="1">
+        {group.workers.length === 0 && <div className="mono text-[11px] text-white/40">No workers mapped to this node.</div>}
+        {group.workers.map((w) => (
+          <button key={w.id} type="button" className="msn-worker-row w-full text-left" onClick={() => { onClose(); onSelectWorker(w); }} data-group-worker={w.id}>
+            <div className="msn-worker-row-top">
+              <span className="pb-node-dot shrink-0 mt-1" />
+              <div className="msn-worker-row-title">{w.title}</div>
+              <span className="msn-worker-status-pill mono">{w.status}</span>
+            </div>
+            <div className="msn-worker-row-meta mono"><span>{w.role}</span><span>{w.agentName || "worker"}</span></div>
+          </button>
+        ))}
+      </div>
+    </Drawer>
   );
 }
 
@@ -1423,6 +1593,8 @@ export default function MissionsPanel({
   const [missions, setMissions] = useState([]);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
+  const [supervisorOpen, setSupervisorOpen] = useState(false);
+  const [workerGroup, setWorkerGroup] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
   const [cloneSource, setCloneSource] = useState(null);
   const [missionFilter, setMissionFilter] = useState("all");
@@ -1839,6 +2011,11 @@ export default function MissionsPanel({
                           )}
                           <span className="text-white/40">{fmtMissionTime(latest.startedAt || latest.createdAt)}</span>
                         </div>
+                        {FINISHED_UI.has(latest.status) && latest.resultExcerpt && (
+                          <div className="msn-list-result" data-mission-result-excerpt="1" title={latest.resultExcerpt}>
+                            <Flag size={11} className="shrink-0" /> <span className="truncate">{latest.resultExcerpt}</span>
+                          </div>
+                        )}
                       </div>
                       <div className="msn-list-actions" onClick={(e) => e.stopPropagation()}>
                         <Button variant="ghost" size="sm" onClick={() => openClone(latest)} title="Clone mission" aria-label="Clone mission">
@@ -2013,7 +2190,16 @@ export default function MissionsPanel({
             <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
               {feedTab === "overview" ? (
                 <div className="space-y-3">
-                  <MissionTopologyMap key={shown.id} mission={shown} state={state} onSelectWorker={(w) => setSelectedWorker(w)} />
+                  <MissionResultPanel mission={shown} onSelectWorker={(w) => setSelectedWorker(w)} />
+                  <MissionTopologyMap
+                    key={shown.id}
+                    mission={shown}
+                    state={state}
+                    onSelectWorker={(w) => setSelectedWorker(w)}
+                    onSelectSupervisor={() => setSupervisorOpen(true)}
+                    onSelectGroup={(g) => setWorkerGroup(g)}
+                    onOpenBlackboard={() => switchTab("blackboard")}
+                  />
                   <HubSpokeGraph
                     mission={shown}
                     selectedWorkerId={liveSelectedWorker?.id || null}
@@ -2093,6 +2279,14 @@ export default function MissionsPanel({
             />
           </div>
         </Drawer>
+      )}
+
+      {supervisorOpen && shown && (
+        <SupervisorDrawer mission={shown} container={container} onClose={() => setSupervisorOpen(false)} onSelectWorker={(w) => setSelectedWorker(w)} />
+      )}
+
+      {workerGroup && shown && (
+        <WorkerGroupDrawer group={workerGroup} container={container} onClose={() => setWorkerGroup(null)} onSelectWorker={(w) => setSelectedWorker(w)} />
       )}
 
       {newOpen && (

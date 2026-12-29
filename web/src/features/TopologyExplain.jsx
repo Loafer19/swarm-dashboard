@@ -145,7 +145,7 @@ function lineBetween(a, b, curve = 0) {
   return { d: "M " + start.x + " " + start.y + " Q " + qx + " " + qy + " " + end.x + " " + end.y, qx, qy };
 }
 
-function GraphSvg({ topology, live = false, stateByNode = null, handoffs = [], onNodeClick = null, W, H }) {
+function GraphSvg({ topology, live = false, stateByNode = null, handoffs = [], onNodeClick = null, onLiveNode = null, supervisorId = null, W, H }) {
   const uid = "tx" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const nodes = topology?.nodes || [];
   const layout = useMemo(() => layoutGraph(nodes, W, H, live), [nodes, W, H, live]);
@@ -200,7 +200,16 @@ function GraphSvg({ topology, live = false, stateByNode = null, handoffs = [], o
         const info = stateByNode?.get(n.id);
         const status = info?.status || "idle";
         const workers = info?.workers || [];
-        const clickable = live && workers.length > 0 && onNodeClick;
+        const isSupervisor = live && supervisorId != null && n.id === supervisorId;
+        const clickable = live ? Boolean(onLiveNode) : false;
+        const activate = () => {
+          if (!onLiveNode) return;
+          if (mem) return onLiveNode({ kind: "blackboard", node: n });
+          if (isSupervisor) return onLiveNode({ kind: "supervisor", node: n });
+          if (workers.length === 1) return onLiveNode({ kind: "worker", node: n, worker: workers[0] });
+          return onLiveNode({ kind: "group", node: n, workers });
+        };
+        const actionLabel = mem ? "Open Blackboard" : isSupervisor ? "Open supervisor details" : workers.length === 1 ? "Open worker details" : "Open workers";
         const title = (n.label || n.id) + (mem ? " · " + (n.scopeType || "memory") + " memory" : " · " + (n.role || "agent")) +
           (workers.length ? "\n" + workers.map((w) => (w.title || w.role) + ": " + w.status).join("\n") : "");
         return (
@@ -211,12 +220,12 @@ function GraphSvg({ topology, live = false, stateByNode = null, handoffs = [], o
             data-tx-status={live && !mem ? status : undefined}
             role={clickable ? "button" : undefined}
             tabIndex={clickable ? 0 : undefined}
-            aria-label={clickable ? (n.label || n.id) + ", " + (info?.label || status) + ". Open worker details" : undefined}
-            onClick={clickable ? () => onNodeClick(workers.find((w) => workerState(w.status) === "active") || workers[workers.length - 1]) : undefined}
+            aria-label={clickable ? (n.label || n.id) + ", " + (info?.label || status) + ". " + actionLabel : undefined}
+            onClick={clickable ? activate : undefined}
             onKeyDown={clickable ? (e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                onNodeClick(workers.find((w) => workerState(w.status) === "active") || workers[workers.length - 1]);
+                activate();
               }
             } : undefined}
           >
@@ -456,10 +465,10 @@ function buildLiveGraph(mission, topology, state) {
     add(from, to, (h.kind || "handoff") + (h.title ? ": " + clip(h.title, 120) : ""));
   }
 
-  return { graph, stateByNode, handoffs: [...handoffs.values()], internalHandoffs, fallback };
+  return { graph, stateByNode, handoffs: [...handoffs.values()], internalHandoffs, fallback, supervisorId: supervisor?.id || null };
 }
 
-export function MissionTopologyMap({ mission, state, onSelectWorker }) {
+export function MissionTopologyMap({ mission, state, onSelectWorker, onSelectSupervisor, onSelectGroup, onOpenBlackboard }) {
   const [loaded, setLoaded] = useState({ id: null, topology: null, error: false });
   const [open, setOpen] = useState(true);
   const topologyId = mission?.topologyId || null;
@@ -513,7 +522,15 @@ export function MissionTopologyMap({ mission, state, onSelectWorker }) {
           )}
           {waiting ? <div className="tx-empty">Loading topology…</div> : (
             <div className="tx-live-scroll scroll-thin">
-              <GraphSvg topology={live.graph} live stateByNode={live.stateByNode} handoffs={live.handoffs} onNodeClick={onSelectWorker} W={1200} H={(live.graph.nodes || []).length > 9 ? 340 : 280} />
+              <GraphSvg topology={live.graph} live stateByNode={live.stateByNode} handoffs={live.handoffs} supervisorId={live.supervisorId} onLiveNode={(hit) => {
+                if (hit.kind === "worker") onSelectWorker?.(hit.worker);
+                else if (hit.kind === "supervisor") onSelectSupervisor?.();
+                else if (hit.kind === "blackboard") onOpenBlackboard?.();
+                else if (hit.kind === "group") {
+                  if (hit.workers.length === 1) onSelectWorker?.(hit.workers[0]);
+                  else onSelectGroup?.({ label: hit.node.label || "Workers", workers: hit.workers });
+                }
+              }} W={1200} H={(live.graph.nodes || []).length > 9 ? 340 : 280} />
             </div>
           )}
           <div className="tx-legend">
@@ -523,7 +540,7 @@ export function MissionTopologyMap({ mission, state, onSelectWorker }) {
             <span><i className="tx-key tx-key-handoff" />Handoff{live.handoffs.length ? " (" + live.handoffs.reduce((n, h) => n + h.count, 0) + ")" : ""}</span>
             {live.internalHandoffs > 0 && <span>{plural(live.internalHandoffs, "handoff")} within a worker group</span>}
             {fallbackOmitted > 0 && <span>Showing latest 8 of {workers.length} workers</span>}
-            <span className="tx-legend-hint">Select a node to open its worker</span>
+            <span className="tx-legend-hint">Click a node: supervisor details, worker output, or Blackboard</span>
           </div>
         </>
       )}

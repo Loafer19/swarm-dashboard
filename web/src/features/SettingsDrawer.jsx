@@ -27,6 +27,84 @@ const ALERTS = [
   { id: "eveningDigest", label: "Evening digest (21:00)" },
 ];
 
+function readLocalBudget() {
+  try {
+    const saved = localStorage.getItem("swarm.budgetUsd");
+    if (saved != null && saved !== "") return saved;
+  } catch {}
+  return null;
+}
+
+// Company-wide daily budget (moved here from the lonely Analytics > Budgets sub-tab).
+function BudgetsSection({ sectionRef, onOpenAgents, onClose }) {
+  const [budgetText, setBudgetText] = useState("");
+  const [todayCents, setTodayCents] = useState(null);
+  const [err, setErr] = useState("");
+  const [saved, setSaved] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/budgets").then(async (d) => {
+      if (cancelled) return;
+      const company = d.company || {};
+      const local = readLocalBudget();
+      if (!company.stored && local != null && Number.isFinite(Number(local))) {
+        try {
+          await api("/api/budgets/company", { method: "PUT", body: JSON.stringify({ dailyUsd: Number(local) }) });
+          if (!cancelled) setBudgetText(String(Number(local)));
+        } catch {}
+      } else {
+        const v = company.stored ? company.dailyUsd : company.effectiveUsd;
+        setBudgetText(v != null ? String(v) : "");
+      }
+      try { localStorage.removeItem("swarm.budgetUsd"); } catch {}
+    }).catch((e) => setErr(e.message || "Could not load budgets"));
+    api("/api/state").then((st) => { if (!cancelled) setTodayCents(Number(st?.analytics?.todayCostCents || 0)); }).catch(() => {});
+    return () => { cancelled = true; clearTimeout(timer.current); };
+  }, []);
+  const budgetUsd = budgetText === "" ? null : Number(budgetText);
+  const valid = budgetUsd != null && Number.isFinite(budgetUsd) && budgetUsd > 0;
+  const pct = valid && todayCents != null ? (todayCents / (budgetUsd * 100)) * 100 : 0;
+  const onBudget = (v) => {
+    setBudgetText(v);
+    setErr("");
+    setSaved(false);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(async () => {
+      if (v !== "" && (!Number.isFinite(Number(v)) || Number(v) < 0)) { setErr("Enter a positive amount"); return; }
+      try {
+        await api("/api/budgets/company", { method: "PUT", body: JSON.stringify({ dailyUsd: v === "" ? null : Number(v) }) });
+        setSaved(true);
+      } catch (e) { setErr(e.message); }
+    }, 600);
+  };
+  return (
+    <section ref={sectionRef} id="settings-budgets" aria-labelledby="settings-budgets-title" className="glass p-3 space-y-2" data-settings-budgets="1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div id="settings-budgets-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Budgets</div>
+        {onOpenAgents && (
+          <Button variant="secondary" size="sm" onClick={() => { onClose?.(); onOpenAgents(); }}>
+            <Bot size={12} /> Per-agent caps in Machines › Agents <ArrowRight size={11} />
+          </Button>
+        )}
+      </div>
+      <p className="text-[11px] text-white/45">Company-wide daily spend cap. Per-agent caps live on each agent card in Machines › Agents.</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="w-[200px]">
+          <div className="mono text-[10px] text-white/50 mb-1">Daily budget (USD)</div>
+          <Input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder="unset" aria-label="Global daily budget USD" className="mono" />
+        </label>
+        <div className="mono text-xs text-white/70 pb-1.5">
+          {todayCents != null && <>Today: <strong>${(todayCents / 100).toFixed(2)}</strong></>}
+          {valid ? (" / $" + Number(budgetUsd).toFixed(2) + " (" + pct.toFixed(0) + "%)") : " · no global cap"}
+          {saved && <span className="text-emerald-300 ml-2">saved</span>}
+        </div>
+      </div>
+      {err && <div className="mono text-[11px] text-red-300">{err}</div>}
+    </section>
+  );
+}
+
 export default function SettingsDrawer({
   onClose,
   container,
@@ -37,12 +115,13 @@ export default function SettingsDrawer({
   notifyErr = "",
   onToggleNotify,
   onOpenAgents,
-  onOpenBudgets,
 }) {
   const pluginsRef = useRef(null);
+  const budgetsRef = useRef(null);
   const [pluginErr, setPluginErr] = useState("");
   useEffect(() => {
     if (focus === "plugins") setTimeout(() => pluginsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
+    if (focus === "budgets") setTimeout(() => budgetsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
   }, [focus]);
 
   const onPlugin = async (id, on) => {
@@ -140,20 +219,17 @@ export default function SettingsDrawer({
   return (
     <DrawerShell open onClose={onClose} icon={<Settings size={16} strokeWidth={1.75} />} title="Settings" subtitle="Dashboard, alerts & integrations" label="Settings" size="md" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }}>
       <div className="space-y-4">
+        <BudgetsSection sectionRef={budgetsRef} onOpenAgents={onOpenAgents} onClose={onClose} />
+
         <section className="glass p-3 space-y-2" aria-label="Moved settings">
-          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agents &amp; Spend Caps Moved</div>
+          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agent Profiles Moved</div>
           <p className="text-[11px] text-white/50 leading-relaxed">
-            Local CLI agent profiles and per-agent spend caps now live in <strong>Machines › Agents</strong>. Global daily budget lives in <strong>Analytics › Budgets</strong>.
+            Local CLI agent profiles and per-agent spend caps live in <strong>Machines › Agents</strong>.
           </p>
           <div className="flex flex-wrap gap-2 pt-0.5">
             {onOpenAgents && (
               <Button variant="secondary" size="sm" onClick={() => { onClose?.(); onOpenAgents(); }}>
                 <Bot size={12} /> Machines › Agents <ArrowRight size={11} />
-              </Button>
-            )}
-            {onOpenBudgets && (
-              <Button variant="secondary" size="sm" onClick={() => { onClose?.(); onOpenBudgets(); }}>
-                <ChartColumn size={12} /> Analytics › Budgets <ArrowRight size={11} />
               </Button>
             )}
           </div>

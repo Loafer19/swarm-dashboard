@@ -678,6 +678,9 @@ function decorateMission(m) {
     elapsedSec,
     error: m.error || null,
     summary: m.summary || "",
+    result: (() => { const r = missionResultOf(m); return r ? r.text : null; })(),
+    resultSource: (() => { const r = missionResultOf(m); return r ? r.source : null; })(),
+    resultExcerpt: (() => { const r = missionResultOf(m); return r ? resultExcerpt(r.text) : ""; })(),
     workers,
     decisions: (m.decisions || []).slice(-60).map((d) => (d && typeof d.summary === "string" ? { ...d, summary: cleanSummary(d.summary) || d.summary } : d)),
     escalation: m.escalation || null,
@@ -692,6 +695,67 @@ function decorateMission(m) {
     cycleMetrics: Array.isArray(m.cycleMetrics) ? m.cycleMetrics.slice(-60) : [],
     mailbox: Array.isArray(m.mailbox) ? m.mailbox.slice(-80) : [],
   };
+}
+
+// ---------- Mission result ----------
+// The supervisor's final report lives in the complete action ({ type: "complete", result }).
+// lastSupervisorOutput keeps only the last 4000 chars, so the JSON may be cut at the front;
+// fall back to a string scan for "result" after the complete action.
+function decodeJsonString(s) {
+  try { return JSON.parse('"' + s + '"'); } catch { return String(s).replace(/\\n/g, "\n"); }
+}
+
+function completeResultFromOutput(text) {
+  const raw = String(text || "");
+  if (!raw.trim()) return null;
+  const decision = parseJsonDecision(raw);
+  if (decision) {
+    const acts = Array.isArray(decision.actions) ? decision.actions : [];
+    for (let i = acts.length - 1; i >= 0; i--) {
+      const a = acts[i];
+      if (!a || a.type !== "complete") continue;
+      for (const k of ["result", "report", "output", "finalReport"]) {
+        if (typeof a[k] === "string" && a[k].trim()) return a[k].trim();
+      }
+    }
+  }
+  const idx = raw.search(/"type"\s*:\s*"complete"/);
+  const scope = idx >= 0 ? raw.slice(idx) : raw;
+  const m = scope.match(/"result"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  if (m && (idx >= 0 || /"actions"/.test(raw))) {
+    const v = decodeJsonString(m[1]).trim();
+    if (v) return v;
+  }
+  return null;
+}
+
+const FINISHED_MISSION = new Set(["done", "failed", "stopped", "cancelled", "budget_stopped", "error"]);
+
+// Returns { text, source } where source is stored | supervisor | summary | error | output.
+function missionResultOf(m) {
+  if (typeof m.result === "string" && m.result.trim()) return { text: m.result.trim(), source: "stored" };
+  if (!FINISHED_MISSION.has(m.status)) return null;
+  const fromOut = completeResultFromOutput(m.lastSupervisorOutput);
+  if (fromOut) return { text: fromOut, source: "supervisor" };
+  const summary = String(m.summary || "").trim();
+  if (summary && !/^[{`]/.test(summary)) return { text: summary, source: "summary" };
+  if (m.error) return { text: String(m.error), source: "error" };
+  const out = String(m.lastSupervisorOutput || "").trim();
+  if (out && !parseJsonDecision(out) && !/^[{`]/.test(out)) return { text: out, source: "output" };
+  if (summary) return { text: summary, source: "summary" };
+  return null;
+}
+
+function resultExcerpt(text, max = 180) {
+  const plain = String(text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*\|?[\s:|-]*-{2,}[\s:|-]*\|?\s*$/gm, " ")
+    .replace(/\|/g, " ")
+    .replace(/[#>*_`|]+/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > max ? plain.slice(0, max - 1) + "…" : plain;
 }
 
 // ---------- Supervisor context helpers ----------
@@ -1627,6 +1691,13 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     m.finishedAt = nowIso();
     if (error) m.error = String(error).slice(0, 500);
     if (summary) m.summary = String(summary).slice(0, 600);
+    // Persist the final report once, so later truncation of lastSupervisorOutput cannot lose it.
+    if (!m.result) {
+      const derived = completeResultFromOutput(m.lastSupervisorOutput);
+      if (derived) m.result = derived.slice(0, 40000);
+      else if (m._pendingCompleteResult) m.result = String(m._pendingCompleteResult).slice(0, 40000);
+    }
+    m._pendingCompleteResult = null;
     if (status !== "waiting_human" && m.escalation && !m.escalation.resolvedAt) {
       m.escalation.resolvedAt = nowIso();
       m.escalation.decision = status;
@@ -2046,6 +2117,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             }
           }
         }
+        if (typeof act.result === "string" && act.result.trim()) m._pendingCompleteResult = act.result.trim().slice(0, 40000);
         if (policyOf(m) === "co_pilot" && !m._humanApproved) {
           m._pendingCompleteSummary = String(act.summary || decision.summary || "Mission goal achieved").slice(0, 500);
           escalateToHuman(m, "Supervisor proposes completion: " + m._pendingCompleteSummary.slice(0, 200) + " — approve to finalize?", "Co-pilot policy: human gate before completion");
@@ -2056,6 +2128,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           summary: String(act.summary || decision.summary || "Mission goal achieved"),
           reason: act.reason || "All workers and checks passed",
         });
+        if (typeof act.result === "string" && act.result.trim()) m.result = act.result.trim().slice(0, 40000);
         finishMission(m, "done", { summary: act.summary || decision.summary || "Completed by supervisor." });
         return;
       }
