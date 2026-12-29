@@ -54,6 +54,18 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
   const focusRun = selected.kind === "run" ? state.runs.find((r) => r.id === selected.id) : null;
   const agent = selected.kind === "agent" ? state.agents.find((a) => a.id === selected.id) : null;
   const issue = selected.kind === "issue" ? state.issues.find((i) => i.id === selected.id) : focusRun?.issueId ? state.issues.find((i) => i.id === focusRun.issueId) : null;
+  // The slim snapshot omits issue descriptions; load the full issue on demand.
+  const [issueDetail, setIssueDetail] = useState(null);
+  const detailIssueId = issue?.id || null;
+  const needsDescription = Boolean(issue && issue.description == null && issue.hasDescription);
+  useEffect(() => {
+    setIssueDetail(null);
+    if (!detailIssueId || !needsDescription) return undefined;
+    let cancelled = false;
+    api("/api/issues/" + encodeURIComponent(detailIssueId)).then((row) => { if (!cancelled && row && row.id === detailIssueId) setIssueDetail(row); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [detailIssueId, needsDescription]);
+  const issueDescription = issue?.description ?? (issueDetail && issueDetail.id === detailIssueId ? issueDetail.description : null);
 
   const issueId = selected.kind === "run" ? null : (issue?.id || agent?.currentIssue?.id || null);
   useEffect(() => {
@@ -253,7 +265,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
             <div>
               <div className="mono text-accent text-xs">{issue.identifier} · {issue.priority}</div>
               <div className="text-lg font-semibold leading-snug break-words" title={issue.title}>{issue.title}</div>
-              {issue.description && <div className="text-sm text-white/65 mt-1 whitespace-pre-wrap">{issue.description}</div>}
+              {issueDescription && <div className="text-sm text-white/65 mt-1 whitespace-pre-wrap">{issueDescription}</div>}
               <div className="flex items-center gap-2 mt-1"><StatusPill status={issue.status} />{assignee && <button className="mono text-[11px] text-white/50 hover:text-accent inline-flex items-center gap-1" onClick={() => setSelected({ kind: "agent", id: assignee.id })}><ArrowRight size={14} strokeWidth={1.75} /> {assignee.name}</button>}</div>
             </div>
             <div className="flex flex-wrap gap-1.5">

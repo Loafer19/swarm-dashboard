@@ -422,7 +422,7 @@ export default function App() {
       }
       if (e.key === "r" && !e.shiftKey) {
         e.preventDefault();
-        api("/api/state").then((next) => { setState(next); pushToast({ ok: true, text: "Refreshed" }); }).catch(() => {});
+        api("/api/state?slim=1").then((next) => { setState(next); pushToast({ ok: true, text: "Refreshed" }); }).catch(() => {});
       }
     };
     window.addEventListener("keydown", onKey);
@@ -445,6 +445,7 @@ export default function App() {
     if (!session?.authed) return;
     let closed = false;
     let retry = 0;
+    let gotState = false;
     const connect = () => {
       if (closed) return;
       const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -463,7 +464,7 @@ export default function App() {
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data);
         noteWsMessage(m);
-        if (m.type === "state") setState(m.state);
+        if (m.type === "state") { gotState = true; setState(m.state); }
         emitWsMessage(m);
         if (m.type === "logs") setLogs((prev) => {
           const seen = new Set(prev.map((l) => l.runId + ":" + l.seq));
@@ -481,10 +482,15 @@ export default function App() {
       ws.onerror = () => ws.close();
     };
     connect();
-    api("/api/state").then(setState).catch(() => {});
-    loadLogs();
-    const poll = setInterval(() => { if (wsRef.current?.readyState !== 1) api("/api/state").then(setState).catch(() => {}); }, 5000);
-    return () => { closed = true; clearInterval(poll); wsRef.current?.close(); };
+    // The socket sends the slim snapshot right after sync_hello. Fetch it over HTTP
+    // only if that has not arrived shortly (socket blocked or slow), so the 2+ MB
+    // state is not downloaded twice on every page load.
+    const initial = setTimeout(() => {
+      if (!closed && !gotState) api("/api/state?slim=1").then((s) => { if (!closed && !gotState) setState(s); }).catch(() => {});
+    }, 1500);
+    void initial;
+    const poll = setInterval(() => { if (wsRef.current?.readyState !== 1) api("/api/state?slim=1").then(setState).catch(() => {}); }, 5000);
+    return () => { closed = true; clearTimeout(initial); clearInterval(poll); wsRef.current?.close(); };
   }, [session?.authed, loadLogs]);
 
   useEffect(() => {
@@ -956,7 +962,7 @@ export default function App() {
           : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} filter={inboxFilter} onFilterChange={setInboxFilter} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
-        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
+        {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} todayCents={todayCents} />}
       </main>
       <nav className="mobile-bottom-nav sm:hidden" aria-label="Mobile navigation" data-mobile-nav="1">
         {modes.map((m) => {
