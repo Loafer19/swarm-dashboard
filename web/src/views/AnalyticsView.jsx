@@ -391,7 +391,7 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Global Daily Budget</div>
-              <p className="text-xs text-white/45 mt-0.5">Company-wide daily spend cap. Per-agent caps live on each agent card in Nodes › Agents.</p>
+              <p className="text-xs text-white/45 mt-0.5">Company-wide daily spend cap. Per-agent caps live on each agent card in Machines › Agents.</p>
             </div>
             {onOpenAgents && (
               <Button variant="secondary" size="sm" onClick={onOpenAgents}>
@@ -451,7 +451,7 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
           </div>
           {onOpenAgents && (
             <Button variant="ghost" size="sm" onClick={onOpenAgents} data-action="edit-caps-agents">
-              Configure in Nodes › Agents <ArrowRight size={12} strokeWidth={1.75} />
+              Configure in Machines › Agents <ArrowRight size={12} strokeWidth={1.75} />
             </Button>
           )}
         </div>

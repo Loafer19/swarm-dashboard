@@ -1,5 +1,5 @@
 // Telegram control panel rebuilt around Projects.
-// Main menu: Projects · Missions · Nodes · Approvals · Spend.
+// Main menu: Projects · Missions · Machines · Approvals · Spend.
 // Pure-ish: all data comes through injected deps, all Telegram I/O through injected helpers,
 // so handlers can be simulated without touching the real Bot API.
 import { readJson, writeJson } from "../store/data-dir.js";
@@ -231,14 +231,14 @@ export function createProjectsPanel(deps) {
       "<b>Swarm control panel</b>",
       "📁 Projects <b>" + ps.length + "</b>" + (envBits.length ? " · " + envBits.join(" · ") : ""),
       "🧠 Missions <b>" + active.length + "</b> active" + (waiting.length ? " · 🟡 " + waiting.length + " waiting" : ""),
-      "🖥 Nodes <b>" + online + "/" + ns.length + "</b> online",
+      "🖥 Machines <b>" + online + "/" + ns.length + "</b> online",
       "✅ Approvals <b>" + approvals + "</b> pending",
       "💰 Spend today <b>" + usd((state.analytics?.todayCostCents || 0) / 100) + "</b>",
       "<i>Updated " + kyivTime() + "</i>",
     ];
     const rows = [
       [btn("📁 Projects", "cp:projects"), btn("🧠 Missions", "cp:missions")],
-      [btn("🖥 Nodes", "cp:nodes"), btn("✅ Approvals" + (approvals ? " (" + approvals + ")" : ""), "cp:approvals")],
+      [btn("🖥 Machines", "cp:nodes"), btn("✅ Approvals" + (approvals ? " (" + approvals + ")" : ""), "cp:approvals")],
       [btn("💰 Spend", "cp:spend"), btn("↻ Refresh", "cp:menu")],
       [btn("Agents", "nav:agents"), btn("Playbooks", "nav:playbooks"), btn("🔔 Notify", "cp:notify")],
     ];
@@ -488,9 +488,9 @@ export function createProjectsPanel(deps) {
   // ---------- Nodes ----------
   function nodesPanel() {
     const ns = listNodes();
-    if (!ns.length) return { text: "<b>🖥 Nodes</b>\nNo nodes.", rows: [menuRow()] };
+    if (!ns.length) return { text: "<b>🖥 Machines</b>\nNo machines.", rows: [menuRow()] };
     const online = ns.filter((n) => n.status === "online").length;
-    const lines = ["<b>🖥 Nodes</b> · " + online + "/" + ns.length + " online"];
+    const lines = ["<b>🖥 Machines</b> · " + online + "/" + ns.length + " online"];
     const rows = [];
     for (const n of ns.slice(0, PAGE)) {
       const on = n.status === "online";
@@ -559,7 +559,7 @@ export function createProjectsPanel(deps) {
       if (arg && STATUS_FILTERS.some(([k]) => k === arg.toLowerCase())) f.status = arg.toLowerCase();
       return missionsList(chatId);
     }
-    if (cmd === "nodes") return nodesPanel();
+    if (cmd === "nodes" || cmd === "machines") return nodesPanel();
     if (cmd === "spend") return spendPanel();
     if (cmd === "approvals") return approvalsPanel();
     if (cmd === "cancel") {
@@ -600,7 +600,7 @@ export function createProjectsPanel(deps) {
         return { panel: missionsList(chatId), note: "Filter" };
       }
       if (op === "msn") return { panel: missionCard(deref(a1)), note: "Mission" };
-      if (op === "nodes") return { panel: nodesPanel(), note: "Nodes" };
+      if (op === "nodes") return { panel: nodesPanel(), note: "Machines" };
       if (op === "approvals") return { panel: approvalsPanel(), note: "Approvals" };
       if (op === "src") {
         // cp:src:<sourceId>:<action>:<itemRef> — generic action on an extra approval source

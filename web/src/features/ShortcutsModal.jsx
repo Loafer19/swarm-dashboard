@@ -12,7 +12,7 @@ const BASE_SHORTCUTS = [
 
 export default function ShortcutsModal({ onClose, modes = [] }) {
   const labels = modes.map((m) => m.label).filter(Boolean);
-  const order = labels.length ? labels.join(", ") : "Workspace, Missions, Playbooks, Nodes, Analytics";
+  const order = labels.length ? labels.join(", ") : "Projects, Missions, Memory, Playbooks, Machines, Analytics";
   const shortcuts = [
     { keys: ["1", "–", String(Math.max(labels.length, 1))], desc: "Switch top-level views (" + order + ")" },
     ...BASE_SHORTCUTS,

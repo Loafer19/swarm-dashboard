@@ -417,7 +417,7 @@ export default function NodesPanel({ state }) {
         setError("");
       } catch (err) {
         if (!alive || id !== seq) return;
-        setError(err?.message || "Could not load nodes");
+        setError(err?.message || "Could not load machines");
       } finally {
         if (alive && id === seq) setLoaded(true);
       }
@@ -521,9 +521,9 @@ export default function NodesPanel({ state }) {
       <div className="pb-view-inner">
         <div className="pb-top">
           <div className="min-w-0">
-            <h2 className="pb-h2"><Server size={16} strokeWidth={1.75} /> Nodes</h2>
+            <h2 className="pb-h2"><Server size={16} strokeWidth={1.75} /> Machines</h2>
             <p className="nodes-lead">
-              Hub and remote worker nodes
+              Hub and remote worker machines
               {loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : ""}
             </p>
           </div>
@@ -535,7 +535,7 @@ export default function NodesPanel({ state }) {
             data-action="toggle-connect-node"
           >
             <Plus size={14} strokeWidth={1.75} />
-            Connect node
+            Connect machine
             {connectOpen ? <ChevronUp size={14} strokeWidth={1.75} /> : <ChevronDown size={14} strokeWidth={1.75} />}
           </Button>
         </div>
@@ -551,19 +551,19 @@ export default function NodesPanel({ state }) {
           <Panel className="pb-empty nodes-empty" role="status" aria-live="polite" data-nodes-loading="1">
             <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin" />
             <div>
-              <div className="font-semibold">Loading nodes</div>
-              <div className="nodes-muted">Checking the hub for worker nodes.</div>
+              <div className="font-semibold">Loading machines</div>
+              <div className="nodes-muted">Checking the hub for connected machines.</div>
             </div>
           </Panel>
         ) : visible.length === 0 ? (
           <Panel className="pb-empty nodes-empty" data-nodes-empty="1">
             <Server size={16} strokeWidth={1.75} />
             <div>
-              <div className="font-semibold">{error ? "Could not load nodes" : "No worker nodes yet"}</div>
+              <div className="font-semibold">{error ? "Could not load nodes" : "No machines yet"}</div>
               <p className="nodes-muted">
                 {error
                   ? error
-                  : "The hub's built-in Local node appears here when the control plane responds. Click Connect node to add an Omarchy or Linux node."}
+                  : "The hub's built-in Local machine appears here when the control plane responds. Click Connect machine to add an Omarchy or Linux machine."}
               </p>
             </div>
           </Panel>

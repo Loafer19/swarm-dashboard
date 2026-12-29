@@ -340,7 +340,7 @@ function NewMissionModal({
     maxWorkers + "w",
     maxCycles + "c",
     "$" + (Number(budgetCapUsd) || 15),
-    targetNode && targetNode !== "auto" ? targetNode : "Auto node",
+    targetNode && targetNode !== "auto" ? targetNode : "Auto machine",
   ].join(" · ");
 
   return (
@@ -470,8 +470,8 @@ function NewMissionModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="pb-field" data-field="target-node">
-                    <span>Target Node</span>
-                    <Select ariaLabel="Target Node" value={targetNode} onValueChange={setTargetNode} options={nodeOptions} />
+                    <span>Target Machine</span>
+                    <Select ariaLabel="Target Machine" value={targetNode} onValueChange={setTargetNode} options={nodeOptions} />
                   </label>
                   <label className="pb-field">
                     <span>Supervisor Agent</span>
@@ -486,7 +486,7 @@ function NewMissionModal({
                       ariaLabel="Autonomy Policy"
                       value={autonomyPolicy}
                       onValueChange={setAutonomyPolicy}
-                      options={AUTONOMY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                      options={AUTONOMY_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
                     />
                   </label>
                   <label className="pb-field">
