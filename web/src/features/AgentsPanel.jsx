@@ -189,6 +189,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
 
   return (
     <DrawerShell
+      size="lg"
       open
       onClose={onClose}
       icon={<Bot size={16} strokeWidth={1.75} />}
@@ -298,7 +299,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
                     <span className="block text-[10px] text-white/35 mt-1">Placeholders: {"{{prompt}}"} {"{{cwd}}"} {"{{model}}"}</span>
                   </label>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-2.5">
                   <label className="block text-xs text-white/60">Repo path
                     <Input value={form.repoPath} onChange={setField("repoPath")} placeholder="/data/repos/project" className="mt-1 mono" />
                   </label>

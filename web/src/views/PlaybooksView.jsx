@@ -4,10 +4,11 @@ import {
 } from "lucide-react";
 import { api, clearFinishedPlaybookRuns, deletePlaybookRun, listProjects, listTopologies } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
+import PlaybookEditor from "./PlaybookEditor.jsx";
 import { MissionModeHint } from "../features/TopologyExplain.jsx";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 
@@ -366,31 +367,6 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
   );
 }
 
-function newStep(label = "", dependsOn = [], type = "task") {
-  return {
-    id: "step_" + Math.random().toString(36).slice(2, 9),
-    type,
-    label,
-    agentId: "",
-    promptTemplate: label ? "{{task}}" : "{{task}}\n\nUpstream:\n{{upstream_outputs}}",
-    requireApproval: type === "gate",
-    gate: type === "gate",
-    gateConfig: type === "gate" ? { kind: "human", show: [], prompt: "" } : null,
-    mission: type === "mission" ? { topologyId: "", goalTemplate: "{{task}}", autonomyPolicy: "full_auto", budgetCapUsd: "", maxCycles: 6, maxWorkers: 4, requireIntegrationGate: false } : null,
-    inputs: [],
-    estimatedSec: type === "gate" ? 30 : 120,
-    dependsOn,
-    fanout: null,
-  };
-}
-
-function blankPlaybook() {
-  const first = { ...newStep("Planner"), promptTemplate: "{{task}}", dependsOn: [] };
-  const second = newStep("Coder", [first.id]);
-  return { name: "", description: "", projectId: "", budgetCapUsd: 10, approveBeforePush: true, steps: [first, second] };
-}
-
-// ---------------- Recipe card ----------------
 function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
   return (
     <Panel className="pb-card" data-playbook={pb.id}>
@@ -496,340 +472,6 @@ function LaunchModal({ pb, projects = [], onClose, onStart }) {
   );
 }
 
-// ---------------- Editor drawer ----------------
-function EditorDrawer({ initial, agents, projects = [], topologies = [], container, onClose, onSaved }) {
-  const editing = Boolean(initial?.id);
-  const [form, setForm] = useState(() => initial ? {
-    ...initial,
-    projectId: initial.projectId || "",
-    steps: initial.steps.map((s, i) => ({
-      ...s,
-      id: s.id || ("step-" + (i + 1)),
-      type: s.type || "task",
-      agentId: s.agentId || "",
-      mission: s.type === "mission" ? {
-        topologyId: s.mission?.topologyId || "",
-        goalTemplate: s.mission?.goalTemplate || s.promptTemplate || "{{task}}",
-        autonomyPolicy: s.mission?.autonomyPolicy || "full_auto",
-        budgetCapUsd: s.mission?.budgetCapUsd ?? "",
-        maxCycles: s.mission?.maxCycles ?? 6,
-        maxWorkers: s.mission?.maxWorkers ?? 4,
-        requireIntegrationGate: Boolean(s.mission?.requireIntegrationGate),
-      } : null,
-      gateConfig: s.type === "gate" ? {
-        kind: "human",
-        show: Array.isArray(s.gateConfig?.show) ? s.gateConfig.show : [],
-        prompt: s.gateConfig?.prompt || "",
-      } : null,
-      inputs: Array.isArray(s.inputs) ? s.inputs : [],
-      dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : (i === 0 ? [] : [initial.steps[i - 1].id]),
-      fanout: s.fanout?.enabled ? { enabled: true, maxWorkers: s.fanout.maxWorkers || 6, defaultAgentId: s.fanout.defaultAgentId || "" } : null,
-      requireApproval: Boolean(s.requireApproval || s.gate),
-      gate: Boolean(s.requireApproval || s.gate),
-    })),
-  } : blankPlaybook());
-  const topologyOptions = [
-    { value: "", label: "Project default topology" },
-    ...topologies.map((t) => ({ value: t.id, label: t.name })),
-  ];
-  const [busy, setBusy] = useState(false);
-  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  const setStep = (i, patch) => setForm((f) => ({ ...f, steps: f.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) }));
-  const move = (i, dir) => setForm((f) => {
-    const j = i + dir;
-    if (j < 0 || j >= f.steps.length) return f;
-    const steps = [...f.steps];
-    [steps[i], steps[j]] = [steps[j], steps[i]];
-    return { ...f, steps };
-  });
-  const removeStep = (i) => setForm((f) => {
-    const id = f.steps[i].id;
-    const steps = f.steps.filter((_, j) => j !== i).map((s) => ({ ...s, dependsOn: (s.dependsOn || []).filter((d) => d !== id) }));
-    return { ...f, steps };
-  });
-  const toggleDep = (i, depId) => setForm((f) => ({
-    ...f,
-    steps: f.steps.map((s, j) => {
-      if (j !== i) return s;
-      const cur = new Set(s.dependsOn || []);
-      if (cur.has(depId)) cur.delete(depId); else cur.add(depId);
-      return { ...s, dependsOn: [...cur] };
-    }),
-  }));
-  const addStep = () => setForm((f) => {
-    const prev = f.steps[f.steps.length - 1];
-    return { ...f, steps: [...f.steps, newStep("", prev ? [prev.id] : [])] };
-  });
-  const agentOptions = [{ value: "", label: "Auto-match by role" }, ...agents.map((a) => ({ value: a.id, label: a.name + (a.role ? " · " + a.role : "") }))];
-
-  const save = async () => {
-    if (!form.name.trim()) { pushToast({ ok: false, text: "Name is required" }); return; }
-    if (!form.steps.length || form.steps.some((s) => !s.label.trim())) { pushToast({ ok: false, text: "Every step needs a label" }); return; }
-    setBusy(true);
-    const body = {
-      name: form.name.trim(),
-      description: form.description || "",
-      projectId: form.projectId || null,
-      budgetCapUsd: Number(form.budgetCapUsd) || 0,
-      approveBeforePush: Boolean(form.approveBeforePush),
-      steps: form.steps.map((s) => {
-        const type = s.type || "task";
-        return {
-          id: s.id,
-          type,
-          label: s.label.trim(),
-          agentId: type === "task" ? (s.agentId || null) : null,
-          promptTemplate: type === "mission" ? (s.mission?.goalTemplate || s.promptTemplate || "{{task}}") : (s.promptTemplate || "{{task}}"),
-          requireApproval: type === "gate" ? true : Boolean(s.requireApproval || s.gate),
-          gate: type === "gate" ? true : Boolean(s.requireApproval || s.gate),
-          gateConfig: type === "gate" ? { kind: "human", show: s.gateConfig?.show || [], prompt: s.gateConfig?.prompt || "" } : null,
-          mission: type === "mission" ? {
-            topologyId: s.mission?.topologyId || null,
-            goalTemplate: s.mission?.goalTemplate || "{{task}}",
-            autonomyPolicy: s.mission?.autonomyPolicy || "full_auto",
-            budgetCapUsd: s.mission?.budgetCapUsd !== "" && s.mission?.budgetCapUsd != null ? Number(s.mission.budgetCapUsd) : null,
-            maxCycles: Number(s.mission?.maxCycles) || 6,
-            maxWorkers: Number(s.mission?.maxWorkers) || 4,
-            requireIntegrationGate: Boolean(s.mission?.requireIntegrationGate),
-          } : null,
-          inputs: type === "mission" ? (Array.isArray(s.inputs) ? s.inputs : []) : [],
-          estimatedSec: Number(s.estimatedSec) || (type === "gate" ? 30 : 120),
-          dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
-          fanout: type === "task" && s.fanout?.enabled ? {
-            enabled: true,
-            maxWorkers: Math.min(8, Math.max(1, Number(s.fanout.maxWorkers) || 6)),
-            defaultAgentId: s.fanout.defaultAgentId || null,
-          } : null,
-        };
-      }),
-    };
-    try {
-      const res = editing
-        ? await api("/api/playbooks/" + initial.id, { method: "PUT", body: JSON.stringify(body) })
-        : await api("/api/playbooks", { method: "POST", body: JSON.stringify(body) });
-      pushToast({ ok: true, text: (editing ? "Saved " : "Created ") + res.playbook.name });
-      onSaved(res.playbook);
-    } catch (e) { pushToast({ ok: false, text: e.message }); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <Drawer
-      open
-      onOpenChange={(o) => { if (!o) onClose(); }}
-      title={editing ? "Edit playbook" : "New playbook"}
-      label={editing ? "Edit playbook" : "New playbook"}
-      container={container}
-      footer={(
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={save} disabled={busy} data-action="save-playbook"><Check size={14} strokeWidth={1.75} /> {editing ? "Save changes" : "Create playbook"}</Button>
-        </div>
-      )}
-    >
-      <div className="pb-editor space-y-4">
-        {initial?.builtin && <div className="pb-note mono">Built-in preset. Edits are saved in place; use Duplicate to keep the original.</div>}
-        <label className="pb-field">
-          <span>Name</span>
-          <Input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Release checklist" data-field="name" />
-        </label>
-        <label className="pb-field">
-          <span>Description</span>
-          <Textarea rows={2} value={form.description} onChange={(e) => set({ description: e.target.value })} placeholder="What this playbook does" data-field="description" />
-        </label>
-        <div className="pb-editor-grid">
-          <label className="pb-field">
-            <span>Project</span>
-            <Select
-              ariaLabel="Playbook project"
-              value={form.projectId || "__none__"}
-              onValueChange={(v) => set({ projectId: v === "__none__" ? "" : v })}
-              options={[{ value: "__none__", label: "None / choose on run" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
-            />
-          </label>
-          <label className="pb-field">
-            <span>Budget cap ($)</span>
-            <Input type="number" min="0" step="0.5" value={form.budgetCapUsd} onChange={(e) => set({ budgetCapUsd: e.target.value })} className="mono" data-field="budget" />
-          </label>
-        </div>
-        <div className="pb-field pb-toggle-field">
-          <Toggle id="pb-approve-push" checked={form.approveBeforePush} onCheckedChange={(v) => set({ approveBeforePush: v })} label="Approve before push (legacy sink gate)" />
-        </div>
-
-        <div>
-          <div className="mono text-[10px] tracking-[0.2em] text-white/60 mb-2">DAG PREVIEW</div>
-          <DagGraph steps={form.steps} variant="mini" />
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between mb-2 gap-2">
-            <div className="mono text-[10px] tracking-[0.2em] text-white/60">STEPS · {form.steps.length}</div>
-            <Button variant="secondary" onClick={addStep} data-action="add-step"><Plus size={13} strokeWidth={1.75} /> Add step</Button>
-          </div>
-          <div className="space-y-2">
-            {form.steps.map((s, i) => {
-              const earlier = form.steps.slice(0, i);
-              const selected = new Set(s.dependsOn || []);
-              return (
-              <div key={s.id || i} className="pb-step-edit" data-step-edit={i}>
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="pb-step-num mono">{i + 1}</span>
-                  <Input value={s.label} onChange={(e) => setStep(i, { label: e.target.value })} placeholder="Step label, e.g. Reviewer" className="flex-1" data-field="step-label" />
-                  <Button variant="ghost" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move step up"><ArrowUp size={13} strokeWidth={1.75} /></Button>
-                  <Button variant="ghost" onClick={() => move(i, 1)} disabled={i === form.steps.length - 1} aria-label="Move step down"><ArrowDown size={13} strokeWidth={1.75} /></Button>
-                  <Button variant="ghost" onClick={() => removeStep(i)} disabled={form.steps.length <= 1} aria-label="Remove step"><Trash2 size={13} strokeWidth={1.75} /></Button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
-                  <label className="pb-field">
-                    <span>Step type</span>
-                    <Select
-                      ariaLabel="Step type"
-                      value={s.type || "task"}
-                      onValueChange={(v) => setStep(i, {
-                        type: v,
-                        gate: v === "gate" ? true : s.gate,
-                        requireApproval: v === "gate" ? true : s.requireApproval,
-                        mission: v === "mission" ? (s.mission || { topologyId: "", goalTemplate: s.promptTemplate || "{{task}}", autonomyPolicy: "full_auto", budgetCapUsd: "", maxCycles: 6, maxWorkers: 4, requireIntegrationGate: false }) : s.mission,
-                        gateConfig: v === "gate" ? (s.gateConfig || { kind: "human", show: [], prompt: "" }) : s.gateConfig,
-                      })}
-                      options={[
-                        { value: "task", label: "Task (single agent)" },
-                        { value: "mission", label: "Mission (topology)" },
-                        { value: "gate", label: "Human Gate" },
-                      ]}
-                    />
-                  </label>
-                  {(s.type || "task") === "task" && (
-                    <label className="pb-field">
-                      <span>Agent</span>
-                      <Select ariaLabel="Agent" value={s.agentId || ""} onValueChange={(v) => setStep(i, { agentId: v })} options={agentOptions} />
-                    </label>
-                  )}
-                  {s.type === "mission" && (
-                    <label className="pb-field">
-                      <span>Topology</span>
-                      <Select
-                        ariaLabel="Topology"
-                        value={s.mission?.topologyId || ""}
-                        onValueChange={(v) => setStep(i, { mission: { ...(s.mission || {}), topologyId: v } })}
-                        options={topologyOptions}
-                      />
-                    </label>
-                  )}
-                  <label className="pb-field">
-                    <span>Est. duration (s)</span>
-                    <Input type="number" min="5" step="5" value={s.estimatedSec} onChange={(e) => setStep(i, { estimatedSec: e.target.value })} className="mono" />
-                  </label>
-                </div>
-                <div className="pb-field mb-2">
-                  <span>Depends on</span>
-                  <div className="pb-deps">
-                    {earlier.map((prev) => (
-                      <button key={prev.id} type="button" className={"pb-dep-chip" + (selected.has(prev.id) ? " on" : "")} data-dep={prev.id} aria-pressed={selected.has(prev.id)} onClick={() => toggleDep(i, prev.id)}>
-                        {prev.label || prev.id}
-                      </button>
-                    ))}
-                    {!earlier.length && <span className="mono text-[10.5px] text-white/50">First step · starts immediately</span>}
-                  </div>
-                  {earlier.length > 0 && <span className="mono text-[10px] text-white/45">Default is the previous step. Uncheck it for a parallel branch, or select several to join.</span>}
-                </div>
-                {s.type === "mission" ? (
-                  <div className="space-y-2">
-                    <label className="pb-field">
-                      <span>Mission goal template · <code>{"{{task}}"}</code> <code>{"{{steps.<id>.prUrl}}"}</code></span>
-                      <Textarea rows={3} value={s.mission?.goalTemplate ?? s.promptTemplate} onChange={(e) => setStep(i, { promptTemplate: e.target.value, mission: { ...(s.mission || {}), goalTemplate: e.target.value } })} className="mono text-[11px]" />
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <label className="pb-field">
-                        <span>Step budget ($)</span>
-                        <Input type="number" min="0" step="0.5" placeholder="remaining" value={s.mission?.budgetCapUsd ?? ""} onChange={(e) => setStep(i, { mission: { ...(s.mission || {}), budgetCapUsd: e.target.value } })} className="mono" />
-                      </label>
-                      <label className="pb-field">
-                        <span>Max cycles</span>
-                        <Input type="number" min="1" max="50" step="1" value={s.mission?.maxCycles ?? 6} onChange={(e) => setStep(i, { mission: { ...(s.mission || {}), maxCycles: Number(e.target.value) || 6 } })} className="mono" />
-                      </label>
-                      <label className="pb-field">
-                        <span>Autonomy</span>
-                        <Select
-                          ariaLabel="Autonomy policy"
-                          value={s.mission?.autonomyPolicy || "full_auto"}
-                          onValueChange={(v) => setStep(i, { mission: { ...(s.mission || {}), autonomyPolicy: v } })}
-                          options={[
-                            { value: "full_auto", label: "Full auto" },
-                            { value: "guardrailed", label: "Guardrailed" },
-                            { value: "co_pilot", label: "Co-pilot" },
-                          ]}
-                        />
-                      </label>
-                    </div>
-                    {earlier.filter((p) => p.type === "mission").length > 0 && (
-                      <div className="pb-field">
-                        <span>Upstream artifact inputs (by reference)</span>
-                        <div className="pb-deps">
-                          {earlier.filter((p) => p.type === "mission").map((prev) => {
-                            const has = (s.inputs || []).some((x) => x.from === prev.id);
-                            return (
-                              <button
-                                key={prev.id}
-                                type="button"
-                                className={"pb-dep-chip" + (has ? " on" : "")}
-                                onClick={() => {
-                                  const nextInputs = has
-                                    ? (s.inputs || []).filter((x) => x.from !== prev.id)
-                                    : [...(s.inputs || []), { from: prev.id, select: "report" }];
-                                  setStep(i, { inputs: nextInputs });
-                                }}
-                              >
-                                {prev.label || prev.id}.report
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                    <Toggle id={"pb-ig-" + i} checked={Boolean(s.mission?.requireIntegrationGate)} onCheckedChange={(v) => setStep(i, { mission: { ...(s.mission || {}), requireIntegrationGate: v } })} label="Require integration gate" />
-                  </div>
-                ) : s.type === "gate" ? (
-                  <div className="space-y-2">
-                    <label className="pb-field">
-                      <span>Approval prompt shown to human</span>
-                      <Textarea rows={2} value={s.gateConfig?.prompt || ""} onChange={(e) => setStep(i, { gateConfig: { ...(s.gateConfig || { kind: "human", show: [] }), prompt: e.target.value } })} placeholder="Review the upstream report and approve to continue…" className="text-[12px]" />
-                    </label>
-                  </div>
-                ) : (
-                  <>
-                    <label className="pb-field">
-                      <span>Prompt template · <code>{"{{task}}"}</code> <code>{"{{prev_output}}"}</code> <code>{"{{upstream_outputs}}"}</code></span>
-                      <Textarea rows={3} value={s.promptTemplate} onChange={(e) => setStep(i, { promptTemplate: e.target.value })} className="mono text-[11px]" />
-                    </label>
-                    <div className="mt-2 space-y-2">
-                      <Toggle id={"pb-fan-" + i} checked={Boolean(s.fanout?.enabled)} onCheckedChange={(v) => setStep(i, { fanout: v ? { enabled: true, maxWorkers: s.fanout?.maxWorkers || 6, defaultAgentId: s.fanout?.defaultAgentId || "" } : null })} label="Dynamic fan-out" />
-                      {s.fanout?.enabled && (
-                        <div className="pb-editor-grid">
-                          <label className="pb-field">
-                            <span>Max workers (1–8)</span>
-                            <Input type="number" min="1" max="8" step="1" className="mono" value={s.fanout.maxWorkers || 6} data-field="max-workers" onChange={(e) => setStep(i, { fanout: { ...s.fanout, maxWorkers: Math.min(8, Math.max(1, Number(e.target.value) || 1)) } })} />
-                          </label>
-                          <label className="pb-field">
-                            <span>Worker agent</span>
-                            <Select ariaLabel="Worker agent" value={s.fanout.defaultAgentId || ""} onValueChange={(v) => setStep(i, { fanout: { ...s.fanout, defaultAgentId: v } })} options={agentOptions} />
-                          </label>
-                        </div>
-                      )}
-                      <Toggle id={"pb-gate-" + i} checked={Boolean(s.requireApproval || s.gate)} onCheckedChange={(v) => setStep(i, { requireApproval: v, gate: v })} label="Manual approve gate" />
-                    </div>
-                  </>
-                )}
-              </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </Drawer>
-  );
-}
-
 // ---------------- Segmented progress ----------------
 function SegmentedBar({ run, metric }) {
   const values = run.steps.map((s) => {
@@ -894,7 +536,7 @@ function autoNodeId(run) {
   return steps[0] ? nodeKey(steps[0], 0) : null;
 }
 
-function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned, setPinned }) {
+function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned, setPinned, onEditPlaybook }) {
   const steps = run.steps || [];
   const auto = autoNodeId(run);
   const pinnedId = pinned && pinned.runId === run.id ? pinned.nodeId : null;
@@ -926,7 +568,14 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
           <div className="pb-metric"><span className="mono">cost / cap</span><b className={"mono" + (run.budgetCapUsd && run.costUsd > run.budgetCapUsd * 0.8 ? " text-yellow-300" : "")}>{fmtUsd(run.costUsd)} / ${Number(run.budgetCapUsd || 0).toFixed(2)}</b></div>
           <div className="pb-metric pb-metric-progress"><span className="mono">progress</span><b className="mono" data-progress>{run.progressPct}%</b></div>
         </div>
-        {active && <Button variant="danger" onClick={() => onAction(run, "stop")} disabled={busy} data-action="stop"><Square size={12} strokeWidth={2} /> Stop</Button>}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onEditPlaybook && (
+            <Button variant="ghost" size="sm" onClick={onEditPlaybook} data-action="edit-run-playbook" aria-label="Edit playbook">
+              <Pencil size={13} strokeWidth={1.75} /> Edit playbook
+            </Button>
+          )}
+          {active && <Button variant="danger" onClick={() => onAction(run, "stop")} disabled={busy} data-action="stop"><Square size={12} strokeWidth={2} /> Stop</Button>}
+        </div>
       </div>
 
       <div className="pb-overall" aria-label="Overall progress">
@@ -1021,7 +670,7 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 }
 
 // ---------------- View ----------------
-export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null, tab: tabProp = null, onTabChange = null }) {
+export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null, tab: tabProp = null, onTabChange = null, editId = null, onEditChange = null }) {
   const [tabState, setTabState] = useState(initialTab === "topology" ? "topology" : "dag");
   const tab = tabProp || tabState;
   const setTab = (v) => { setTabState(v); onTabChange?.(v); };
@@ -1035,7 +684,9 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   useEffect(() => { if (initialRunId) setSelectedRunId(initialRunId); }, [initialRunId]);
   const [metric, setMetric] = useState(() => localStorage.getItem("swarm.pbMetric") || "time");
   const [launch, setLaunch] = useState(null);
-  const [editor, setEditor] = useState(null); // { initial } | { initial: null }
+  const [localEditId, setLocalEditId] = useState(null);
+  const activeEditId = onEditChange ? editId : localEditId;
+  const setActiveEditId = onEditChange || setLocalEditId;
   const [busy, setBusy] = useState(false);
   const [pinned, setPinned] = useState(null); // { runId, nodeId } when the user clicked a node other than the active one
   const [nowTick, setNowTick] = useState(0);
@@ -1202,7 +853,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             </div>
           </div>
           {tab === "dag" && (
-            <Button variant="primary" size="md" onClick={() => setEditor({ initial: null })} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
+            <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
           )}
         </div>
         {tab === "dag" && <MissionModeHint />}
@@ -1217,7 +868,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             </div>
           )}
           {playbooks.map((pb) => (
-            <RecipeCard key={pb.id} pb={pb} onRun={setLaunch} onEdit={(p) => setEditor({ initial: p })} onDuplicate={duplicate} onDelete={remove} />
+            <RecipeCard key={pb.id} pb={pb} onRun={setLaunch} onEdit={(p) => setActiveEditId(p.id)} onDuplicate={duplicate} onDelete={remove} />
           ))}
           {!playbooks.length && (loaded.current || loadError) && (loadError
             ? <LoadError title="playbooks" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
@@ -1225,7 +876,8 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
         </div>
 
         <div className="pb-bottom">
-          {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} agents={agents} runs={state?.runs || []} pinned={pinned} setPinned={setPinned} /> : initialLoading ? (
+          {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} agents={agents} runs={state?.runs || []} pinned={pinned} setPinned={setPinned}   onEditPlaybook={liveRun?.playbookId && playbooks.some((p) => p.id === liveRun.playbookId) ? () => setActiveEditId(liveRun.playbookId) : null}
+            /> : initialLoading ? (
             <Panel className="pb-empty pb-loading" data-runs-loading="1" role="status" aria-live="polite">
               <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin" />
               <div className="mono text-[11px] text-white/50">Loading runs…</div>
@@ -1314,20 +966,23 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
       </div>
 
       {launch && <LaunchModal pb={launch} projects={projects} onClose={() => setLaunch(null)} onStart={start} />}
-      {editor && (
-        <EditorDrawer
-          projects={projects}
-          topologies={topologies}
-          initial={editor.initial}
-          agents={agents}
-          container={container}
-          onClose={() => setEditor(null)}
-          onSaved={(pb) => {
-            setPlaybooks((prev) => (prev.some((p) => p.id === pb.id) ? prev.map((p) => (p.id === pb.id ? pb : p)) : [...prev, pb]));
-            setEditor(null);
-          }}
-        />
-      )}
+      {activeEditId && (activeEditId === "new" || !initialLoading) && (() => {
+        const initial = activeEditId === "new" ? null : (playbooks.find((p) => p.id === activeEditId) || null);
+        if (activeEditId !== "new" && !initial) return null;
+        return (
+          <PlaybookEditor
+            initial={initial}
+            agents={agents}
+            projects={projects}
+            topologies={topologies}
+            onClose={() => setActiveEditId(null)}
+            onSaved={(savedPb) => {
+              setPlaybooks((prev) => (prev.some((p) => p.id === savedPb.id) ? prev.map((p) => (p.id === savedPb.id ? savedPb : p)) : [...prev, savedPb]));
+              setActiveEditId(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

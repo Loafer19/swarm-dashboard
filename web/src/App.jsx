@@ -164,7 +164,7 @@ function initialScene() {
 }
 
 function readDeepLink() {
-  const empty = { mode: null, sub: null, projectId: null, runId: null, tab: "dag", missionTab: "overview", missionId: null, selected: null };
+  const empty = { mode: null, sub: null, projectId: null, runId: null, editId: null, tab: "dag", missionTab: "overview", missionId: null, selected: null };
   if (typeof window === "undefined") return empty;
   try {
     const sp = new URLSearchParams(window.location.search);
@@ -172,6 +172,7 @@ function readDeepLink() {
     const subParam = sp.get("sub");
     const projectId = sp.get("project");
     const runId = sp.get("run");
+    const editId = sp.get("edit");
     const missionId = sp.get("mission");
     const rawTab = sp.get("tab");
     const missionTab = ["overview", "artifacts", "feed", "blackboard", "telemetry"].includes(rawTab) ? rawTab : "overview";
@@ -184,7 +185,7 @@ function readDeepLink() {
     let sub = subParam || null;
     let tab = "dag";
     if (missionId || viewParam === "missions") mode = "missions";
-    else if (runId) mode = "playbooks";
+    else if (runId || editId) mode = "playbooks";
     else if (projectId) { mode = "projects"; sub = "overview"; }
     else if (viewParam === "machines") { mode = "nodes"; }
     else if (viewParam === "cards" || viewParam === "agents") { mode = "nodes"; sub = "agents"; }
@@ -194,7 +195,7 @@ function readDeepLink() {
     else if (viewParam === "workspace") { mode = "projects"; sub = "all"; }
     else if (viewParam === "topology") { mode = "playbooks"; tab = "topology"; }
     else if (viewParam && KNOWN_MODES.has(viewParam)) mode = viewParam;
-    return { mode, sub, projectId: projectId || null, runId: runId || null, tab, missionTab, missionId: missionId || null, selected, openBudgets };
+    return { mode, sub, projectId: projectId || null, runId: runId || null, editId: editId || null, tab, missionTab, missionId: missionId || null, selected, openBudgets };
   } catch {
     return empty;
   }
@@ -236,6 +237,7 @@ export default function App() {
   const [nodesSub, setNodesSub] = useState(initialNav.nodesSub);
   const [analyticsSub, setAnalyticsSub] = useState(initialNav.analyticsSub);
   const [playbooksSub, setPlaybooksSub] = useState(initialLink.tab === "topology" ? "topology" : "dag");
+  const [playbookEdit, setPlaybookEdit] = useState(initialLink.editId || null);
   const [selectedProjectId, setSelectedProjectId] = useState(initialNav.projectId || null);
   const [storeProjects, setStoreProjects] = useState([]);
   const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
@@ -333,12 +335,15 @@ export default function App() {
         sp.set("mission", missionFocus);
         if (missionTab && missionTab !== "overview") sp.set("tab", missionTab);
       }
+      if (mode === "playbooks" && playbookEdit) {
+        sp.set("edit", playbookEdit);
+      }
       const nextSearch = "?" + sp.toString();
       if (window.location.search !== nextSearch) {
         window.history.pushState(null, "", window.location.pathname + nextSearch);
       }
     } catch {}
-  }, [mode, projectsSub, nodesSub, analyticsSub, selectedProjectId, project, missionFocus, missionTab]);
+  }, [mode, projectsSub, nodesSub, analyticsSub, selectedProjectId, project, missionFocus, missionTab, playbookEdit]);
 
   // Browser Back / Forward support
   useEffect(() => {
@@ -354,6 +359,7 @@ export default function App() {
       setProject(link.projectId || "all");
       setMissionFocus(link.missionId || null);
       setMissionTab(link.missionTab || "overview");
+      setPlaybookEdit(link.editId || null);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -380,7 +386,7 @@ export default function App() {
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
-  overlayRef.current = { palette, shortcutsOpen, taskOpen, settingsOpen, inboxOpen, selected };
+  overlayRef.current = { palette, shortcutsOpen, taskOpen, settingsOpen, inboxOpen, selected, playbookEdit };
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -396,6 +402,7 @@ export default function App() {
         if (o.taskOpen) { setTaskOpen(false); return; }
         if (o.settingsOpen) { setSettingsOpen(false); return; }
         if (o.inboxOpen) { setInboxOpen(false); return; }
+        if (o.playbookEdit) return;
         if (o.selected) setSelected(null);
         return;
       }
@@ -935,6 +942,7 @@ export default function App() {
             onOpenGlobalMemory={openGlobalMemory}
             onProjectsChanged={setStoreProjects}
             createRequest={projectCreateRequest}
+            container={mainRef.current}
           />
         ) : mode === "missions" ? (
           <div className="pb-view scroll-thin" data-view="missions">
@@ -954,9 +962,9 @@ export default function App() {
               />
             </div>
           </div>
-        ) : mode === "memory" ? <MemoryView initialLayer={memoryLayer} />
+        ) : mode === "memory" ? <MemoryView initialLayer={memoryLayer} container={mainRef.current} />
         : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
-          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
+          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />
           : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}

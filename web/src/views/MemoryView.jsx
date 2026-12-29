@@ -5,7 +5,7 @@ import { Button } from "../ui/index.js";
 import { LoadError } from "../ui/LoadError.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
 
-export default function MemoryView({ initialLayer = "all" }) {
+export default function MemoryView({ initialLayer = "all", container = null }) {
   const [scopes, setScopes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -53,6 +53,7 @@ export default function MemoryView({ initialLayer = "all" }) {
             initialLayer={initialLayer}
             showScopeCrud
             onRefresh={loadScopes}
+            container={container}
           />
         )}
       </div>
