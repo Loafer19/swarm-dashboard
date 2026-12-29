@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, RefreshCw, RotateCcw, Clock, Coins, Copy, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, Cpu, ExternalLink, FileText, RefreshCw, RotateCcw, Clock, Coins, Copy, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
 } from "lucide-react";
-import { api, clearFinishedPlaybookRuns, deletePlaybookRun } from "../api.js";
+import { api, clearFinishedPlaybookRuns, deletePlaybookRun, listProjects, listTopologies } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea, Toggle } from "../ui/index.js";
 import StepActivity from "../features/StepActivity.jsx";
@@ -262,6 +262,8 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
                 </div>
               ) : mini ? (
                 <div className="pb-node-mini-label" title={live ? n.label + " · ×" + live.count + " live (" + live.count + "/" + live.max + " workers)" : n.label}>
+                  {n.type === "mission" && <Cpu size={10} strokeWidth={2} className="shrink-0 text-accent" />}
+                  {n.type === "gate" && <Hand size={10} strokeWidth={2} className="shrink-0 text-amber-300" />}
                   <span className="truncate">{n.label}</span>
                   {live && <span className="pb-fan-live pb-fan-live-mini mono" data-fanout-live={live.count}>×{live.count} live</span>}
                 </div>
@@ -277,12 +279,22 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
                 <>
                   <div className="pb-node-title">
                     <i className="pb-node-dot" />
+                    {n.type === "mission" && <Cpu size={12} strokeWidth={1.75} className="text-accent shrink-0" />}
+                    {n.type === "gate" && <Hand size={12} strokeWidth={1.75} className="text-amber-300 shrink-0" />}
                     <span>{n.label}</span>
-                    {(n.gate || n.requireApproval) && <Hand size={12} strokeWidth={1.75} className="pb-gate-icon" />}
+                    {n.type === "mission" && <span className="pb-pill">mission</span>}
+                    {n.type === "gate" && <span className="pb-pill">gate</span>}
+                    {n.type !== "gate" && (n.gate || n.requireApproval) && <Hand size={12} strokeWidth={1.75} className="pb-gate-icon" />}
                     {n.fanout?.enabled && <Split size={12} strokeWidth={1.75} />}
                     {n.isDynamic && <span className="pb-pill">dynamic</span>}
                   </div>
-                  <div className="pb-node-agent mono">{n.agentName || (n.agentId ? "agent" : "auto agent")}</div>
+                  <div className="pb-node-agent mono">
+                    {n.type === "mission"
+                      ? (n.topologyName || n.topologyId || n.mission?.topologyId || "default topology")
+                      : n.type === "gate"
+                        ? (n.gateContext?.reportLinks?.[0]?.missionId ? "human gate · report ready" : "human approval gate")
+                        : (n.agentName || (n.agentId ? "agent" : "auto agent"))}
+                  </div>
                   <div className="pb-node-meta mono">
                     <span className="pb-node-status">{st}</span>
                     <span>{fmtSecs(n.elapsedSec || n.durationSec || 0)}</span>
@@ -292,6 +304,27 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
                     <span className="pb-fan-live mono" data-fanout-live={live.count} title={"Real spawned workers: " + live.count + " of up to " + live.max}>
                       ×{live.count} live · {live.count}/{live.max} workers
                     </span>
+                  )}
+                  {n.type === "mission" && n.missionId && (
+                    <a
+                      href={"/?view=missions&mission=" + encodeURIComponent(n.missionId)}
+                      onClick={(e) => e.stopPropagation()}
+                      className="pb-branch mono text-accent hover:underline"
+                      title={"Open mission " + n.missionId}
+                      data-step-mission-link={n.missionId}
+                    >
+                      <ExternalLink size={10} strokeWidth={1.75} /> {n.outputs?.reportArtifactId ? "Report · " : ""}{n.missionId.slice(0, 14)}
+                    </a>
+                  )}
+                  {n.type === "gate" && n.gateContext?.reportLinks?.[0]?.missionId && (
+                    <a
+                      href={"/?view=missions&mission=" + encodeURIComponent(n.gateContext.reportLinks[0].missionId) + "&tab=artifacts"}
+                      onClick={(e) => e.stopPropagation()}
+                      className="pb-branch mono text-amber-300 hover:underline"
+                      data-gate-report-link={n.gateContext.reportLinks[0].missionId}
+                    >
+                      <FileText size={10} strokeWidth={1.75} /> View Report
+                    </a>
                   )}
                   {n.branch && <span className="pb-branch mono" title={n.worktreePath || n.branch}><GitBranch size={10} strokeWidth={1.75} />{n.branch}</span>}
                   {gated && onAction && (
@@ -333,15 +366,19 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
   );
 }
 
-function newStep(label = "", dependsOn = []) {
+function newStep(label = "", dependsOn = [], type = "task") {
   return {
     id: "step_" + Math.random().toString(36).slice(2, 9),
+    type,
     label,
     agentId: "",
     promptTemplate: label ? "{{task}}" : "{{task}}\n\nUpstream:\n{{upstream_outputs}}",
-    requireApproval: false,
-    gate: false,
-    estimatedSec: 120,
+    requireApproval: type === "gate",
+    gate: type === "gate",
+    gateConfig: type === "gate" ? { kind: "human", show: [], prompt: "" } : null,
+    mission: type === "mission" ? { topologyId: "", goalTemplate: "{{task}}", autonomyPolicy: "full_auto", budgetCapUsd: "", maxCycles: 6, maxWorkers: 4, requireIntegrationGate: false } : null,
+    inputs: [],
+    estimatedSec: type === "gate" ? 30 : 120,
     dependsOn,
     fanout: null,
   };
@@ -350,7 +387,7 @@ function newStep(label = "", dependsOn = []) {
 function blankPlaybook() {
   const first = { ...newStep("Planner"), promptTemplate: "{{task}}", dependsOn: [] };
   const second = newStep("Coder", [first.id]);
-  return { name: "", description: "", budgetCapUsd: 10, approveBeforePush: true, steps: [first, second] };
+  return { name: "", description: "", projectId: "", budgetCapUsd: 10, approveBeforePush: true, steps: [first, second] };
 }
 
 // ---------------- Recipe card ----------------
@@ -399,15 +436,16 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
 }
 
 // ---------------- Quick launch ----------------
-function LaunchModal({ pb, onClose, onStart }) {
+function LaunchModal({ pb, projects = [], onClose, onStart }) {
   const [task, setTask] = useState("");
   const [cap, setCap] = useState(String(pb.budgetCapUsd ?? ""));
+  const [projectId, setProjectId] = useState(pb.projectId || "");
   const [busy, setBusy] = useState(false);
   const submit = async (e) => {
     e?.preventDefault();
     if (!task.trim()) return;
     setBusy(true);
-    try { await onStart(pb, task.trim(), cap); onClose(); }
+    try { await onStart(pb, task.trim(), cap, projectId || null); onClose(); }
     catch (err) { pushToast({ ok: false, text: err.message }); }
     finally { setBusy(false); }
   };
@@ -432,10 +470,22 @@ function LaunchModal({ pb, onClose, onStart }) {
             <span>Budget cap ($)</span>
             <Input type="number" min="0" step="0.5" value={cap} onChange={(e) => setCap(e.target.value)} className="mono" data-field="cap" />
           </label>
-          <div className="pb-field">
-            <span>Push gate</span>
-            <div className="mono text-[11px] h-control flex items-center text-white/70">{pb.approveBeforePush ? "Approve before last step" : "Off"}</div>
-          </div>
+          {projects.length > 0 ? (
+            <label className="pb-field">
+              <span>Project</span>
+              <Select
+                ariaLabel="Project"
+                value={projectId || "__none__"}
+                onValueChange={(v) => setProjectId(v === "__none__" ? "" : v)}
+                options={[{ value: "__none__", label: "Default / none" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+              />
+            </label>
+          ) : (
+            <div className="pb-field">
+              <span>Push gate</span>
+              <div className="mono text-[11px] h-control flex items-center text-white/70">{pb.approveBeforePush ? "Approve before last step" : "Off"}</div>
+            </div>
+          )}
         </div>
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
@@ -447,20 +497,41 @@ function LaunchModal({ pb, onClose, onStart }) {
 }
 
 // ---------------- Editor drawer ----------------
-function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
+function EditorDrawer({ initial, agents, projects = [], topologies = [], container, onClose, onSaved }) {
   const editing = Boolean(initial?.id);
   const [form, setForm] = useState(() => initial ? {
     ...initial,
+    projectId: initial.projectId || "",
     steps: initial.steps.map((s, i) => ({
       ...s,
       id: s.id || ("step-" + (i + 1)),
+      type: s.type || "task",
       agentId: s.agentId || "",
+      mission: s.type === "mission" ? {
+        topologyId: s.mission?.topologyId || "",
+        goalTemplate: s.mission?.goalTemplate || s.promptTemplate || "{{task}}",
+        autonomyPolicy: s.mission?.autonomyPolicy || "full_auto",
+        budgetCapUsd: s.mission?.budgetCapUsd ?? "",
+        maxCycles: s.mission?.maxCycles ?? 6,
+        maxWorkers: s.mission?.maxWorkers ?? 4,
+        requireIntegrationGate: Boolean(s.mission?.requireIntegrationGate),
+      } : null,
+      gateConfig: s.type === "gate" ? {
+        kind: "human",
+        show: Array.isArray(s.gateConfig?.show) ? s.gateConfig.show : [],
+        prompt: s.gateConfig?.prompt || "",
+      } : null,
+      inputs: Array.isArray(s.inputs) ? s.inputs : [],
       dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : (i === 0 ? [] : [initial.steps[i - 1].id]),
       fanout: s.fanout?.enabled ? { enabled: true, maxWorkers: s.fanout.maxWorkers || 6, defaultAgentId: s.fanout.defaultAgentId || "" } : null,
       requireApproval: Boolean(s.requireApproval || s.gate),
       gate: Boolean(s.requireApproval || s.gate),
     })),
   } : blankPlaybook());
+  const topologyOptions = [
+    { value: "", label: "Project default topology" },
+    ...topologies.map((t) => ({ value: t.id, label: t.name })),
+  ];
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const setStep = (i, patch) => setForm((f) => ({ ...f, steps: f.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) }));
@@ -498,23 +569,39 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
     const body = {
       name: form.name.trim(),
       description: form.description || "",
+      projectId: form.projectId || null,
       budgetCapUsd: Number(form.budgetCapUsd) || 0,
       approveBeforePush: Boolean(form.approveBeforePush),
-      steps: form.steps.map((s) => ({
-        id: s.id,
-        label: s.label.trim(),
-        agentId: s.agentId || null,
-        promptTemplate: s.promptTemplate || "{{task}}",
-        requireApproval: Boolean(s.requireApproval || s.gate),
-        gate: Boolean(s.requireApproval || s.gate),
-        estimatedSec: Number(s.estimatedSec) || 120,
-        dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
-        fanout: s.fanout?.enabled ? {
-          enabled: true,
-          maxWorkers: Math.min(8, Math.max(1, Number(s.fanout.maxWorkers) || 6)),
-          defaultAgentId: s.fanout.defaultAgentId || null,
-        } : null,
-      })),
+      steps: form.steps.map((s) => {
+        const type = s.type || "task";
+        return {
+          id: s.id,
+          type,
+          label: s.label.trim(),
+          agentId: type === "task" ? (s.agentId || null) : null,
+          promptTemplate: type === "mission" ? (s.mission?.goalTemplate || s.promptTemplate || "{{task}}") : (s.promptTemplate || "{{task}}"),
+          requireApproval: type === "gate" ? true : Boolean(s.requireApproval || s.gate),
+          gate: type === "gate" ? true : Boolean(s.requireApproval || s.gate),
+          gateConfig: type === "gate" ? { kind: "human", show: s.gateConfig?.show || [], prompt: s.gateConfig?.prompt || "" } : null,
+          mission: type === "mission" ? {
+            topologyId: s.mission?.topologyId || null,
+            goalTemplate: s.mission?.goalTemplate || "{{task}}",
+            autonomyPolicy: s.mission?.autonomyPolicy || "full_auto",
+            budgetCapUsd: s.mission?.budgetCapUsd !== "" && s.mission?.budgetCapUsd != null ? Number(s.mission.budgetCapUsd) : null,
+            maxCycles: Number(s.mission?.maxCycles) || 6,
+            maxWorkers: Number(s.mission?.maxWorkers) || 4,
+            requireIntegrationGate: Boolean(s.mission?.requireIntegrationGate),
+          } : null,
+          inputs: type === "mission" ? (Array.isArray(s.inputs) ? s.inputs : []) : [],
+          estimatedSec: Number(s.estimatedSec) || (type === "gate" ? 30 : 120),
+          dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : [],
+          fanout: type === "task" && s.fanout?.enabled ? {
+            enabled: true,
+            maxWorkers: Math.min(8, Math.max(1, Number(s.fanout.maxWorkers) || 6)),
+            defaultAgentId: s.fanout.defaultAgentId || null,
+          } : null,
+        };
+      }),
     };
     try {
       const res = editing
@@ -552,12 +639,21 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
         </label>
         <div className="pb-editor-grid">
           <label className="pb-field">
+            <span>Project</span>
+            <Select
+              ariaLabel="Playbook project"
+              value={form.projectId || "__none__"}
+              onValueChange={(v) => set({ projectId: v === "__none__" ? "" : v })}
+              options={[{ value: "__none__", label: "None / choose on run" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+            />
+          </label>
+          <label className="pb-field">
             <span>Budget cap ($)</span>
             <Input type="number" min="0" step="0.5" value={form.budgetCapUsd} onChange={(e) => set({ budgetCapUsd: e.target.value })} className="mono" data-field="budget" />
           </label>
-          <div className="pb-field pb-toggle-field">
-            <Toggle id="pb-approve-push" checked={form.approveBeforePush} onCheckedChange={(v) => set({ approveBeforePush: v })} label="Approve before push" />
-          </div>
+        </div>
+        <div className="pb-field pb-toggle-field">
+          <Toggle id="pb-approve-push" checked={form.approveBeforePush} onCheckedChange={(v) => set({ approveBeforePush: v })} label="Approve before push (legacy sink gate)" />
         </div>
 
         <div>
@@ -583,11 +679,43 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
                   <Button variant="ghost" onClick={() => move(i, 1)} disabled={i === form.steps.length - 1} aria-label="Move step down"><ArrowDown size={13} strokeWidth={1.75} /></Button>
                   <Button variant="ghost" onClick={() => removeStep(i)} disabled={form.steps.length <= 1} aria-label="Remove step"><Trash2 size={13} strokeWidth={1.75} /></Button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px] gap-2 mb-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
                   <label className="pb-field">
-                    <span>Agent</span>
-                    <Select ariaLabel="Agent" value={s.agentId || ""} onValueChange={(v) => setStep(i, { agentId: v })} options={agentOptions} />
+                    <span>Step type</span>
+                    <Select
+                      ariaLabel="Step type"
+                      value={s.type || "task"}
+                      onValueChange={(v) => setStep(i, {
+                        type: v,
+                        gate: v === "gate" ? true : s.gate,
+                        requireApproval: v === "gate" ? true : s.requireApproval,
+                        mission: v === "mission" ? (s.mission || { topologyId: "", goalTemplate: s.promptTemplate || "{{task}}", autonomyPolicy: "full_auto", budgetCapUsd: "", maxCycles: 6, maxWorkers: 4, requireIntegrationGate: false }) : s.mission,
+                        gateConfig: v === "gate" ? (s.gateConfig || { kind: "human", show: [], prompt: "" }) : s.gateConfig,
+                      })}
+                      options={[
+                        { value: "task", label: "Task (single agent)" },
+                        { value: "mission", label: "Mission (topology)" },
+                        { value: "gate", label: "Human Gate" },
+                      ]}
+                    />
                   </label>
+                  {(s.type || "task") === "task" && (
+                    <label className="pb-field">
+                      <span>Agent</span>
+                      <Select ariaLabel="Agent" value={s.agentId || ""} onValueChange={(v) => setStep(i, { agentId: v })} options={agentOptions} />
+                    </label>
+                  )}
+                  {s.type === "mission" && (
+                    <label className="pb-field">
+                      <span>Topology</span>
+                      <Select
+                        ariaLabel="Topology"
+                        value={s.mission?.topologyId || ""}
+                        onValueChange={(v) => setStep(i, { mission: { ...(s.mission || {}), topologyId: v } })}
+                        options={topologyOptions}
+                      />
+                    </label>
+                  )}
                   <label className="pb-field">
                     <span>Est. duration (s)</span>
                     <Input type="number" min="5" step="5" value={s.estimatedSec} onChange={(e) => setStep(i, { estimatedSec: e.target.value })} className="mono" />
@@ -605,26 +733,93 @@ function EditorDrawer({ initial, agents, container, onClose, onSaved }) {
                   </div>
                   {earlier.length > 0 && <span className="mono text-[10px] text-white/45">Default is the previous step. Uncheck it for a parallel branch, or select several to join.</span>}
                 </div>
-                <label className="pb-field">
-                  <span>Prompt template · <code>{"{{task}}"}</code> <code>{"{{prev_output}}"}</code> <code>{"{{upstream_outputs}}"}</code></span>
-                  <Textarea rows={3} value={s.promptTemplate} onChange={(e) => setStep(i, { promptTemplate: e.target.value })} className="mono text-[11px]" />
-                </label>
-                <div className="mt-2 space-y-2">
-                  <Toggle id={"pb-fan-" + i} checked={Boolean(s.fanout?.enabled)} onCheckedChange={(v) => setStep(i, { fanout: v ? { enabled: true, maxWorkers: s.fanout?.maxWorkers || 6, defaultAgentId: s.fanout?.defaultAgentId || "" } : null })} label="Dynamic fan-out" />
-                  {s.fanout?.enabled && (
-                    <div className="pb-editor-grid">
+                {s.type === "mission" ? (
+                  <div className="space-y-2">
+                    <label className="pb-field">
+                      <span>Mission goal template · <code>{"{{task}}"}</code> <code>{"{{steps.<id>.prUrl}}"}</code></span>
+                      <Textarea rows={3} value={s.mission?.goalTemplate ?? s.promptTemplate} onChange={(e) => setStep(i, { promptTemplate: e.target.value, mission: { ...(s.mission || {}), goalTemplate: e.target.value } })} className="mono text-[11px]" />
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <label className="pb-field">
-                        <span>Max workers (1–8)</span>
-                        <Input type="number" min="1" max="8" step="1" className="mono" value={s.fanout.maxWorkers || 6} data-field="max-workers" onChange={(e) => setStep(i, { fanout: { ...s.fanout, maxWorkers: Math.min(8, Math.max(1, Number(e.target.value) || 1)) } })} />
+                        <span>Step budget ($)</span>
+                        <Input type="number" min="0" step="0.5" placeholder="remaining" value={s.mission?.budgetCapUsd ?? ""} onChange={(e) => setStep(i, { mission: { ...(s.mission || {}), budgetCapUsd: e.target.value } })} className="mono" />
                       </label>
                       <label className="pb-field">
-                        <span>Worker agent</span>
-                        <Select ariaLabel="Worker agent" value={s.fanout.defaultAgentId || ""} onValueChange={(v) => setStep(i, { fanout: { ...s.fanout, defaultAgentId: v } })} options={agentOptions} />
+                        <span>Max cycles</span>
+                        <Input type="number" min="1" max="50" step="1" value={s.mission?.maxCycles ?? 6} onChange={(e) => setStep(i, { mission: { ...(s.mission || {}), maxCycles: Number(e.target.value) || 6 } })} className="mono" />
+                      </label>
+                      <label className="pb-field">
+                        <span>Autonomy</span>
+                        <Select
+                          ariaLabel="Autonomy policy"
+                          value={s.mission?.autonomyPolicy || "full_auto"}
+                          onValueChange={(v) => setStep(i, { mission: { ...(s.mission || {}), autonomyPolicy: v } })}
+                          options={[
+                            { value: "full_auto", label: "Full auto" },
+                            { value: "guardrailed", label: "Guardrailed" },
+                            { value: "co_pilot", label: "Co-pilot" },
+                          ]}
+                        />
                       </label>
                     </div>
-                  )}
-                  <Toggle id={"pb-gate-" + i} checked={Boolean(s.requireApproval || s.gate)} onCheckedChange={(v) => setStep(i, { requireApproval: v, gate: v })} label="Manual approve gate" />
-                </div>
+                    {earlier.filter((p) => p.type === "mission").length > 0 && (
+                      <div className="pb-field">
+                        <span>Upstream artifact inputs (by reference)</span>
+                        <div className="pb-deps">
+                          {earlier.filter((p) => p.type === "mission").map((prev) => {
+                            const has = (s.inputs || []).some((x) => x.from === prev.id);
+                            return (
+                              <button
+                                key={prev.id}
+                                type="button"
+                                className={"pb-dep-chip" + (has ? " on" : "")}
+                                onClick={() => {
+                                  const nextInputs = has
+                                    ? (s.inputs || []).filter((x) => x.from !== prev.id)
+                                    : [...(s.inputs || []), { from: prev.id, select: "report" }];
+                                  setStep(i, { inputs: nextInputs });
+                                }}
+                              >
+                                {prev.label || prev.id}.report
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <Toggle id={"pb-ig-" + i} checked={Boolean(s.mission?.requireIntegrationGate)} onCheckedChange={(v) => setStep(i, { mission: { ...(s.mission || {}), requireIntegrationGate: v } })} label="Require integration gate" />
+                  </div>
+                ) : s.type === "gate" ? (
+                  <div className="space-y-2">
+                    <label className="pb-field">
+                      <span>Approval prompt shown to human</span>
+                      <Textarea rows={2} value={s.gateConfig?.prompt || ""} onChange={(e) => setStep(i, { gateConfig: { ...(s.gateConfig || { kind: "human", show: [] }), prompt: e.target.value } })} placeholder="Review the upstream report and approve to continue…" className="text-[12px]" />
+                    </label>
+                  </div>
+                ) : (
+                  <>
+                    <label className="pb-field">
+                      <span>Prompt template · <code>{"{{task}}"}</code> <code>{"{{prev_output}}"}</code> <code>{"{{upstream_outputs}}"}</code></span>
+                      <Textarea rows={3} value={s.promptTemplate} onChange={(e) => setStep(i, { promptTemplate: e.target.value })} className="mono text-[11px]" />
+                    </label>
+                    <div className="mt-2 space-y-2">
+                      <Toggle id={"pb-fan-" + i} checked={Boolean(s.fanout?.enabled)} onCheckedChange={(v) => setStep(i, { fanout: v ? { enabled: true, maxWorkers: s.fanout?.maxWorkers || 6, defaultAgentId: s.fanout?.defaultAgentId || "" } : null })} label="Dynamic fan-out" />
+                      {s.fanout?.enabled && (
+                        <div className="pb-editor-grid">
+                          <label className="pb-field">
+                            <span>Max workers (1–8)</span>
+                            <Input type="number" min="1" max="8" step="1" className="mono" value={s.fanout.maxWorkers || 6} data-field="max-workers" onChange={(e) => setStep(i, { fanout: { ...s.fanout, maxWorkers: Math.min(8, Math.max(1, Number(e.target.value) || 1)) } })} />
+                          </label>
+                          <label className="pb-field">
+                            <span>Worker agent</span>
+                            <Select ariaLabel="Worker agent" value={s.fanout.defaultAgentId || ""} onValueChange={(v) => setStep(i, { fanout: { ...s.fanout, defaultAgentId: v } })} options={agentOptions} />
+                          </label>
+                        </div>
+                      )}
+                      <Toggle id={"pb-gate-" + i} checked={Boolean(s.requireApproval || s.gate)} onCheckedChange={(v) => setStep(i, { requireApproval: v, gate: v })} label="Manual approve gate" />
+                    </div>
+                  </>
+                )}
               </div>
               );
             })}
@@ -738,19 +933,36 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
         <i style={{ width: run.progressPct + "%" }} className={run.status === "waiting_approval" || run.status === "waiting_gate" ? "paused" : ""} />
       </div>
 
-      {gates.map((gateStep) => (
+      {gates.map((gateStep) => {
+        const repLink = gateStep.gateContext?.reportLinks?.[0] || null;
+        return (
         <div className="pb-gate" role="alert" data-gate={gateStep.id} key={gateStep.id}>
           <Hand size={16} strokeWidth={1.75} className="shrink-0" />
           <div className="min-w-0 flex-1">
-            <div className="font-semibold">Manual approve gate · {gateStep.label}</div>
-            <div className="mono text-[11px] text-white/60">{gateStep.gateReason === "push" ? "Approve before push is on for this playbook." : "This step requires manual approval."} The same Approve / Reject buttons were sent to Telegram.</div>
+            <div className="font-semibold">Human approve gate · {gateStep.label}</div>
+            <div className="mono text-[11px] text-white/60">
+              {gateStep.gateContext?.prompt || (gateStep.gateReason === "push" ? "Approve before push is on for this playbook." : "This step requires manual approval.")} The same Approve / Reject buttons were sent to Telegram.
+            </div>
+            {repLink && (
+              <div className="mt-1.5 flex items-center gap-3 flex-wrap text-[11px]">
+                <a
+                  href={"/?view=missions&mission=" + encodeURIComponent(repLink.missionId) + "&tab=artifacts"}
+                  className="inline-flex items-center gap-1 text-accent hover:underline mono"
+                  data-gate-banner-report={repLink.missionId}
+                >
+                  <FileText size={12} strokeWidth={1.75} /> Open {repLink.label} Report ({repLink.reportArtifactId})
+                </a>
+                {repLink.summary && <span className="text-white/65 truncate max-w-xl">{repLink.summary.slice(0, 140)}</span>}
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="primary" onClick={() => onAction(run, "approve", gateStep.id)} disabled={busy} data-action="approve"><Check size={14} strokeWidth={1.75} /> Approve &amp; Continue</Button>
             <Button variant="danger" onClick={() => onAction(run, "reject", gateStep.id)} disabled={busy} data-action="reject"><X size={14} strokeWidth={1.75} /> Reject</Button>
           </div>
         </div>
-      ))}
+        );
+      })}
       {run.error && !gates.length && run.status !== "done" && <div className="pb-error mono">{run.error}</div>}
 
       <div className="pb-section-head">
@@ -772,6 +984,31 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
         onAction={(action, stepId) => onAction(run, action, stepId)}
       />
 
+      {steps[selectedIndex]?.type === "mission" && steps[selectedIndex]?.missionId && (
+        <div className="glass p-3 mb-3 flex items-center justify-between gap-3 flex-wrap" data-mission-step-card={steps[selectedIndex].missionId}>
+          <div className="min-w-0">
+            <div className="mono text-[10px] uppercase tracking-[0.18em] text-accent">Mission Step · {steps[selectedIndex].label}</div>
+            <div className="text-xs text-white/75 mt-0.5 flex items-center gap-2 flex-wrap">
+              <span className="mono">{steps[selectedIndex].missionId}</span>
+              {steps[selectedIndex].topologyName && <Badge tone="neutral">{steps[selectedIndex].topologyName}</Badge>}
+              {steps[selectedIndex].outputs?.verdict && <Badge tone={steps[selectedIndex].outputs.verdict === "approved" ? "ok" : "warn"}>{steps[selectedIndex].outputs.verdict}</Badge>}
+              {steps[selectedIndex].outputs?.prs?.map((pr) => (
+                <a key={pr} href={pr} target="_blank" rel="noreferrer" className="mono text-accent hover:underline">PR ↗</a>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <a href={"/?view=missions&mission=" + encodeURIComponent(steps[selectedIndex].missionId)} className="btn btn-secondary btn-sm mono inline-flex items-center gap-1">
+              <ExternalLink size={12} /> Open Mission
+            </a>
+            {steps[selectedIndex].outputs?.reportArtifactId && (
+              <a href={"/?view=missions&mission=" + encodeURIComponent(steps[selectedIndex].missionId) + "&tab=artifacts"} className="btn btn-ghost btn-sm mono inline-flex items-center gap-1">
+                <FileText size={12} /> Report
+              </a>
+            )}
+          </div>
+        </div>
+      )}
       <StepActivity run={run} stepIndex={selectedIndex} stepId={selectedId} agents={agents} runs={runs} />
       {manual && manual !== auto && (
         <div className="pb-activity-follow mono">
@@ -790,6 +1027,8 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const setTab = (v) => { setTabState(v); onTabChange?.(v); };
   const [playbooks, setPlaybooks] = useState([]);
   const [runs, setRuns] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [topologies, setTopologies] = useState([]);
   const [mode, setMode] = useState(null);
   const [selectedRunId, setSelectedRunId] = useState(() => initialRunId || null);
   const [runFilter, setRunFilter] = useState("all");
@@ -806,9 +1045,16 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
 
   const reload = useCallback(async () => {
     try {
-      const [p, r] = await Promise.all([api("/api/playbooks"), api("/api/playbook-runs?limit=40")]);
+      const [p, r, prj, topo] = await Promise.all([
+        api("/api/playbooks"),
+        api("/api/playbook-runs?limit=40"),
+        listProjects().catch(() => ({ projects: [] })),
+        listTopologies().catch(() => ({ topologies: [] })),
+      ]);
       setPlaybooks(p.playbooks || []);
       setRuns(r.runs || []);
+      setProjects(prj.projects || []);
+      setTopologies(topo.topologies || []);
       setMode(p.mode || null);
       loaded.current = true;
       setInitialLoading(false);
@@ -873,9 +1119,10 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
     return { ...shownRun, steps, elapsedSec: (shownRun.elapsedSec || 0) + since };
   }, [shownRun, nowTick]);
 
-  const start = async (pb, task, cap) => {
+  const start = async (pb, task, cap, projectId = null) => {
     const body = { task };
     if (cap !== "" && cap != null) body.budgetCapUsd = Number(cap);
+    if (projectId) body.projectId = projectId;
     const res = await api("/api/playbooks/" + pb.id + "/run", { method: "POST", body: JSON.stringify(body) });
     setRuns((prev) => [{ ...res.run, _receivedAt: Date.now() }, ...prev.filter((r) => r.id !== res.run.id)]);
     setSelectedRunId(res.run.id);
@@ -1064,9 +1311,11 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
         </>)}
       </div>
 
-      {launch && <LaunchModal pb={launch} onClose={() => setLaunch(null)} onStart={start} />}
+      {launch && <LaunchModal pb={launch} projects={projects} onClose={() => setLaunch(null)} onStart={start} />}
       {editor && (
         <EditorDrawer
+          projects={projects}
+          topologies={topologies}
           initial={editor.initial}
           agents={agents}
           container={container}

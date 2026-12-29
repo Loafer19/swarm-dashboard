@@ -691,6 +691,8 @@ function decorateMission(m) {
     escalation: m.escalation || null,
     supervisorBusy: Boolean(m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status)),
     parentMissionId: m.parentMissionId || null,
+    pipelineRunId: m.pipelineRunId || null,
+    pipelineStepId: m.pipelineStepId || null,
     followUp: Boolean(m.followUp),
     inputs: m.inputs ? { ...m.inputs } : null,
     parentMission: (() => {
@@ -3257,9 +3259,74 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
 
-  // Follow-up inputs: parent artifacts are passed BY REFERENCE (id, title, type, size, summary).
-  // Only a tiny excerpt (<=1k chars) of the parent report is inlined; agents fetch full content on demand.
+  // Follow-up & pipeline multi-source inputs: upstream artifacts are passed BY REFERENCE
+  // (id, title, type, size, summary). Run tokens grant read access to all listed artifactIds.
   function buildMissionInputs(m, payload, all) {
+    const engineRef = { get: (id) => { const h = findRawWithSource(id); if (!h) { const e = new Error("mission not found"); e.status = 404; throw e; } return present(h.mission); } };
+    if (Array.isArray(payload.inputSources) && payload.inputSources.length) {
+      const artifacts = [];
+      const seenArt = new Set();
+      const sources = [];
+      const items = [];
+      const excerpts = [];
+      for (const src of payload.inputSources.slice(0, 12)) {
+        const srcMissionId = String(src?.missionId || "").trim();
+        if (!srcMissionId) continue;
+        const hit = findRawWithSource(srcMissionId);
+        const srcMission = hit?.mission || all.find((x) => x.id === srcMissionId);
+        if (!srcMission) continue;
+        const available = missionArtifacts(engineRef, srcMission.id);
+        let ids;
+        if (Array.isArray(src.artifactIds) && src.artifactIds.length) {
+          ids = src.artifactIds.map((x) => String(x).slice(0, 120));
+        } else if (src.select === "all") {
+          ids = available.map((a) => a.id);
+        } else if (src.select === "files") {
+          ids = available.filter((a) => a.type !== "report").map((a) => a.id);
+        } else {
+          ids = [reportArtifactId(srcMission.id)];
+        }
+        const srcLabel = String(src.label || srcMission.title || srcMission.id).slice(0, 100);
+        const picked = [];
+        for (const id of [...new Set(ids)].slice(0, 20)) {
+          const found = available.find((a) => a.id === id);
+          if (!found || seenArt.has(found.id)) continue;
+          seenArt.add(found.id);
+          const entry = { id: found.id, title: found.title, name: found.name, type: found.type, kind: found.kind, size: found.size, summary: found.summary || "", missionId: found.missionId, sourceLabel: srcLabel };
+          artifacts.push(entry);
+          picked.push(found.id);
+        }
+        if (Array.isArray(src.items)) {
+          for (const it of src.items) {
+            const clean = String(it || "").replace(/\s+/g, " ").trim().slice(0, 300);
+            if (clean && items.length < 60) items.push(clean);
+          }
+        }
+        if (picked.includes(reportArtifactId(srcMission.id))) {
+          const r = missionResultOf(srcMission);
+          if (r?.text) excerpts.push("[" + srcLabel + "] " + String(r.text).slice(0, 500));
+        }
+        sources.push({ missionId: srcMission.id, label: srcLabel, artifactIds: picked });
+      }
+      if (Array.isArray(payload.inputItems)) {
+        for (const it of payload.inputItems) {
+          const clean = String(it || "").replace(/\s+/g, " ").trim().slice(0, 300);
+          if (clean && items.length < 60) items.push(clean);
+        }
+      }
+      if (!artifacts.length && !items.length) return null;
+      return {
+        parentMissionId: sources[0]?.missionId || m.parentMissionId || null,
+        parentTitle: sources.length === 1 ? sources[0].label : (sources.length + " upstream steps"),
+        sources,
+        artifactIds: artifacts.map((a) => a.id),
+        artifacts,
+        items,
+        excerpt: excerpts.join("\n\n").slice(0, 1200),
+        at: nowIso(),
+      };
+    }
+
     const parentHit = findRawWithSource(m.parentMissionId);
     const parent = parentHit?.mission || all.find((x) => x.id === m.parentMissionId);
     if (!parent) {
@@ -3267,7 +3334,6 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return null;
     }
     if (!m.followUp) return null;
-    const engineRef = { get: (id) => { const h = findRawWithSource(id); if (!h) { const e = new Error("mission not found"); e.status = 404; throw e; } return present(h.mission); } };
     const available = missionArtifacts(engineRef, parent.id);
     let ids;
     if (Array.isArray(payload.inputArtifactIds)) ids = payload.inputArtifactIds.map((x) => String(x).slice(0, 120));
@@ -3296,7 +3362,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const base = memoryApiBase();
     const token = mintMemoryReadToken({ missionId: m.id, role: actor?.role || null, kind: actor?.kind === "supervisor" ? "supervisor" : "worker" });
     const auth = ' -H "Authorization: Bearer ' + token + '"';
-    const lines = ["INPUT FROM PARENT MISSION " + JSON.stringify(inp.parentTitle || inp.parentMissionId) + " (" + inp.parentMissionId + ") — artifacts by reference:"];
+    const header = Array.isArray(inp.sources) && inp.sources.length > 1
+      ? "INPUTS FROM UPSTREAM PIPELINE STEPS (" + inp.sources.map((x) => x.label || x.missionId).join(", ") + ") — artifacts by reference:"
+      : "INPUT FROM PARENT MISSION " + JSON.stringify(inp.parentTitle || inp.parentMissionId) + " (" + inp.parentMissionId + ") — artifacts by reference:";
+    const lines = [header];
     for (const a of inp.artifacts || []) {
       lines.push("- " + a.id + " | " + a.type + (a.kind && a.kind !== a.type ? "/" + a.kind : "") + " | " + (a.title || a.name) + " | " + formatBytes(a.size) + (a.summary ? " | " + a.summary : ""));
     }
@@ -3409,6 +3478,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       escalation: null,
       blackboard: emptyBlackboard(),
       parentMissionId: payload.parentMissionId ? String(payload.parentMissionId).slice(0, 80) : null,
+      pipelineRunId: payload.pipelineRunId ? String(payload.pipelineRunId).slice(0, 80) : null,
+      pipelineStepId: payload.pipelineStepId ? String(payload.pipelineStepId).slice(0, 80) : null,
       followUp: Boolean(payload.parentMissionId) && (payload.followUp === true || Array.isArray(payload.inputArtifactIds) || Array.isArray(payload.inputItems)),
       inputs: null,
       domain: payload.domain ? String(payload.domain).trim().slice(0, 60) : null,
@@ -3438,7 +3509,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     else m.requireHumanApproval = payload.requireHumanApproval === true;
 
     const all = load();
-    if (m.parentMissionId) {
+    if (m.parentMissionId || (Array.isArray(payload.inputSources) && payload.inputSources.length)) {
       try { m.inputs = buildMissionInputs(m, payload, all); } catch (e) { if (m.followUp) throw e; }
     }
     if (m.parentMissionId) {

@@ -9,8 +9,10 @@ import { pool, pc, uuid, q, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/pap
 import { getActiveAdapter } from "../adapters/registry.js";
 import { syncDemoStepLogs } from "./playbook-activity.js";
 import {
-  MAX_FANOUT, DEFAULT_FANOUT, bad, clampNum, cleanFanout, assertAcyclic, normalizeSteps, parseFanoutSpec, demoFanoutItems,
+  MAX_FANOUT, DEFAULT_FANOUT, bad, clampNum, cleanFanout, cleanStepType, cleanMissionConfig, cleanGateConfig, cleanStepInputs,
+  assertAcyclic, normalizeSteps, parseFanoutSpec, demoFanoutItems,
 } from "./playbook-dag.js";
+import { reportArtifactId, missionArtifacts } from "../routes/artifacts.js";
 
 const PLAYBOOKS_FILE = "playbooks.json";
 const RUNS_FILE = "playbook-runs.json";
@@ -132,6 +134,107 @@ export function presetPlaybooks() {
       createdAt: at,
       updatedAt: at,
     },
+    {
+      id: "pb-analyze-approve-fix-review",
+      name: "Analyze → Approve → Fix → Review",
+      description: "Multi-mission DAG pipeline: Analyze with Hub & Spoke, wait at a human gate with the Report, Fix with a squad, then Review with Mesh Pair.",
+      projectId: null,
+      budgetCapUsd: 25,
+      approveBeforePush: false,
+      builtin: true,
+      steps: [
+        {
+          id: "analyze",
+          type: "mission",
+          label: "Analyze",
+          agentId: null,
+          promptTemplate: "Analyze the codebase for: {{task}}. Produce a structured Report with prioritized findings and concrete recommendations.",
+          requireApproval: false,
+          gate: false,
+          gateConfig: null,
+          mission: cleanMissionConfig({
+            topologyId: "preset-hub-spoke",
+            goalTemplate: "Analyze the codebase for: {{task}}. Produce a structured Report with prioritized findings and concrete recommendations.",
+            autonomyPolicy: "full_auto",
+            budgetCapUsd: 5,
+            maxCycles: 4,
+            maxWorkers: 3,
+            requireIntegrationGate: false,
+          }),
+          inputs: [],
+          dependsOn: [],
+          fanout: null,
+          estimatedSec: 180,
+        },
+        {
+          id: "approve",
+          type: "gate",
+          label: "Human Approval",
+          agentId: null,
+          promptTemplate: "",
+          requireApproval: true,
+          gate: true,
+          gateConfig: cleanGateConfig({
+            kind: "human",
+            show: ["analyze.report"],
+            prompt: "Review the Analyze report and approve to proceed with Fix.",
+          }),
+          mission: null,
+          inputs: [],
+          dependsOn: ["analyze"],
+          fanout: null,
+          estimatedSec: 30,
+        },
+        {
+          id: "fix",
+          type: "mission",
+          label: "Fix",
+          agentId: null,
+          promptTemplate: "Implement the approved fixes for: {{task}}. Open a clean PR.",
+          requireApproval: false,
+          gate: false,
+          gateConfig: null,
+          mission: cleanMissionConfig({
+            topologyId: "preset-hub-spoke",
+            goalTemplate: "Implement the approved fixes for: {{task}}. Open a clean PR.",
+            autonomyPolicy: "full_auto",
+            budgetCapUsd: 12,
+            maxCycles: 6,
+            maxWorkers: 4,
+            requireIntegrationGate: true,
+          }),
+          inputs: [{ from: "analyze", select: "report" }],
+          dependsOn: ["approve"],
+          fanout: null,
+          estimatedSec: 300,
+        },
+        {
+          id: "review",
+          type: "mission",
+          label: "Review",
+          agentId: null,
+          promptTemplate: "Review the Fix step output and PR {{steps.fix.prUrl}} for: {{task}}. Verify correctness, edge cases, and report final verdict.",
+          requireApproval: false,
+          gate: false,
+          gateConfig: null,
+          mission: cleanMissionConfig({
+            topologyId: "preset-mesh-pair",
+            goalTemplate: "Review the Fix step output and PR {{steps.fix.prUrl}} for: {{task}}. Verify correctness, edge cases, and report final verdict.",
+            autonomyPolicy: "full_auto",
+            budgetCapUsd: 6,
+            maxCycles: 4,
+            maxWorkers: 2,
+            requireIntegrationGate: false,
+          }),
+          inputs: [{ from: "analyze", select: "report" }, { from: "fix", select: "all" }],
+          dependsOn: ["fix"],
+          fanout: null,
+          estimatedSec: 180,
+        },
+      ],
+      createdAt: at,
+      updatedAt: at,
+    },
   ];
 }
 
@@ -141,6 +244,7 @@ function cleanPlaybook(body, prev = null) {
   return {
     name,
     description: body.description != null ? String(body.description).trim().slice(0, 400) : (prev?.description || ""),
+    projectId: body.projectId !== undefined ? (body.projectId ? String(body.projectId).trim().slice(0, 80) : null) : (prev?.projectId || null),
     budgetCapUsd: Math.round(clampNum(body.budgetCapUsd, 0, 100000, prev?.budgetCapUsd ?? 10) * 100) / 100,
     approveBeforePush: body.approveBeforePush != null ? Boolean(body.approveBeforePush) : Boolean(prev?.approveBeforePush),
     steps: body.steps != null ? normalizeSteps(body.steps) : (prev?.steps || normalizeSteps([{ label: "Step 1" }])),
@@ -158,7 +262,18 @@ function migratePlaybook(p) {
     const fanout = cleanFanout(s.fanout);
     const prevFan = s.fanout?.enabled ? { enabled: true, maxWorkers: s.fanout.maxWorkers, defaultAgentId: s.fanout.defaultAgentId || null } : null;
     if ((prevFan || fanout) && JSON.stringify(prevFan) !== JSON.stringify(fanout)) changed = true;
-    return { ...s, id, gate, requireApproval: gate, fanout };
+    const type = cleanStepType(s.type);
+    return {
+      ...s,
+      id,
+      type,
+      gate: type === "gate" ? true : gate,
+      requireApproval: type === "gate" ? true : gate,
+      gateConfig: type === "gate" ? cleanGateConfig(s.gateConfig) : (s.gateConfig || null),
+      mission: type === "mission" ? cleanMissionConfig(s.mission) : (s.mission || null),
+      inputs: type === "mission" ? cleanStepInputs(s.inputs) : [],
+      fanout: type === "task" ? fanout : null,
+    };
   });
   steps.forEach((s, i) => {
     if (s.dependsOn == null) {
@@ -233,7 +348,11 @@ export function matchFanoutAgent(agents, item, fanout) {
   return matchAgent(list, { agentId: null, label: item?.title || "Coder" });
 }
 
-export function createPlaybooks({ memory, refresh }) {
+export function createPlaybooks({ memory, refresh, missions = null, projects = null }) {
+  let missionsRef = missions;
+  let projectsRef = projects;
+  function setMissions(ref) { missionsRef = ref || null; }
+  function setProjects(ref) { projectsRef = ref || null; }
   let playbooks = null;
   let runs = null;
   let timer = null;
@@ -546,6 +665,10 @@ export function createPlaybooks({ memory, refresh }) {
   function cancelStepRuns(run, s) {
     if (!s) return;
     s.cancelRequested = true;
+    if (s.type === "mission" && s.missionId && missionsRef?.stop) {
+      try { missionsRef.stop(s.missionId, "pipeline_stopped"); } catch { /* already finished */ }
+      return;
+    }
     if (run.mode === "demo") return;
     run.cancelWatchUntil = Date.now() + CANCEL_WATCH_MS;
     ensureTimer();
@@ -666,10 +789,44 @@ export function createPlaybooks({ memory, refresh }) {
     }
   }
 
+  function collectGateContext(run, s) {
+    const reportLinks = [];
+    const seen = new Set();
+    const addStep = (up) => {
+      if (!up || !up.missionId || seen.has(up.missionId)) return;
+      seen.add(up.missionId);
+      reportLinks.push({
+        stepId: up.id,
+        label: up.label,
+        missionId: up.missionId,
+        reportArtifactId: reportArtifactId(up.missionId),
+        summary: String(up.outputs?.reportSummary || up.output || "").slice(0, 400),
+        prUrl: up.outputs?.prs?.[0] || up.prUrl || null,
+      });
+    };
+    for (const spec of s.gateConfig?.show || []) {
+      const refStepId = String(spec).split(".")[0];
+      const up = run.steps.find((x) => x.id === refStepId || x.stepId === refStepId);
+      addStep(up);
+    }
+    if (!reportLinks.length) {
+      for (const d of depsOf(run, s)) addStep(d);
+    }
+    return {
+      prompt: s.gateConfig?.prompt || "",
+      reportLinks,
+    };
+  }
+
   function launchReady(run) {
     const ready = run.steps.filter((s) => s.status === "pending" && depsSucceeded(run, s));
     for (const s of ready) {
       if (run.finishedAt) return;
+      if (s.type === "gate") {
+        s.gateContext = collectGateContext(run, s);
+        armGate(run, s, "human_gate");
+        continue;
+      }
       const gate = needsGate(run, s);
       if (gate) armGate(run, s, gate);
       else startNode(run, s);
@@ -778,10 +935,169 @@ export function createPlaybooks({ memory, refresh }) {
     return Math.max(0.05, Math.round(base * s * 100) / 100);
   }
 
+  function renderMissionTemplate(template, run, prev, upstream) {
+    let out = String(template || "{{task}}")
+      .replaceAll("{{task}}", run.task || "")
+      .replaceAll("{{prev_output}}", prev || "")
+      .replaceAll("{{upstream_outputs}}", upstream || "");
+    out = out.replace(/\{\{steps\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\}\}/g, (_, sid, field) => {
+      const st = run.steps.find((x) => x.id === sid || x.stepId === sid);
+      if (!st) return "";
+      if (field === "prUrl") return st.outputs?.prs?.[0] || st.prUrl || "";
+      if (field === "missionId") return st.missionId || "";
+      if (field === "reportId") return st.missionId ? reportArtifactId(st.missionId) : "";
+      if (field === "verdict") return st.outputs?.verdict || "";
+      return String(st[field] ?? "");
+    });
+    return out.trim().slice(0, 4000);
+  }
+
+  function collectMissionInputSources(run, s) {
+    const sources = [];
+    const seen = new Set();
+    const pushStep = (up, select = "report", extraItems = []) => {
+      if (!up || !up.missionId || seen.has(up.missionId + ":" + select)) return;
+      seen.add(up.missionId + ":" + select);
+      sources.push({
+        missionId: up.missionId,
+        select: select || "report",
+        label: up.label || up.id,
+        items: Array.isArray(extraItems) ? extraItems : [],
+      });
+    };
+    const gateItems = [];
+    for (const d of depsOf(run, s)) {
+      if (d?.type === "gate" && Array.isArray(d.selectedItems)) gateItems.push(...d.selectedItems);
+    }
+    if (Array.isArray(s.inputs) && s.inputs.length) {
+      for (const inp of s.inputs) {
+        const up = run.steps.find((x) => x.id === inp.from || x.stepId === inp.from);
+        if (up?.missionId) pushStep(up, inp.select || "report", gateItems);
+      }
+    } else {
+      const queue = [...depsOf(run, s)];
+      const visited = new Set();
+      while (queue.length) {
+        const cur = queue.shift();
+        if (!cur || visited.has(cur.id)) continue;
+        visited.add(cur.id);
+        if (cur.missionId) pushStep(cur, "report", gateItems);
+        else if (cur.type === "gate") queue.push(...depsOf(run, cur));
+      }
+    }
+    return sources;
+  }
+
+  function startMissionStep(run, s, prev, upstream) {
+    if (!missionsRef?.create) {
+      failNode(run, s, "missions engine is not wired");
+      return;
+    }
+    const cfg = s.mission || cleanMissionConfig(null);
+    const spent = run.steps.reduce((a, x) => a + (x.costUsd || 0), 0);
+    const remaining = run.budgetCapUsd > 0 ? Math.max(0.1, Math.round((run.budgetCapUsd - spent) * 100) / 100) : null;
+    const stepCap = cfg.budgetCapUsd > 0 ? cfg.budgetCapUsd : null;
+    const effectiveBudget = (stepCap && remaining != null)
+      ? Math.min(stepCap, remaining)
+      : (stepCap || remaining || 10);
+    let proj = null;
+    if (run.projectId && projectsRef?.get) {
+      try { proj = projectsRef.get(run.projectId); } catch { proj = null; }
+    }
+    const topologyId = cfg.topologyId || proj?.defaultTopologyId || null;
+    const inputSources = collectMissionInputSources(run, s);
+    const goal = renderMissionTemplate(cfg.goalTemplate || s.promptTemplate || "{{task}}", run, prev, upstream) || run.task;
+    s.startedAt = nowIso();
+    s.expectedSec = Math.round(historyAvgSec(run.playbookId, s.stepId, s.label) || s.estimatedSec || 180);
+    s.tokens = 0;
+    s.costUsd = 0;
+    try {
+      const created = missionsRef.create({
+        title: (run.playbookName + " · " + s.label).slice(0, 100),
+        goal,
+        topologyId,
+        projectIds: run.projectId ? [run.projectId] : [],
+        budgetCapUsd: effectiveBudget,
+        maxCycles: cfg.maxCycles || 6,
+        maxWorkers: cfg.maxWorkers || 4,
+        autonomyPolicy: cfg.autonomyPolicy || "full_auto",
+        requireIntegrationGate: Boolean(cfg.requireIntegrationGate),
+        repoPath: cfg.repoPath || null,
+        baseRef: cfg.baseRef || null,
+        targetNode: cfg.targetNode || "auto",
+        adapterMode: run.mode,
+        pipelineRunId: run.id,
+        pipelineStepId: s.id,
+        inputSources,
+      });
+      s.missionId = created.id;
+      s.missionStatus = created.status;
+      s.topologyId = created.topologyId || topologyId;
+      s.topologyName = created.topologyName || null;
+      s.status = "running";
+      s.prompt = goal;
+    } catch (e) {
+      failNode(run, s, e?.message || String(e));
+      return;
+    }
+    syncCursor(run);
+    saveRuns();
+    broadcast(run);
+    ensureTimer();
+  }
+
+  function syncMissionStep(run, s) {
+    if (s.type !== "mission" || !s.missionId || !missionsRef?.get) return false;
+    let m;
+    try { m = missionsRef.get(s.missionId); } catch { return false; }
+    s.missionStatus = m.status;
+    s.tokens = Number(m.tokens || 0);
+    s.costUsd = Math.round(Number(m.costUsd || 0) * 10000) / 10000;
+    if (m.prUrl) s.prUrl = m.prUrl;
+    if (m.topologyName && !s.topologyName) s.topologyName = m.topologyName;
+    if (checkBudget(run)) return true;
+    if (m.status === "done") {
+      const prs = [...new Set([m.prUrl, ...(m.workers || []).map((w) => w.prUrl)].filter(Boolean))];
+      let files = [];
+      try {
+        files = missionArtifacts(missionsRef, m.id)
+          .filter((a) => a.type !== "report")
+          .map((a) => ({ id: a.id, name: a.name, title: a.title, type: a.type, size: a.size }));
+      } catch {}
+      const reportText = String(m.result?.text || m.summary || "").trim();
+      const verdict = /\b(reject|changes_requested|block|fail)\b/i.test(reportText) ? "changes_requested" : "approved";
+      s.outputs = {
+        missionId: m.id,
+        reportArtifactId: reportArtifactId(m.id),
+        reportSummary: reportText.slice(0, 600),
+        files,
+        prs,
+        verdict,
+      };
+      s.output = reportText.slice(0, 3000) || (s.label + " mission completed");
+      s.status = "succeeded";
+      s.finishedAt = nowIso();
+      onNodeSucceeded(run, s);
+      return true;
+    }
+    if (["failed", "stopped", "budget_stopped", "cancelled"].includes(m.status)) {
+      s.status = (m.status === "stopped" || m.status === "cancelled") ? "cancelled" : "failed";
+      s.error = m.error || ("Mission " + m.status);
+      s.finishedAt = nowIso();
+      pump(run);
+      return true;
+    }
+    return false;
+  }
+
   function startNode(run, s) {
     run.status = "running";
     const upstream = upstreamText(run, s);
     const prev = prevOutput(run, s);
+    if (s.type === "mission") {
+      startMissionStep(run, s, prev, upstream);
+      return;
+    }
     s.prompt = renderPrompt(s.promptTemplate, run.task, prev, upstream);
     s.startedAt = nowIso();
     const agents = memory.state?.agents || [];
@@ -965,6 +1281,11 @@ export function createPlaybooks({ memory, refresh }) {
     const finished = [];
     let progress = false;
     for (const s of running) {
+      if (s.type === "mission") {
+        if (syncMissionStep(run, s)) return;
+        progress = true;
+        continue;
+      }
       const result = advanceDemo(run, s);
       if (result === "budget") return;
       if (result === "done") finished.push(s);
@@ -1009,6 +1330,10 @@ export function createPlaybooks({ memory, refresh }) {
     const active = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
     for (const s of active) {
       if (run.finishedAt || !ACTIVE_RUN.has(run.status)) return;
+      if (s.type === "mission") {
+        if (syncMissionStep(run, s)) return;
+        continue;
+      }
       const runsAll = memory.state.runs || [];
       let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
       if (!pr && s.issueId) {
@@ -1065,6 +1390,10 @@ export function createPlaybooks({ memory, refresh }) {
     const active = run.steps.filter((s) => ACTIVE_NODE.has(s.status));
     for (const s of active) {
       if (run.finishedAt || !ACTIVE_RUN.has(run.status)) return;
+      if (s.type === "mission") {
+        if (syncMissionStep(run, s)) return;
+        continue;
+      }
       const runsAll = local.peekRuns?.() || memory.state?.runs || [];
       let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
       if (!pr && s.issueId) {
@@ -1190,9 +1519,19 @@ export function createPlaybooks({ memory, refresh }) {
     return {
       id: def.id,
       stepId: def.id,
+      type: cleanStepType(def.type),
       parentStepId: null,
       isDynamic: false,
       label: def.label,
+      mission: def.mission ? { ...def.mission } : null,
+      gateConfig: def.gateConfig ? { ...def.gateConfig, show: [...(def.gateConfig.show || [])] } : null,
+      inputs: Array.isArray(def.inputs) ? def.inputs.map((x) => ({ ...x })) : [],
+      missionId: null,
+      missionStatus: null,
+      topologyId: def.mission?.topologyId || null,
+      topologyName: null,
+      outputs: null,
+      gateContext: null,
       agentId: def.agentId || null,
       agentName: null,
       promptTemplate: def.promptTemplate,
@@ -1222,6 +1561,7 @@ export function createPlaybooks({ memory, refresh }) {
       id: uid("pbr"),
       playbookId: p.id,
       playbookName: p.name,
+      projectId: body.projectId ? String(body.projectId).trim().slice(0, 80) : (p.projectId || null),
       task,
       budgetCapUsd: cap,
       approveBeforePush: Boolean(p.approveBeforePush),
@@ -1265,7 +1605,7 @@ export function createPlaybooks({ memory, refresh }) {
     return waiting[0];
   }
 
-  function approve(runId, via = "ui", stepId = null) {
+  function approve(runId, via = "ui", stepId = null, opts = {}) {
     const run = findRun(runId);
     if (!ACTIVE_RUN.has(run.status)) throw bad("run is not waiting for approval", 409);
     const s = pickWaiting(run, stepId);
@@ -1273,12 +1613,23 @@ export function createPlaybooks({ memory, refresh }) {
     s.approved = true;
     s.approvedVia = via;
     s.approvedAt = nowIso();
+    if (opts?.note) s.approvedNote = String(opts.note).slice(0, 500);
+    if (Array.isArray(opts?.selectedItems)) {
+      s.selectedItems = opts.selectedItems.map((x) => String(x || "").trim().slice(0, 300)).filter(Boolean).slice(0, 60);
+    }
     if (s.gateSince) {
       const paused = (Date.now() - new Date(s.gateSince).getTime()) / 1000;
       run.pausedSec = (run.pausedSec || 0) + paused;
       s.pausedSec = (s.pausedSec || 0) + paused;
     }
-    s.status = "pending";
+    if (s.type === "gate") {
+      s.status = "succeeded";
+      s.startedAt = s.startedAt || s.gateSince || nowIso();
+      s.finishedAt = nowIso();
+      s.output = "Approved via " + via + (s.approvedNote ? ": " + s.approvedNote : "");
+    } else {
+      s.status = "pending";
+    }
     pump(run);
     return decorate(run);
   }
@@ -1418,6 +1769,8 @@ export function createPlaybooks({ memory, refresh }) {
           since: s.gateSince || r.gate?.since || r.startedAt,
           costUsd,
           budgetCapUsd: r.budgetCapUsd ?? null,
+          stepType: s.type || "task",
+          gateContext: s.gateContext || null,
         });
       });
     }
@@ -1467,5 +1820,5 @@ export function createPlaybooks({ memory, refresh }) {
     return run.tgMessageId;
   }
 
-  return { list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
+  return { setMissions, setProjects, list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }

@@ -900,12 +900,16 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
       lines: [
         "Step " + (idx + 1) + "/" + (run.steps?.length || 0) + " · <b>" + esc(s?.label || "Step") + "</b> is waiting for your approval"
           + (s?.gateReason === "push" ? " (approve before push)" : ""),
+        ...(s?.gateContext?.reportLinks?.[0]?.summary ? ["Report: " + esc(short(s.gateContext.reportLinks[0].summary, 240))] : []),
         "Spent <b>" + fmtUsd(run.costUsd) + "</b>" + (run.budgetCapUsd ? " / " + fmtUsd(run.budgetCapUsd) : "") + " · " + fmtTokens(run.tokens) + " tok",
       ],
       footer: kyivTime(),
       buttons: [
         [btn("Approve", "pb:approve:" + (s && (s.id || s.stepId) ? run.id + ":" + (s.id || s.stepId) : run.id)), btn("Reject", "pb:reject:" + (s && (s.id || s.stepId) ? run.id + ":" + (s.id || s.stepId) : run.id)), btn("Stop", "pb:stop:" + run.id)],
-        [openBtn({ view: "playbooks", run: run.id })],
+        [
+          openBtn({ view: "playbooks", run: run.id }),
+          ...(s?.gateContext?.reportLinks?.[0]?.missionId ? [openBtn({ view: "missions", mission: s.gateContext.reportLinks[0].missionId, tab: "artifacts" }, "Open Report")] : []),
+        ],
       ],
     });
     try {
