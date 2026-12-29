@@ -23,6 +23,7 @@ export default function CommandPalette({
   onOpenProject,
   onOpenMission,
   onNewMission,
+  onNewProject,
   sceneMode,
   showLabels,
   heatmap,
@@ -78,10 +79,13 @@ export default function CommandPalette({
     if (onNewMission) {
       out.push({ id: "act-new-mission", icon: Cpu, group: "Create", label: "New Mission", hint: "launch supervisor orchestrator", run: () => onNewMission() });
     }
+    if (onNewProject) {
+      out.push({ id: "act-new-project", icon: FolderKanban, group: "Create", label: "New Project", hint: "group repos, memory & environments", run: () => onNewProject() });
+    }
     out.push({ id: "act-new-task", icon: Plus, group: "Create", label: "New Task", hint: "assign a single task to an agent", run: () => onNewTask() });
 
     // Projects (new Projects model)
-    out.push({ id: "proj-all", icon: FolderKanban, group: "Projects", label: "All projects", hint: "clear top filter", run: () => onProject("all") });
+    out.push({ id: "proj-all", icon: FolderKanban, group: "Projects", label: "All projects", hint: "view all projects", run: () => onMode("projects", "all") });
     for (const p of projects || []) {
       const repoLabel = (p.repos || []).map((r) => r.slug || (r.path || "").split("/").filter(Boolean).pop()).filter(Boolean).join(", ");
       out.push({
@@ -125,7 +129,7 @@ export default function CommandPalette({
     for (const m of modes) {
       out.push({ id: "mode-" + m.id, icon: m.icon || LayoutGrid, group: "Views", label: "Go to " + m.label, hint: mode === m.id ? "current" : "view", run: () => onMode(m.id) });
     }
-    out.push({ id: "view-agents", icon: Eye, group: "Views", label: "Go to Nodes › Agents", hint: "agent cards & limits", run: () => onMode("nodes", "agents") });
+    out.push({ id: "view-agents", icon: Eye, group: "Views", label: "Go to Machines › Agents", hint: "agent cards & limits", run: () => onMode("nodes", "agents") });
     out.push({ id: "view-timeline", icon: GanttChart, group: "Views", label: "Go to Analytics › Timeline", hint: "run timeline", run: () => onMode("analytics", "timeline") });
     out.push({ id: "view-budgets", icon: SlidersHorizontal, group: "Views", label: "Go to Analytics › Budgets", hint: "usage & spend", run: () => onMode("analytics", "budgets") });
 

@@ -27,9 +27,9 @@ Screenshots use fictional demo data.
 | --- | --- |
 | ![Topology cards explaining when to use each preset or custom topology](docs/screenshots/topologies.png) | ![Hub and remote worker nodes with CPU, RAM, and repositories](docs/screenshots/nodes.png) |
 
-| Nodes › Agents | Analytics |
+| Machines › Agents | Analytics |
 | --- | --- |
-| ![Agent settings drawer in Nodes › Agents](docs/screenshots/agents-drawer.png) | ![Cost and token analytics](docs/screenshots/analytics.png) |
+| ![Agent settings drawer in Machines › Agents](docs/screenshots/agents-drawer.png) | ![Cost and token analytics](docs/screenshots/analytics.png) |
 
 ### Themes
 
@@ -64,7 +64,7 @@ Five themes are available: **OLED Pro**, **Cyberpunk**, **Anime**, **Paper Studi
   - **Model-Tier Routing**: assign `reasoning` / `balanced` / `fast` tiers (plus optional model overrides) per agent node and propagate them to spawned workers.
 
 ### Control Room & Observability
-- **Nodes › Agents** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.
+- **Machines › Agents** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.
 - **Live console** — open an agent and stream that run: tool calls, step markers, warnings. Pause, follow, filter, and copy.
 - **Stop / Retry** — `POST /api/tasks/:id/stop` and `/retry` accept a run id, an issue id, or an identifier such as `ATL-12`. Stop cancels the heartbeat run. Retry wakes the agent. The same actions work from the inbox, the Work grid, and Telegram.
 - **Budgets** — daily and monthly caps per agent, stored on the server. Bars warn at 80% and turn hot at 100%. Warnings land in the Attention inbox.

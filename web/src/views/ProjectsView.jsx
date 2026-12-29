@@ -2,10 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowRight, CheckCircle2, Database, ExternalLink, Folder, FolderGit2,
   GitBranch, GitPullRequest, Globe, LayoutGrid, Plus, RefreshCw, Server, Settings,
-  Sparkles, Trash2, Workflow, XCircle, AlertCircle,
+  Pencil, Sparkles, Trash2, Workflow, X, XCircle, AlertCircle,
 } from "lucide-react";
 import {
-  api, createProject, deleteProject, getProjectHealth, listProjects, listWorkers, updateProject,
+  api, createProject, deleteProject, getProjectHealth, listProjects, listWorkers, mergeProject, updateProject,
 } from "../api.js";
 import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { pushToast } from "../toast.js";
@@ -130,66 +130,261 @@ function NewProjectModal({ scopes, topologies, onClose, onCreated }) {
   };
 
   return (
-    <Modal open onClose={onClose} title="New Project" subtitle="Group repositories, memory, environments, and missions" size="md">
-      <form onSubmit={submit} className="space-y-3">
-        <label className="block text-xs text-white/60">Name
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Cargofy Multimodal" className="mt-1" autoFocus />
-        </label>
-        <label className="block text-xs text-white/60">Description
-          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Short summary of what this project owns" className="mt-1" />
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label className="block text-xs text-white/60">Primary repo path
-            <Input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="/data/repos/my-repo" className="mt-1 mono" />
-          </label>
-          <label className="block text-xs text-white/60">GitHub slug (optional)
-            <Input value={repoSlug} onChange={(e) => setRepoSlug(e.target.value)} placeholder="owner/repo" className="mt-1 mono" />
-          </label>
+    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="New Project" className="pb-launch msn-launch-modal">
+      <form onSubmit={submit} className="msn-modal-form" data-new-project-form="1">
+        <div className="msn-modal-head">
+          <div className="min-w-0">
+            <div className="mono text-[10px] tracking-[0.2em] text-accent">NEW PROJECT</div>
+            <div className="text-[15px] font-semibold">Group repositories, memory, environments, and missions</div>
+          </div>
+          <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label className="block text-xs text-white/60">Project memory scope
-            <div className="mt-1">
+        <div className="msn-modal-body scroll-thin">
+          <label className="pb-field">
+            <span>Name</span>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Cargofy Multimodal" autoFocus required />
+          </label>
+          <label className="pb-field">
+            <span>Description</span>
+            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Short summary of what this project owns" />
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="pb-field">
+              <span>Primary repo path</span>
+              <Input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="/data/repos/my-repo" className="mono" />
+            </label>
+            <label className="pb-field">
+              <span>GitHub slug (optional)</span>
+              <Input value={repoSlug} onChange={(e) => setRepoSlug(e.target.value)} placeholder="owner/repo" className="mono" />
+            </label>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="pb-field">
+              <span>Project memory scope</span>
               <Select
                 ariaLabel="Memory scope"
                 value={memoryScopeId || "__none__"}
                 onValueChange={(v) => setMemoryScopeId(v === "__none__" ? "" : v)}
                 options={[{ value: "__none__", label: "None" }, ...projectScopes.map((s) => ({ value: s.id, label: s.name }))]}
               />
-            </div>
-          </label>
-          <label className="block text-xs text-white/60">Default topology
-            <div className="mt-1">
+            </label>
+            <label className="pb-field">
+              <span>Default topology</span>
               <Select
                 ariaLabel="Default topology"
                 value={defaultTopologyId || "__none__"}
                 onValueChange={(v) => setDefaultTopologyId(v === "__none__" ? "" : v)}
                 options={[{ value: "__none__", label: "None" }, ...topologies.map((t) => ({ value: t.id, label: t.name }))]}
               />
-            </div>
-          </label>
-        </div>
-        <div>
-          <div className="text-xs text-white/60 mb-1.5">Accent color</div>
-          <div className="flex items-center gap-2">
-            {COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setColor(c)}
-                aria-label={"Color " + c}
-                className={"w-6 h-6 rounded-full border-2 transition " + (color === c ? "border-white scale-110" : "border-transparent opacity-70 hover:opacity-100")}
-                style={{ background: c }}
-              />
-            ))}
+            </label>
           </div>
+          <div className="pb-field">
+            <span>Accent color</span>
+            <div className="flex items-center gap-2 pt-0.5">
+              {COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setColor(c)}
+                  aria-label={"Color " + c}
+                  className={"w-6 h-6 rounded-full border-2 transition " + (color === c ? "border-white scale-110" : "border-transparent opacity-70 hover:opacity-100")}
+                  style={{ background: c }}
+                />
+              ))}
+            </div>
+          </div>
+          {err && <div className="mono text-[11px] text-red-400">{err}</div>}
         </div>
-        {err && <div className="mono text-[11px] text-red-400">{err}</div>}
-        <div className="flex items-center justify-end gap-2 pt-2">
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant="primary" size="sm" type="submit" disabled={busy}>{busy ? "Creating…" : "Create project"}</Button>
+        <div className="msn-modal-foot">
+          <Button type="button" variant="ghost" size="md" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button type="submit" variant="primary" size="md" disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create project"}</Button>
         </div>
       </form>
     </Modal>
+  );
+}
+
+function ProjectReposTab({ project, workers = [], onSaved }) {
+  const repos = project.repos || [];
+  const [adding, setAdding] = useState(false);
+  const [editIdx, setEditIdx] = useState(null);
+  const [draft, setDraft] = useState({ path: "", slug: "", baseBranch: "origin/main", isDefault: false });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    setAdding(false);
+    setEditIdx(null);
+    setErr("");
+  }, [project.id]);
+
+  const persistRepos = async (nextRepos, msg) => {
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await updateProject(project.id, { repos: nextRepos });
+      pushToast({ ok: true, text: msg });
+      onSaved?.(res.project);
+      return true;
+    } catch (ex) {
+      setErr(ex.message || "Failed to update repositories");
+      pushToast({ ok: false, text: ex.message });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startAdd = () => {
+    setEditIdx(null);
+    setDraft({ path: "", slug: "", baseBranch: "origin/main", isDefault: repos.length === 0 });
+    setAdding(true);
+    setErr("");
+  };
+
+  const startEdit = (idx) => {
+    const r = repos[idx];
+    setAdding(false);
+    setEditIdx(idx);
+    setDraft({ path: r.path || "", slug: r.slug || "", baseBranch: r.baseBranch || "origin/main", isDefault: Boolean(r.isDefault) });
+    setErr("");
+  };
+
+  const submitForm = async (e) => {
+    e.preventDefault();
+    if (!draft.path.trim() && !draft.slug.trim()) {
+      setErr("Provide a repository path or GitHub slug.");
+      return;
+    }
+    const clean = {
+      path: draft.path.trim(),
+      slug: draft.slug.trim(),
+      baseBranch: draft.baseBranch.trim() || "origin/main",
+      isDefault: Boolean(draft.isDefault),
+    };
+    let next;
+    if (editIdx != null) {
+      next = repos.map((r, i) => (i === editIdx ? clean : (clean.isDefault ? { ...r, isDefault: false } : r)));
+    } else {
+      next = clean.isDefault
+        ? [...repos.map((r) => ({ ...r, isDefault: false })), clean]
+        : [...repos, clean];
+    }
+    const ok = await persistRepos(next, editIdx != null ? "Repository updated" : "Repository linked");
+    if (ok) {
+      setAdding(false);
+      setEditIdx(null);
+    }
+  };
+
+  const setDefaultRepo = (idx) => {
+    const next = repos.map((r, i) => ({ ...r, isDefault: i === idx }));
+    persistRepos(next, "Default repository updated");
+  };
+
+  const removeRepo = (idx) => {
+    const next = repos.filter((_, i) => i !== idx);
+    if (next.length > 0 && !next.some((r) => r.isDefault)) next[0] = { ...next[0], isDefault: true };
+    persistRepos(next, "Repository removed");
+  };
+
+  return (
+    <div className="space-y-3" data-project-repos-tab="1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">
+          Linked Repositories ({repos.length})
+        </div>
+        <Button variant="primary" size="sm" onClick={startAdd} disabled={busy} data-action="add-repo">
+          <Plus size={12} /> Add repository
+        </Button>
+      </div>
+
+      {(adding || editIdx != null) && (
+        <form onSubmit={submitForm} className="glass p-4 space-y-3 border-accent/30" data-repo-form="1">
+          <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">
+            {editIdx != null ? "Edit repository" : "Link repository"}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <label className="pb-field sm:col-span-5">
+              <span>Checkout path</span>
+              <Input value={draft.path} onChange={(e) => setDraft((d) => ({ ...d, path: e.target.value }))} placeholder="/data/repos/my-repo" className="mono" autoFocus />
+            </label>
+            <label className="pb-field sm:col-span-4">
+              <span>GitHub slug (optional)</span>
+              <Input value={draft.slug} onChange={(e) => setDraft((d) => ({ ...d, slug: e.target.value }))} placeholder="owner/repo" className="mono" />
+            </label>
+            <label className="pb-field sm:col-span-3">
+              <span>Base branch</span>
+              <Input value={draft.baseBranch} onChange={(e) => setDraft((d) => ({ ...d, baseBranch: e.target.value }))} placeholder="origin/main" className="mono" />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-xs text-white/75 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={draft.isDefault}
+                onChange={(e) => setDraft((d) => ({ ...d, isDefault: e.target.checked }))}
+              />
+              Default repository for new missions
+            </label>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => { setAdding(false); setEditIdx(null); setErr(""); }} disabled={busy}>Cancel</Button>
+              <Button type="submit" variant="primary" size="sm" disabled={busy}>{busy ? "Saving…" : (editIdx != null ? "Save repository" : "Link repository")}</Button>
+            </div>
+          </div>
+          {err && <div className="mono text-[11px] text-red-400">{err}</div>}
+        </form>
+      )}
+
+      {repos.length === 0 && !adding ? (
+        <div className="glass p-6 text-center text-xs text-white/45 space-y-2">
+          <div>No repositories linked yet.</div>
+          <Button variant="primary" size="sm" onClick={startAdd}>Link a repository</Button>
+        </div>
+      ) : (
+        repos.map((r, i) => {
+          const base = (r.path || "").replace(/\/+$/, "").split("/").pop()?.toLowerCase();
+          const matchingMachines = workers.filter((n) => (n.repos || []).some((nr) => {
+            const p = typeof nr === "string" ? nr : (nr.path || "");
+            return p === r.path || (base && p.toLowerCase().endsWith("/" + base));
+          }));
+          return (
+            <div key={i} className="glass p-4 flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <FolderGit2 size={15} className="text-accent shrink-0" />
+                  <span className="text-sm font-semibold text-[var(--text)]">{r.slug || r.path}</span>
+                  {r.isDefault && <Badge variant="running">default</Badge>}
+                </div>
+                <div className="mono text-xs text-white/55 flex items-center gap-1.5">
+                  <span>{r.path || "—"}</span>
+                  {r.path && <CopyButton text={r.path} label="Copy repo path" />}
+                </div>
+                <div className="mono text-[10px] text-white/40">Base branch: {r.baseBranch || "origin/main"}</div>
+              </div>
+              <div className="flex flex-col items-end gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {matchingMachines.length > 0 ? matchingMachines.map((n) => (
+                    <span key={n.id} className="proj-chip mono"><Server size={11} /> {n.name || n.id}</span>
+                  )) : <span className="mono text-[10px] text-white/35">No machine checkout detected</span>}
+                </div>
+                <div className="flex items-center gap-1">
+                  {!r.isDefault && (
+                    <Button variant="ghost" size="sm" onClick={() => setDefaultRepo(i)} disabled={busy}>Set default</Button>
+                  )}
+                  <Button variant="ghost" size="sm" onClick={() => startEdit(i)} disabled={busy} aria-label="Edit repository">
+                    <Pencil size={12} /> Edit
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => removeRepo(i)} disabled={busy} aria-label="Remove repository">
+                    <Trash2 size={12} />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
   );
 }
 
@@ -199,7 +394,6 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   const [color, setColor] = useState(project.color || COLORS[0]);
   const [memoryScopeId, setMemoryScopeId] = useState(project.memoryScopeId || "");
   const [defaultTopologyId, setDefaultTopologyId] = useState(project.defaultTopologyId || "");
-  const [repos, setRepos] = useState(() => (project.repos || []).map((r) => ({ ...r })));
   const [envs, setEnvs] = useState(() => (project.environments || []).map((e) => ({ ...e })));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -216,17 +410,15 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
     setColor(project.color || COLORS[0]);
     setMemoryScopeId(project.memoryScopeId || "");
     setDefaultTopologyId(project.defaultTopologyId || "");
-    setRepos((project.repos || []).map((r) => ({ ...r })));
     setEnvs((project.environments || []).map((e) => ({ ...e })));
     setErr("");
     setDelErr("");
-  }, [project]);
+    setMergeConfirm(false);
+    setMergeErr("");
+    setMergeTargetId((allProjects || []).find((p) => p.id !== project.id)?.id || "");
+  }, [project, allProjects]);
 
   const projectScopes = scopes.filter((s) => s.scopeType === "project");
-
-  const addRepo = () => setRepos((xs) => [...xs, { path: "", slug: "", baseBranch: "origin/main", isDefault: xs.length === 0 }]);
-  const patchRepo = (idx, patch) => setRepos((xs) => xs.map((r, i) => (i === idx ? { ...r, ...patch } : (patch.isDefault ? { ...r, isDefault: false } : r))));
-  const removeRepo = (idx) => setRepos((xs) => xs.filter((_, i) => i !== idx));
 
   const addEnv = () => setEnvs((xs) => [...xs, { id: "", name: "", url: "", healthzUrl: "", provider: "Dokploy", externalId: "", externalUrl: "" }]);
   const patchEnv = (idx, patch) => setEnvs((xs) => xs.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
@@ -242,7 +434,6 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
         color,
         memoryScopeId: memoryScopeId || null,
         defaultTopologyId: defaultTopologyId || null,
-        repos,
         environments: envs,
       });
       pushToast({ ok: true, text: "Project settings saved" });
@@ -308,27 +499,6 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
               />
             </div>
           </label>
-        </div>
-      </section>
-
-      <section className="glass p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Repositories</div>
-          <Button variant="ghost" size="sm" onClick={addRepo}><Plus size={12} /> Add repo</Button>
-        </div>
-        {repos.length === 0 && <div className="text-xs text-white/40">No repositories linked yet.</div>}
-        <div className="space-y-2">
-          {repos.map((r, idx) => (
-            <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2 rounded border border-white/10 bg-white/[0.02]">
-              <Input value={r.path} onChange={(e) => patchRepo(idx, { path: e.target.value })} placeholder="/data/repos/name" className="sm:col-span-5 mono" />
-              <Input value={r.slug} onChange={(e) => patchRepo(idx, { slug: e.target.value })} placeholder="owner/repo" className="sm:col-span-3 mono" />
-              <Input value={r.baseBranch} onChange={(e) => patchRepo(idx, { baseBranch: e.target.value })} placeholder="origin/main" className="sm:col-span-2 mono" />
-              <div className="sm:col-span-2 flex items-center justify-end gap-1">
-                <Button variant={r.isDefault ? "primary" : "ghost"} size="sm" onClick={() => patchRepo(idx, { isDefault: true })}>{r.isDefault ? "Default" : "Set def"}</Button>
-                <Button variant="ghost" size="sm" onClick={() => removeRepo(idx)} aria-label="Remove repo"><Trash2 size={12} /></Button>
-              </div>
-            </div>
-          ))}
         </div>
       </section>
 
@@ -447,6 +617,8 @@ export default function ProjectsView({
   onLaunchMission,
   onOpenTopology,
   onProjectsChanged,
+  onOpenGlobalMemory,
+  createRequest = null,
 }) {
   const [projects, setProjects] = useState([]);
   const [missions, setMissions] = useState([]);
@@ -456,6 +628,9 @@ export default function ProjectsView({
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("overview");
   const [newOpen, setNewOpen] = useState(false);
+  useEffect(() => {
+    if (createRequest?.nonce) setNewOpen(true);
+  }, [createRequest?.nonce]);
   const [health, setHealth] = useState(null);
   const [healthBusy, setHealthBusy] = useState(false);
   const [listHealth, setListHealth] = useState({});
@@ -729,7 +904,7 @@ export default function ProjectsView({
     { id: "missions", label: "Missions", icon: Sparkles, count: pMissions.length },
     { id: "repos", label: "Repos", icon: FolderGit2, count: (activeProject.repos || []).length },
     { id: "memory", label: "Memory", icon: Database, count: linkedScope?.items?.length || 0 },
-    { id: "artifacts", label: "Artifacts", icon: GitPullRequest, count: prs.length + branches.length + (activeProject.environments || []).length },
+    { id: "artifacts", label: "Artifacts", icon: GitPullRequest, count: prs.length + branches.length },
     { id: "settings", label: "Settings", icon: Settings },
   ];
 
@@ -768,7 +943,6 @@ export default function ProjectsView({
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <Button variant="ghost" size="sm" onClick={() => setTab("settings")}><Settings size={14} /> Settings</Button>
           <Button variant="primary" size="md" onClick={() => onLaunchMission?.({ projectIds: [activeProject.id], repoPath: activeProject.repos?.[0]?.path || "", topologyId: activeProject.defaultTopologyId || "", projectScopeId: activeProject.memoryScopeId || "" })}>
             <Plus size={14} /> New mission
           </Button>
@@ -949,70 +1123,48 @@ export default function ProjectsView({
                 )}
               </section>
 
-              <section className="glass p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Repositories</div>
-                  <button type="button" onClick={() => setTab("settings")} className="mono text-[11px] text-accent hover:underline">+ Link repo</button>
-                </div>
-                {(activeProject.repos || []).length === 0 ? (
-                  <div className="text-xs text-white/40">No repositories linked.</div>
-                ) : (
-                  <div className="space-y-2">
-                    {(activeProject.repos || []).map((r, i) => (
-                      <div key={i} className="p-2.5 rounded border border-white/[0.07] bg-white/[0.02]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-white/90 truncate">{r.slug || r.path}</span>
-                          {r.isDefault && <Badge variant="paused">default</Badge>}
-                        </div>
-                        <div className="mono text-[10px] text-white/45 truncate mt-0.5">
-                          {r.path || "—"} · base {r.baseBranch || "origin/main"}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+              <section className="glass p-3.5 space-y-3" data-overview-summary="1">
+                <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Project Setup</div>
 
-              <section className="glass p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Memory</div>
-                  <button type="button" onClick={() => setTab("memory")} className="mono text-[11px] text-accent hover:underline inline-flex items-center gap-1">
-                    Open Memory <ArrowRight size={11} />
-                  </button>
-                </div>
-                <div className="space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/65">Global scope</span>
-                    <span className="mono text-[11px] text-white/80">{globalScope?.items?.length || 0} items</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/65">Domain scopes</span>
-                    <span className="mono text-[11px] text-white/80">{domainScopes.length} scopes</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-white/65">Project scope ({linkedScope ? linkedScope.name : "unlinked"})</span>
-                    <span className="mono text-[11px] text-accent">{linkedScope?.items?.length || 0} items</span>
-                  </div>
-                </div>
-              </section>
-
-              <section className="glass p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Default Topology</div>
-                  <button type="button" onClick={() => onOpenTopology?.(topo?.id)} className="mono text-[11px] text-accent hover:underline inline-flex items-center gap-1">
-                    Open in Studio <ArrowRight size={11} />
-                  </button>
-                </div>
-                {topo ? (
-                  <div>
-                    <div className="text-sm font-semibold text-white/90">{topo.name}</div>
-                    <div className="mono text-[10px] text-white/45 mt-0.5">
-                      {(topo.nodes || []).length} nodes · {(topo.edges || []).length} links{topo.description ? " · " + topo.description : ""}
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-white/55">Repositories</div>
+                    <div className="text-white/90 font-medium truncate mt-0.5">
+                      {(activeProject.repos || []).length === 0
+                        ? "None linked"
+                        : ((activeProject.repos.find((r) => r.isDefault) || activeProject.repos[0]).slug
+                          || (activeProject.repos.find((r) => r.isDefault) || activeProject.repos[0]).path)
+                          + ((activeProject.repos || []).length > 1 ? " +" + ((activeProject.repos || []).length - 1) : "")}
                     </div>
                   </div>
-                ) : (
-                  <div className="text-xs text-white/40">No default topology set. Choose one in Settings.</div>
-                )}
+                  <button type="button" onClick={() => setTab("repos")} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
+                    Manage <ArrowRight size={11} />
+                  </button>
+                </div>
+
+                <div className="border-t border-white/[0.06] pt-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-white/55">Memory</div>
+                    <div className="mono text-[11px] text-white/85 mt-0.5">
+                      Project: <span className="text-accent">{linkedScope?.items?.length || 0}</span> · Global: {globalScope?.items?.length || 0} · Domains: {domainScopes.length}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setTab("memory")} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
+                    Open <ArrowRight size={11} />
+                  </button>
+                </div>
+
+                <div className="border-t border-white/[0.06] pt-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-white/55">Default Topology</div>
+                    <div className="text-white/90 font-medium truncate mt-0.5">
+                      {topo ? topo.name : "Not set"}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => onOpenTopology?.(topo?.id)} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
+                    Studio <ArrowRight size={11} />
+                  </button>
+                </div>
               </section>
             </div>
           </div>
@@ -1057,43 +1209,11 @@ export default function ProjectsView({
 
       {/* === REPOS TAB === */}
       {tab === "repos" && (
-        <div className="space-y-3">
-          {(activeProject.repos || []).length === 0 ? (
-            <div className="glass p-6 text-center text-xs text-white/45 space-y-2">
-              <div>No repositories linked yet.</div>
-              <Button variant="primary" size="sm" onClick={() => setTab("settings")}>Link a repository</Button>
-            </div>
-          ) : (
-            (activeProject.repos || []).map((r, i) => {
-              const base = (r.path || "").replace(/\/+$/, "").split("/").pop()?.toLowerCase();
-              const matchingNodes = workers.filter((n) => (n.repos || []).some((nr) => {
-                const p = typeof nr === "string" ? nr : (nr.path || "");
-                return p === r.path || (base && p.toLowerCase().endsWith("/" + base));
-              }));
-              return (
-                <div key={i} className="glass p-4 flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <FolderGit2 size={15} className="text-accent shrink-0" />
-                      <span className="text-sm font-semibold text-[var(--text)]">{r.slug || r.path}</span>
-                      {r.isDefault && <Badge variant="running">default</Badge>}
-                    </div>
-                    <div className="mono text-xs text-white/55 flex items-center gap-1.5">
-                      <span>{r.path || "—"}</span>
-                      {r.path && <CopyButton text={r.path} label="Copy repo path" />}
-                    </div>
-                    <div className="mono text-[10px] text-white/40">Base branch: {r.baseBranch || "origin/main"}</div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {matchingNodes.length > 0 ? matchingNodes.map((n) => (
-                      <span key={n.id} className="proj-chip mono"><Server size={11} /> {n.name || n.id}</span>
-                    )) : <span className="mono text-[10px] text-white/35">No worker node checkout detected</span>}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+        <ProjectReposTab
+          project={activeProject}
+          workers={workers}
+          onSaved={() => loadAll()}
+        />
       )}
 
       {/* === MEMORY TAB === */}
@@ -1102,51 +1222,13 @@ export default function ProjectsView({
           scopes={scopes}
           project={activeProject}
           onRefresh={loadAll}
+          onOpenGlobalMemory={onOpenGlobalMemory}
         />
       )}
 
       {/* === ARTIFACTS TAB === */}
       {tab === "artifacts" && (
         <div className="space-y-4">
-          <section className="glass p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Environments & Live Health</div>
-              {(activeProject.environments || []).length > 0 && (
-                <Button variant="ghost" size="sm" onClick={() => fetchHealth(activeProject.id, true)} disabled={healthBusy}>
-                  <RefreshCw size={12} className={healthBusy ? "animate-spin" : ""} /> Refresh health
-                </Button>
-              )}
-            </div>
-            {(activeProject.environments || []).length === 0 ? (
-              <div className="text-xs text-white/40">No environments configured. Add them in Settings.</div>
-            ) : (
-              <div className="divide-y divide-white/[0.06]">
-                {(activeProject.environments || []).map((env) => {
-                  const chk = envChecks.find((c) => c.envId === env.id);
-                  return (
-                    <div key={env.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-white/90 flex items-center gap-2">
-                          <Globe size={13} className="text-accent shrink-0" />
-                          <span>{env.name}</span>
-                          {env.provider && <Badge variant="paused">{env.provider}</Badge>}
-                        </div>
-                        <div className="mono text-[10px] text-white/45 mt-0.5 flex flex-wrap items-center gap-2">
-                          {env.url && <a href={env.url} target="_blank" rel="noopener noreferrer" className="hover:text-accent inline-flex items-center gap-1">{env.url} <ExternalLink size={10} /></a>}
-                          {env.healthzUrl && <span className="text-white/35">healthz: {env.healthzUrl}</span>}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {chk?.checkedAt && <span className="mono text-[10px] text-white/35">checked {timeKyiv(chk.checkedAt)}</span>}
-                        <HealthPill check={chk} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
           <section className="glass p-4 space-y-2.5">
             <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Pull Requests ({prs.length})</div>
             {prs.length === 0 ? (

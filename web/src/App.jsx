@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints } from "lucide-react";
 import ProjectsView from "./views/ProjectsView.jsx";
+import MemoryView from "./views/MemoryView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
 import AgentsPanel from "./features/AgentsPanel.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
@@ -122,15 +123,15 @@ function Login({ onOk }) {
 }
 
 const PROJECTS_SUBVIEWS = [
-  { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "all", label: "All projects", icon: Folder },
+  { id: "overview", label: "Overview", icon: LayoutGrid },
 ];
 const PLAYBOOKS_SUBVIEWS = [
   { id: "dag", label: "DAG Pipelines", icon: Workflow },
   { id: "topology", label: "Topology Studio", icon: Waypoints },
 ];
 const NODES_SUBVIEWS = [
-  { id: "nodes", label: "Nodes", icon: Server },
+  { id: "nodes", label: "Machines", icon: Server },
   { id: "agents", label: "Agents", icon: Bot },
 ];
 const ANALYTICS_SUBVIEWS = [
@@ -141,8 +142,9 @@ const ANALYTICS_SUBVIEWS = [
 const BASE_MODES = [
   { id: "projects", label: "Projects", icon: Folder },
   { id: "missions", label: "Missions", icon: Cpu },
+  { id: "memory", label: "Memory", icon: Database },
   { id: "playbooks", label: "Playbooks", icon: Workflow },
-  { id: "nodes", label: "Nodes", icon: Server },
+  { id: "nodes", label: "Machines", icon: Server },
   { id: "analytics", label: "Analytics", icon: ChartColumn },
 ];
 const SWARM_MODE = { id: "3d", label: "Swarm", icon: Hexagon };
@@ -182,6 +184,7 @@ function readDeepLink() {
     if (missionId || viewParam === "missions") mode = "missions";
     else if (runId) mode = "playbooks";
     else if (projectId) { mode = "projects"; sub = "overview"; }
+    else if (viewParam === "machines") { mode = "nodes"; }
     else if (viewParam === "cards" || viewParam === "agents") { mode = "nodes"; sub = "agents"; }
     else if (viewParam === "matrix") { mode = "projects"; sub = "overview"; }
     else if (viewParam === "timeline") { mode = "analytics"; sub = "timeline"; }
@@ -203,7 +206,8 @@ function resolveInitialNav(link) {
   let nodesSub = "nodes";
   let analyticsSub = "overview";
 
-  if (raw === "cards") { mode = "nodes"; nodesSub = "agents"; }
+  if (raw === "machines") { mode = "nodes"; }
+  else if (raw === "cards") { mode = "nodes"; nodesSub = "agents"; }
   else if (raw === "matrix") { mode = "projects"; projectsSub = "overview"; }
   else if (raw === "timeline") { mode = "analytics"; analyticsSub = "timeline"; }
   else if (raw === "workspace") { mode = "projects"; projectsSub = "all"; }
@@ -235,6 +239,8 @@ export default function App() {
   const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
   const [missionTab, setMissionTab] = useState(() => initialLink.missionTab || "overview");
   const [missionLaunch, setMissionLaunch] = useState(null);
+  const [projectCreateRequest, setProjectCreateRequest] = useState(null);
+  const [memoryLayer, setMemoryLayer] = useState("all");
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [nodeStats, setNodeStats] = useState({ online: null, total: null });
   const [project, setProject] = useState(() => initialLink.projectId || localStorage.getItem("swarm.project") || "all");
@@ -570,6 +576,7 @@ export default function App() {
   const nodesOnlineLabel = nodeStats.total == null ? "—" : nodeStats.online + " / " + nodeStats.total;
   const openInbox = (filter = "all") => { setSettingsOpen(false); setInboxFilter(typeof filter === "string" ? filter : "all"); setInboxOpen(true); };
   const goMode = (id, sub) => {
+    if (id === "machines") { setNodesSub(sub || "nodes"); setMode("nodes"); return; }
     if (id === "cards" || id === "agents") { setNodesSub("agents"); setMode("nodes"); return; }
     if (id === "timeline") { setAnalyticsSub("timeline"); setMode("analytics"); return; }
     if (id === "budgets") { setAnalyticsSub("budgets"); setMode("analytics"); return; }
@@ -578,8 +585,18 @@ export default function App() {
       if (id === "projects") setProjectsSub(sub);
       if (id === "nodes") setNodesSub(sub);
       if (id === "analytics") setAnalyticsSub(sub);
+      if (id === "memory") setMemoryLayer(sub);
     }
     setMode(id);
+  };
+  const openGlobalMemory = (layer = "all") => {
+    setMemoryLayer(layer || "all");
+    setMode("memory");
+  };
+  const openNewProject = () => {
+    setMode("projects");
+    setProjectsSub("all");
+    setProjectCreateRequest({ nonce: Date.now() });
   };
   const openMission = (id, tab = "overview") => {
     setSelected(null);
@@ -610,7 +627,7 @@ export default function App() {
 
   const sceneProps = { sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap };
 
-  const companyTitle = state?.company?.name || "Paperclip";
+  const companyTitle = state?.company?.name || "";
   const openSettings = (focus = null) => { setInboxOpen(false); setSettingsFocus(typeof focus === "string" ? focus : null); setSettingsOpen(true); };
   const toggleInbox = () => { setSettingsOpen(false); setInboxFilter("all"); setInboxOpen((v) => !v); };
   const projectOptions = [
@@ -652,10 +669,6 @@ export default function App() {
             </div>
           </div>
 
-          <div className="hidden sm:block max-w-[200px] min-w-[140px]">
-            <Select ariaLabel="Project" value={project} onValueChange={handleTopProjectChange} options={projectOptions} className="glass bg-transparent" />
-          </div>
-
           <div className="header-actions ml-auto flex items-center justify-end gap-1.5 min-w-0 flex-wrap">
             {(state?.mode === "demo" || state?.demo) && <SandboxMenu />}
             <MenuPopover
@@ -682,6 +695,19 @@ export default function App() {
                   <div className="min-w-0">
                     <div className="text-[12px] font-semibold">New Mission</div>
                     <div className="mono text-[10px] text-white/45">Supervisor + parallel workers</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-create-item="project"
+                  onClick={() => { setCreateMenuOpen(false); openNewProject(); }}
+                  className="create-menu-item"
+                >
+                  <Folder size={14} className="text-white/70 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-semibold">New Project</div>
+                    <div className="mono text-[10px] text-white/45">Repos, memory &amp; environments</div>
                   </div>
                 </button>
                 <button
@@ -735,9 +761,6 @@ export default function App() {
         </div>
 
         <div className="mt-2 flex flex-col gap-1.5 min-w-0 select-none sm:flex-row sm:items-center">
-          <div className="flex items-center gap-1.5 min-w-0 sm:hidden">
-            <Select ariaLabel="Project" value={project} onValueChange={handleTopProjectChange} options={projectOptions} className="glass min-w-0 flex-1 bg-transparent" />
-          </div>
           <div className="nav-row flex items-center gap-2 min-w-0 overflow-x-auto scroll-thin">
             <div className="view-tabs hidden sm:flex glass p-0.5 gap-0.5 shrink-0" role="tablist" aria-label="Views">
               {modes.map((m) => {
@@ -786,7 +809,7 @@ export default function App() {
             {mode === "nodes" && (
               <>
                 <span className="nav-sub-divider" aria-hidden="true" />
-                <div className="subnav-tabs" role="tablist" aria-label="Nodes view">
+                <div className="subnav-tabs" role="tablist" aria-label="Machines view">
                   {NODES_SUBVIEWS.map((v) => {
                     const Icon = v.icon;
                     const count = v.id === "nodes" ? nodeStats.total : (state?.agents?.length ?? null);
@@ -824,46 +847,50 @@ export default function App() {
             </div>
           )}
         </div>
-        <div className="kpi-strip mt-2 grid grid-cols-2 gap-1.5 min-w-0 max-w-full" aria-label="Operational counters">
-          <Hint content={k ? k.activeRuns + " active runs · " + workingN + " agents working" : "Active runs"} side="bottom">
-            <div className="kpi-tile glass">
-              <span className="kpi-label">Active</span>
-              <span className="kpi-value">{k ? k.activeRuns : "—"}<span className="kpi-sub hidden sm:inline">{k ? " · " + workingN + " working" : ""}</span></span>
-            </div>
-          </Hint>
-          <Hint content={approvalsN + " approvals · " + gatesN + " playbook gates — open Inbox filtered to Attention"} side="bottom">
-            <button type="button" onClick={() => openInbox("attention")} className={"kpi-tile glass text-left " + (attentionN ? "kpi-warn" : "")}>
-              <span className="kpi-label">Attention</span>
-              <span className="kpi-value">{attentionN}<span className="kpi-sub hidden sm:inline">{gatesN ? " · " + gatesN + (gatesN === 1 ? " gate" : " gates") : ""}</span></span>
+        <div className="status-strip mt-1.5 flex items-center gap-1.5 min-w-0 overflow-x-auto scroll-thin" aria-label="System status">
+          <Hint content={k ? k.activeRuns + " active runs · " + workingN + " agents working — open Missions" : "Active runs — open Missions"} side="bottom">
+            <button type="button" onClick={() => setMode("missions")} className={"status-pill mono" + (k && k.activeRuns > 0 ? " is-active" : "")} data-status-pill="active">
+              <span className={"w-1.5 h-1.5 rounded-full shrink-0 " + (k && k.activeRuns > 0 ? "bg-accent pulse" : "bg-white/30")} />
+              <span>{k && k.activeRuns > 0 ? k.activeRuns + " active" + (workingN ? " · " + workingN + " working" : "") : "Idle"}</span>
             </button>
           </Hint>
-          <Hint content={failedN + " failed · " + stuckN + " stuck — open Inbox filtered to Failed / Stuck"} side="bottom">
-            <button type="button" onClick={() => openInbox("failed")} className={"kpi-tile glass text-left " + (failedN + stuckN ? "kpi-bad" : "")}>
-              <span className="kpi-label"><span className="sm:hidden">Fail/Stuck</span><span className="hidden sm:inline">Failed / Stuck</span></span>
-              <span className="kpi-value"><span className={failedN ? "text-red-300" : ""}>{failedN}</span><span className="text-white/35"> / </span><span className={stuckN ? "text-amber-300" : ""}>{stuckN}</span></span>
-            </button>
-          </Hint>
-          <Hint content={tokens24h.toLocaleString("en-US") + " tokens in the last 24 hours — open Analytics"} side="bottom">
-            <button type="button" onClick={() => setMode("analytics")} className="kpi-tile glass text-left">
-              <span className="kpi-label">Tokens 24h</span>
-              <span className="kpi-value">{state ? fmtCompact(tokens24h) : "—"}</span>
-            </button>
-          </Hint>
-          <Hint content={(nodeStats.total == null ? "Worker nodes" : nodeStats.online + " of " + nodeStats.total + " nodes online") + " — open Nodes"} side="bottom">
-            <button type="button" onClick={() => setMode("nodes")} className="kpi-tile glass text-left">
-              <span className="kpi-label"><span className="sm:hidden">Nodes</span><span className="hidden sm:inline">Nodes online</span></span>
-              <span className="kpi-value">{nodesOnlineLabel}</span>
-            </button>
-          </Hint>
-          {showSpend && (
-            <Hint content={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Analytics"} side="bottom">
-              <button type="button" onClick={() => setMode("analytics")} className={"kpi-tile glass text-left " + (budgetSet && spendPct >= 100 ? "kpi-bad" : "")}>
-                <span className="kpi-label"><span className="sm:hidden">Today</span><span className="hidden sm:inline">Spend today</span></span>
-                <span className="kpi-value">{fmtCost(todayCents)}{budgetSet && <span className="kpi-sub"> / ${Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0)}</span>}</span>
+          {attentionN > 0 && (
+            <Hint content={approvalsN + " approvals · " + gatesN + " playbook gates — open Inbox"} side="bottom">
+              <button type="button" onClick={() => openInbox("attention")} className="status-pill is-warn mono" data-status-pill="attention">
+                <span>Attention</span>
+                <strong>{attentionN}</strong>
               </button>
             </Hint>
           )}
-          {state?.dbError && <div className="col-span-2 sm:col-span-full glass px-2.5 py-1 mono text-[11px] text-yellow-300 truncate" title={state.dbError}>DB: {state.dbError}</div>}
+          {(failedN + stuckN) > 0 && (
+            <Hint content={failedN + " failed · " + stuckN + " stuck — open Inbox"} side="bottom">
+              <button type="button" onClick={() => openInbox("failed")} className="status-pill is-bad mono" data-status-pill="failed">
+                <span>Failed / Stuck</span>
+                <strong>{failedN} / {stuckN}</strong>
+              </button>
+            </Hint>
+          )}
+          <Hint content={tokens24h.toLocaleString("en-US") + " tokens in the last 24h — open Analytics"} side="bottom">
+            <button type="button" onClick={() => setMode("analytics")} className="status-pill mono" data-status-pill="tokens">
+              <span className="status-pill-k">24h</span>
+              <strong>{state ? fmtCompact(tokens24h) : "—"} tok</strong>
+            </button>
+          </Hint>
+          <Hint content={(nodeStats.total == null ? "Worker machines" : nodeStats.online + " of " + nodeStats.total + " machines online") + " — open Machines"} side="bottom">
+            <button type="button" onClick={() => setMode("nodes")} className={"status-pill mono" + (nodeStats.total != null && nodeStats.online < nodeStats.total ? " is-warn" : "")} data-status-pill="machines">
+              <span className="status-pill-k">Machines</span>
+              <strong>{nodesOnlineLabel}</strong>
+            </button>
+          </Hint>
+          {showSpend && (
+            <Hint content={"Spend today" + (budgetSet ? " of $" + Number(dailyBudget).toFixed(2) + " daily budget" : "") + " — open Budgets"} side="bottom">
+              <button type="button" onClick={() => goMode("analytics", "budgets")} className={"status-pill mono" + (budgetSet && spendPct >= 100 ? " is-bad" : "")} data-status-pill="spend">
+                <span className="status-pill-k">Today</span>
+                <strong>{fmtCost(todayCents)}{budgetSet ? " / $" + Number(dailyBudget).toFixed(Number(dailyBudget) % 1 ? 2 : 0) : ""}</strong>
+              </button>
+            </Hint>
+          )}
+          {state?.dbError && <div className="status-pill is-warn mono truncate" title={state.dbError}>DB: {state.dbError}</div>}
         </div>
       </header>
 
@@ -879,8 +906,10 @@ export default function App() {
             onSelectProject={setSelectedProjectId}
             onOpenMission={openMission}
             onLaunchMission={(req) => launchNewMission(req)}
-            onOpenTopology={() => setMode("playbooks")}
+            onOpenTopology={() => { setPlaybooksSub("topology"); setMode("playbooks"); }}
+            onOpenGlobalMemory={openGlobalMemory}
             onProjectsChanged={setStoreProjects}
+            createRequest={projectCreateRequest}
           />
         ) : mode === "missions" ? (
           <div className="pb-view scroll-thin" data-view="missions">
@@ -900,7 +929,8 @@ export default function App() {
               />
             </div>
           </div>
-        ) : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
+        ) : mode === "memory" ? <MemoryView initialLayer={memoryLayer} />
+        : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />
@@ -937,6 +967,7 @@ export default function App() {
           onOpenProject={(pid) => { setSelectedProjectId(pid); setProjectsSub("overview"); setMode("projects"); }}
           onOpenMission={(mid) => openMission(mid)}
           onNewMission={() => { setPalette(false); launchNewMission(); }}
+          onNewProject={() => { setPalette(false); openNewProject(); }}
           sceneMode={sceneMode}
           showLabels={showLabels}
           selected={selected}

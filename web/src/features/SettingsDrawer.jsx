@@ -143,12 +143,12 @@ export default function SettingsDrawer({
         <section className="glass p-3 space-y-2" aria-label="Moved settings">
           <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agents &amp; Spend Caps Moved</div>
           <p className="text-[11px] text-white/50 leading-relaxed">
-            Local CLI agent profiles and per-agent spend caps now live in <strong>Nodes › Agents</strong>. Global daily budget lives in <strong>Analytics › Budgets</strong>.
+            Local CLI agent profiles and per-agent spend caps now live in <strong>Machines › Agents</strong>. Global daily budget lives in <strong>Analytics › Budgets</strong>.
           </p>
           <div className="flex flex-wrap gap-2 pt-0.5">
             {onOpenAgents && (
               <Button variant="secondary" size="sm" onClick={() => { onClose?.(); onOpenAgents(); }}>
-                <Bot size={12} /> Nodes › Agents <ArrowRight size={11} />
+                <Bot size={12} /> Machines › Agents <ArrowRight size={11} />
               </Button>
             )}
             {onOpenBudgets && (

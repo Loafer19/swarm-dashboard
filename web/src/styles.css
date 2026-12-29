@@ -3963,14 +3963,19 @@ button.kpi-tile:hover {
 .msn-launch-modal {
   top: 5vh;
   width: min(580px, calc(100vw - 24px));
-  max-height: min(90vh, 760px);
+  max-height: min(90dvh, 760px);
 }
 .msn-modal-form {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  max-height: inherit;
+  height: 100%;
   flex: 1 1 auto;
   overflow: hidden;
+}
+.msn-modal-body > * {
+  flex-shrink: 0;
 }
 .msn-modal-head {
   display: flex;
@@ -4430,3 +4435,64 @@ button.kpi-tile:hover {
 [data-theme="paper"] .topo-mem-global .topo-kicker { fill: #0f766e; }
 [data-theme="paper"] .topo-mem-project .topo-kicker { fill: #8a5a00; }
 [data-theme="paper"] .topo-mem-private .topo-kicker { fill: #475569; }
+
+/* Compact single-line operational status strip */
+.status-strip {
+  scrollbar-width: none;
+}
+.status-strip::-webkit-scrollbar { display: none; }
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+.status-pill strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.status-pill-k {
+  color: var(--text-subtle);
+  text-transform: uppercase;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+.status-pill:hover {
+  border-color: var(--border-hover);
+  color: var(--text);
+}
+.status-pill.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+}
+.status-pill.is-warn {
+  border-color: rgba(245, 197, 66, 0.5);
+  background: rgba(245, 197, 66, 0.12);
+  color: var(--text);
+}
+.status-pill.is-bad {
+  border-color: rgba(255, 59, 92, 0.55);
+  background: rgba(255, 59, 92, 0.12);
+  color: var(--text);
+}
+[data-theme="paper"] .status-pill,
+[data-theme="anime"] .status-pill {
+  background: #ffffff;
+  color: var(--text-muted);
+}
+[data-theme="paper"] .status-pill strong,
+[data-theme="anime"] .status-pill strong {
+  color: var(--text);
+}

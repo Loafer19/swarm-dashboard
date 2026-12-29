@@ -42,8 +42,10 @@ export default function MemoryManager({
   project = null,
   onRefresh = null,
   showScopeCrud = false,
+  initialLayer = null,
+  onOpenGlobalMemory = null,
 }) {
-  const [layer, setLayer] = useState("all");
+  const [layer, setLayer] = useState(() => initialLayer || (project ? "project" : "all"));
   const [entryType, setEntryType] = useState("all");
   const [statusFilter, setStatusFilter] = useState("active");
   const [query, setQuery] = useState("");
@@ -93,6 +95,10 @@ export default function MemoryManager({
   }, [project?.id]);
 
   useEffect(() => { loadRetro(); }, [loadRetro]);
+  useEffect(() => {
+    if (initialLayer) setLayer(initialLayer);
+    else if (project?.id) setLayer("project");
+  }, [initialLayer, project?.id]);
 
   // Visible scopes: if inside a Project view, show linked project scope + global + domains + handbooks
   const visibleScopes = useMemo(() => {
@@ -392,6 +398,31 @@ export default function MemoryManager({
             )}
           </div>
         </section>
+      )}
+
+      {/* Inherited global/domain scopes link when inside a project */}
+      {project && onOpenGlobalMemory && (
+        <div className="glass px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs" data-inherited-memory-banner="1">
+          <div className="flex flex-wrap items-center gap-2 text-white/65">
+            <Layers size={13} className="text-accent shrink-0" />
+            <span>Inherited by missions in <strong className="text-[var(--text)]">{project.name}</strong>:</span>
+            <span className="mono text-[11px] text-white/80">
+              Global ({scopes.filter((s) => s.scopeType === "global").reduce((n, s) => n + (s.items || []).filter((it) => (it.status || "active") === "active").length, 0)})
+              {" · "}
+              Domain ({scopes.filter((s) => s.scopeType === "domain").length} scopes)
+              {" · "}
+              Handbooks ({scopes.filter((s) => s.scopeType === "handbook").length})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenGlobalMemory("global")}
+            className="mono text-[11px] text-accent hover:underline inline-flex items-center gap-1"
+            data-action="open-global-memory"
+          >
+            Open Global Memory <ArrowRightCircle size={12} />
+          </button>
+        </div>
       )}
 
       {/* Main grid: Entries (left 8 cols) + Role Handbooks & Scopes (right 4 cols) */}
