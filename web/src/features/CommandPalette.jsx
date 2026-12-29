@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, CheckSquare, CircleDot, Columns3, Command, Compass, Cpu, Eye, Flame, FolderKanban, GanttChart, Inbox, Layers, LayoutGrid, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal } from "lucide-react";
-import { api } from "../api.js";
+import { api, missionIsArchived, MISSIONS_LIST_PATH } from "../api.js";
 import { pushToast } from "../toast.js";
 import { Modal } from "../ui/index.js";
 
@@ -56,7 +56,7 @@ export default function CommandPalette({
     Promise.all([
       api("/api/playbooks").catch(() => ({})),
       api("/api/playbook-runs?limit=30").catch(() => ({})),
-      api("/api/missions").catch(() => ({})),
+      api(MISSIONS_LIST_PATH).catch(() => ({})),
     ]).then(([p, r, m]) => {
       if (!alive) return;
       setPlaybooks(p.playbooks || []);
@@ -119,8 +119,8 @@ export default function CommandPalette({
         icon: Cpu,
         group: "Missions",
         label: latest.title || latest.id,
-        hint: [countHint, projNames, latest.prUrl ? "PR" : ""].filter(Boolean).join(" · "),
-        keywords: [latest.id, latest.goal || "", latest.repoPath || "", projNames].join(" "),
+        hint: [countHint, missionIsArchived(latest) ? "archived" : "", projNames, latest.prUrl ? "PR" : ""].filter(Boolean).join(" · "),
+        keywords: [latest.id, latest.goal || "", latest.repoPath || "", projNames, missionIsArchived(latest) ? "archived" : ""].join(" "),
         run: () => onOpenMission ? onOpenMission(latest.id) : onMode("missions"),
       });
     }

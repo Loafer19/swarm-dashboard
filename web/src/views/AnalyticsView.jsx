@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ChartColumn } from "lucide-react";
 import { api, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
+import { MISSIONS_LIST_PATH } from "../api.js";
 import { Button, Input } from "../ui/index.js";
 import TimelineView from "./TimelineView.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
@@ -353,7 +354,7 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
   const [breakdownErr, setBreakdownErr] = useState("");
   const loadBreakdown = useCallback(() => {
     setBreakdownErr("");
-    Promise.all([api("/api/missions"), api("/api/projects")]).then(([m, p]) => {
+    Promise.all([api(MISSIONS_LIST_PATH), api("/api/projects")]).then(([m, p]) => {
       setMissionsList(m.missions || []);
       setProjectsList(p.projects || []);
     }).catch((e) => setBreakdownErr(e.message || "Could not load missions"));

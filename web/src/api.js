@@ -95,3 +95,45 @@ export const updateProject = (id, body) => api("/api/projects/" + encodeURICompo
 export const deleteProject = (id) => api("/api/projects/" + encodeURIComponent(id), { method: "DELETE" });
 export const mergeProject = (sourceId, targetId) => api("/api/projects/" + encodeURIComponent(sourceId) + "/merge", { method: "POST", body: JSON.stringify({ targetId }) });
 export const getProjectHealth = (id, force = false) => api("/api/projects/" + encodeURIComponent(id) + "/health" + (force ? "?force=1" : ""));
+
+// List includes archived missions. The UI may filter them; it does not cap the list.
+export const MISSIONS_LIST_PATH = "/api/missions?includeArchived=1";
+
+export function missionIsArchived(mission) {
+  return mission?.archived === true;
+}
+
+export function backupFilename(contentDisposition, now = new Date()) {
+  const cd = String(contentDisposition || "");
+  const match = /filename\*=UTF-8''([^;]+)|filename="([^"]+)"|filename=([^;\s]+)/i.exec(cd);
+  const raw = match ? (match[1] || match[2] || match[3] || "") : "";
+  if (raw) {
+    try { return decodeURIComponent(raw.trim()); } catch { return raw.trim(); }
+  }
+  return "swarm-backup-" + now.toISOString().replace(/[:.]/g, "-") + ".json";
+}
+
+// GET /api/backup with the same session cookie as api(). Saves the JSON body as a file.
+export async function downloadBackup() {
+  const r = await fetch("/api/backup", { credentials: "same-origin" });
+  const text = await r.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = null; }
+  }
+  if (!r.ok) {
+    const message = data && typeof data === "object" && typeof data.error === "string" && data.error
+      ? data.error
+      : ("HTTP " + r.status);
+    throw new Error(message);
+  }
+  const blob = new Blob([text || "{}\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = backupFilename(r.headers.get("content-disposition"));
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
