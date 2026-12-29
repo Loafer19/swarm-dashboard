@@ -11,6 +11,7 @@ import { annotateStuck, ACTIVE } from "../store/stuck.js";
 import { attachBudgets } from "../store/budgets.js";
 import { deriveHandoffs } from "../store/handoffs.js";
 import { capDescription } from "../store/prompt-cap.js";
+import { buildAgentEnv } from "../store/agent-env.js";
 import { dataDir, readJson, writeJson } from "../store/data-dir.js";
 import { DAILY_BUDGET_USD, DASHBOARD_PASSWORD, SWARM_LOCAL_ENABLED } from "../config.js";
 import { askRunDiff, bindRun, isNodeOnline, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
@@ -193,7 +194,7 @@ function git(cwd, args) {
     cwd,
     timeout: 20000,
     maxBuffer: 4 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: buildAgentEnv({ baseEnv: process.env }),
   });
 }
 
@@ -209,8 +210,20 @@ function emptyState() {
   };
 }
 
-export function createLocalCliAdapter({ memory } = {}) {
+export function createLocalCliAdapter({ memory, projects } = {}) {
   const mem = memory || { sendAll() {}, logCursors: new Map() };
+  let projectsRef = projects || null;
+  function setProjects(ref) { projectsRef = ref || null; }
+  function resolveProjectEnv(projectId, explicitEnv) {
+    let fromProject = null;
+    if (projectId && projectsRef?.get) {
+      try { fromProject = projectsRef.get(projectId)?.agentEnv || null; } catch { fromProject = null; }
+    }
+    if (explicitEnv && typeof explicitEnv === "object") {
+      return { ...(fromProject || {}), ...explicitEnv };
+    }
+    return fromProject;
+  }
   let agents = [];
   let state = emptyState();
   let saveTimer = null;
@@ -592,7 +605,7 @@ export function createLocalCliAdapter({ memory } = {}) {
         cwd,
         timeout: 2000,
         maxBuffer: 64 * 1024,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+        env: buildAgentEnv({ baseEnv: process.env }),
       }, (err, stdout) => {
         if (err) return resolve(null);
         resolve(detectPrUrl(stdout));
@@ -999,13 +1012,22 @@ async function prepareWorkspace(agent, runId) {
   async function spawnRun(run, agent, cwd) {
     const clis = await detectClis();
     const invocation = buildInvocation(agent, run.prompt, cwd, clis, run.model);
+    const childEnv = buildAgentEnv({
+      baseEnv: process.env,
+      projectEnv: run._projectEnv || null,
+      runEnv: {
+        SWARM_RUN_ID: run.id,
+        SWARM_MISSION_ID: run.missionId || "",
+        SWARM_PROJECT_ID: run.projectId || "",
+      },
+    });
     let child;
     try {
       child = spawn(invocation.bin, invocation.args, {
         cwd,
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
-        env: process.env,
+        env: childEnv,
       });
     } catch (e) {
       settle(run, "failed", e.message || "failed to spawn", null);
@@ -1064,8 +1086,8 @@ async function prepareWorkspace(agent, runId) {
         role: agent.role || "",
         cli: agent.cli,
         customCommand: agent.customCommand || "",
-        repoPath: agent.repoPath,
-        baseBranch: agent.baseBranch || null,
+        repoPath: run.repoPath || agent.repoPath,
+        baseBranch: run.baseBranch || agent.baseBranch || null,
         model: agent.model || null,
         systemPrompt: agent.systemPrompt || "",
         enabled: agent.enabled !== false,
@@ -1083,6 +1105,11 @@ async function prepareWorkspace(agent, runId) {
       source: run.source || sourceOpts.source || "on_demand",
       model: run.model || null,
       modelTier: run.modelTier || sourceOpts.modelTier || null,
+      repoPath: run.repoPath || agent.repoPath || null,
+      baseBranch: run.baseBranch || agent.baseBranch || null,
+      missionId: run.missionId || null,
+      projectId: run.projectId || null,
+      agentEnv: run._projectEnv || null,
       reuse: sourceOpts.reuse ? {
         worktreePath: sourceOpts.reuse.worktreePath || null,
         branch: sourceOpts.reuse.branch || null,
@@ -1102,11 +1129,19 @@ async function prepareWorkspace(agent, runId) {
     if (!agent.enabled) fail(409, "agent is disabled");
     if (agent.paused) fail(409, "agent is paused");
     const linked = issue || (issueId ? state.issues.find((i) => i.id === issueId) || null : null);
+    const effectiveProjectId = opts.projectId || linked?.projectId || "proj-local";
+    const effectiveRepoPath = (opts.repoPath && String(opts.repoPath).trim()) || agent.repoPath || null;
+    const effectiveBaseBranch = (opts.baseBranch && String(opts.baseBranch).trim()) || agent.baseBranch || null;
+    const projectEnv = resolveProjectEnv(effectiveProjectId, opts.projectEnv);
     const run = {
       id: nid("run_"),
       agentId: agent.id,
       issueId: linked?.id || null,
-      projectId: linked?.projectId || "proj-local",
+      projectId: effectiveProjectId,
+      missionId: opts.missionId || null,
+      repoPath: effectiveRepoPath,
+      baseBranch: effectiveBaseBranch,
+      _projectEnv: projectEnv,
       issueIdentifier: linked?.identifier || null,
       issueTitle: linked?.title || null,
       status: "starting",
@@ -1230,7 +1265,7 @@ async function prepareWorkspace(agent, runId) {
         const scratch = path.join(dataDir(), "supervisor-scratch", String(run.id).replace(/[^a-z0-9_-]/gi, ""));
         fs.mkdirSync(scratch, { recursive: true });
         workspace = { cwd: scratch, worktreePath: null, branch: null, note: "supervisor turn (scratch dir, no repo worktree)" };
-      } else workspace = await prepareWorkspace(agent, run.id);
+      } else workspace = await prepareWorkspace({ ...agent, repoPath: effectiveRepoPath, baseBranch: effectiveBaseBranch }, run.id);
     } catch (e) {
       settle(run, "failed", e.message || "workspace failed", null);
       throw e;
@@ -1416,7 +1451,7 @@ async function prepareWorkspace(agent, runId) {
     const agent = mustAgent(prev.agentId);
     const issue = prev.issueId ? state.issues.find((i) => i.id === prev.issueId) || null : null;
     const { reuse, targetNode } = resolveReuseAndTarget(prev);
-    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry", reuse, model: prev.model || null, targetNode });
+    const woke = await startRun(agent, { issue, prompt: prev.instruction || null, source: "retry", reuse, model: prev.model || null, targetNode, repoPath: prev.repoPath || null, baseBranch: prev.baseBranch || null, projectId: prev.projectId || null, missionId: prev.missionId || null });
     pushActivity({ action: "run.retried", entityType: "heartbeat_run", entityId: woke.runId, agentId: agent.id, runId: woke.runId });
     flush();
     return woke;
@@ -1507,6 +1542,11 @@ async function prepareWorkspace(agent, runId) {
         prompt: payload.prompt || null,
         source: payload.source || "on_demand",
         reuse,
+        repoPath: payload.repoPath || null,
+        baseBranch: payload.baseBranch || null,
+        projectId: payload.projectId || null,
+        projectEnv: payload.projectEnv || null,
+        missionId: payload.missionId || null,
         model: payload.model || null,
         modelTier: payload.modelTier || null,
         targetNode: payload.targetNode,
@@ -1925,6 +1965,7 @@ async function prepareWorkspace(agent, runId) {
     isAvailable,
     getSnapshot,
     getRunLog,
+    setProjects,
     wakeAgent,
     pauseAgent,
     resumeAgent,

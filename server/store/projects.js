@@ -2,6 +2,7 @@
 // Persisted in SWARM_DATA_DIR/projects.json. Seeded idempotently on first run from existing memory scopes and missions.
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
+import { sanitizeAgentEnvMap } from "./agent-env.js";
 
 const FILE = "projects.json";
 const HEALTH_TTL_MS = 60_000;
@@ -293,6 +294,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       color: String(p.color || "#ff5500").slice(0, 32),
       icon: String(p.icon || "folder").slice(0, 32),
       environments: cleanEnvs(p.environments),
+      agentEnv: sanitizeAgentEnvMap(p.agentEnv),
       createdAt: p.createdAt || nowIso(),
       updatedAt: p.updatedAt || nowIso(),
     })) : [];
@@ -367,6 +369,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       color: String(body.color || PALETTE[all.length % PALETTE.length]).trim().slice(0, 32) || "#ff5500",
       icon: String(body.icon || "folder").trim().slice(0, 32) || "folder",
       environments: cleanEnvs(body.environments),
+      agentEnv: sanitizeAgentEnvMap(body.agentEnv),
       createdAt: now,
       updatedAt: now,
     };
@@ -391,6 +394,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     if (body.color !== undefined) found.color = String(body.color || "#ff5500").trim().slice(0, 32) || "#ff5500";
     if (body.icon !== undefined) found.icon = String(body.icon || "folder").trim().slice(0, 32) || "folder";
     if (body.environments !== undefined) found.environments = cleanEnvs(body.environments);
+    if (body.agentEnv !== undefined) found.agentEnv = sanitizeAgentEnvMap(body.agentEnv);
     found.updatedAt = nowIso();
     save();
     return copy(found);
@@ -445,6 +449,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       ...(src.repos || []).map((r) => ({ ...r, isDefault: false })),
     ]);
     tgt.repos = mergedRepos;
+    tgt.agentEnv = sanitizeAgentEnvMap({ ...(src.agentEnv || {}), ...(tgt.agentEnv || {}) });
     const reposMoved = Math.max(0, mergedRepos.length - beforeRepos);
 
     // 2. Merge environments (dedupe by url+name)

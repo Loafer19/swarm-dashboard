@@ -413,6 +413,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   const [memoryScopeId, setMemoryScopeId] = useState(project.memoryScopeId || "");
   const [defaultTopologyId, setDefaultTopologyId] = useState(project.defaultTopologyId || "");
   const [envs, setEnvs] = useState(() => (project.environments || []).map((e) => ({ ...e })));
+  const [agentEnvRows, setAgentEnvRows] = useState(() => Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [delErr, setDelErr] = useState("");
@@ -429,6 +430,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
     setMemoryScopeId(project.memoryScopeId || "");
     setDefaultTopologyId(project.defaultTopologyId || "");
     setEnvs((project.environments || []).map((e) => ({ ...e })));
+    setAgentEnvRows(Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
     setErr("");
     setDelErr("");
     setMergeConfirm(false);
@@ -441,6 +443,9 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   const addEnv = () => setEnvs((xs) => [...xs, { id: "", name: "", url: "", healthzUrl: "", provider: "Dokploy", externalId: "", externalUrl: "" }]);
   const patchEnv = (idx, patch) => setEnvs((xs) => xs.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
   const removeEnv = (idx) => setEnvs((xs) => xs.filter((_, i) => i !== idx));
+  const addAgentEnv = () => setAgentEnvRows((xs) => [...xs, { key: "", value: "" }]);
+  const patchAgentEnv = (idx, patch) => setAgentEnvRows((xs) => xs.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const removeAgentEnv = (idx) => setAgentEnvRows((xs) => xs.filter((_, i) => i !== idx));
 
   const save = async () => {
     setBusy(true);
@@ -453,6 +458,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
         memoryScopeId: memoryScopeId || null,
         defaultTopologyId: defaultTopologyId || null,
         environments: envs,
+        agentEnv: Object.fromEntries(agentEnvRows.map((r) => [String(r.key || "").trim(), String(r.value ?? "")]).filter(([k]) => k)),
       });
       pushToast({ ok: true, text: "Project settings saved" });
       onSaved?.(res.project);
@@ -544,6 +550,30 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
                 <Input value={env.healthzUrl} onChange={(e) => patchEnv(idx, { healthzUrl: e.target.value })} placeholder="https://app.example.com/healthz" className="sm:col-span-6 mono" />
                 <Input value={env.externalId} onChange={(e) => patchEnv(idx, { externalId: e.target.value })} placeholder="External app ID (optional)" className="sm:col-span-3 mono" />
                 <Input value={env.externalUrl} onChange={(e) => patchEnv(idx, { externalUrl: e.target.value })} placeholder="Provider dashboard URL (optional)" className="sm:col-span-3 mono" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="glass p-4 space-y-3" data-project-agent-env="1">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Agent Environment (non-secret)</div>
+            <p className="text-[11px] text-white/45 mt-0.5">
+              Explicit key/value variables forwarded to agent CLIs for this project. Hub secrets are always blocked; for extra hub vars use <span className="mono">SWARM_AGENT_ENV_ALLOW</span>.
+            </p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={addAgentEnv} data-action="add-agent-env"><Plus size={12} /> Add variable</Button>
+        </div>
+        {agentEnvRows.length === 0 && <div className="text-xs text-white/40">No project-specific agent variables configured.</div>}
+        <div className="space-y-2">
+          {agentEnvRows.map((row, idx) => (
+            <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+              <Input value={row.key} onChange={(e) => patchAgentEnv(idx, { key: e.target.value })} placeholder="VAR_NAME" className="sm:col-span-4 mono" />
+              <Input value={row.value} onChange={(e) => patchAgentEnv(idx, { value: e.target.value })} placeholder="value (non-secret)" className="sm:col-span-7 mono" />
+              <div className="sm:col-span-1 flex justify-end">
+                <Button variant="ghost" size="sm" onClick={() => removeAgentEnv(idx)} aria-label="Remove variable"><Trash2 size={12} /></Button>
               </div>
             </div>
           ))}
