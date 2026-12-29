@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api } from "../api.js";
+import { api, downloadBackup } from "../api.js";
 import { pushToast } from "../toast.js";
-import { ArrowRight, Bot, ChartColumn, Settings } from "lucide-react";
+import { ArrowRight, Bot, ChartColumn, Download, Settings } from "lucide-react";
 import { Button, DrawerShell, Input, Toggle } from "../ui/index.js";
 import { PLUGINS } from "../plugins.js";
 
@@ -138,6 +138,8 @@ export default function SettingsDrawer({
   const [minCompletionMinutes, setMinCompletionMinutes] = useState("2");
   const [minCompletionCost, setMinCompletionCost] = useState("0.25");
   const [busy, setBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupErr, setBackupErr] = useState("");
 
   const load = () => api("/api/telegram/config").then((s) => {
     setStatus(s);
@@ -211,6 +213,21 @@ export default function SettingsDrawer({
     }
   };
 
+  const download = async () => {
+    setBackupBusy(true);
+    setBackupErr("");
+    try {
+      await downloadBackup();
+      pushToast({ ok: true, text: "Backup downloaded" });
+    } catch (e) {
+      const message = e.message || "Backup failed";
+      setBackupErr(message);
+      pushToast({ ok: false, text: message });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   const isMuted = Boolean(status?.mutedUntil && Number(status.mutedUntil) > Date.now());
   const mutedLabel = isMuted
     ? new Date(status.mutedUntil).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", hour12: false }) + " Kyiv"
@@ -220,6 +237,17 @@ export default function SettingsDrawer({
     <DrawerShell open onClose={onClose} icon={<Settings size={16} strokeWidth={1.75} />} title="Settings" subtitle="Dashboard, alerts & integrations" label="Settings" size="md" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }}>
       <div className="space-y-4">
         <BudgetsSection sectionRef={budgetsRef} onOpenAgents={onOpenAgents} onClose={onClose} />
+
+        <section className="glass p-3 space-y-2" aria-labelledby="settings-backup-title" data-settings-backup="1">
+          <div id="settings-backup-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Backup</div>
+          <p className="text-[11px] text-white/45">Download a JSON snapshot of Swarm data. Artifact files stay on disk; the snapshot stores their metadata and paths.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" disabled={backupBusy} onClick={download} data-action="download-backup" aria-busy={backupBusy}>
+              <Download size={12} /> {backupBusy ? "Preparing…" : "Download backup"}
+            </Button>
+          </div>
+          {backupErr && <div className="mono text-[11px] text-red-300" role="alert">{backupErr}</div>}
+        </section>
 
         <section className="glass p-3 space-y-2" aria-label="Moved settings">
           <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agent Profiles Moved</div>

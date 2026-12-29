@@ -5,7 +5,7 @@ import {
   Pencil, Sparkles, Trash2, Workflow, X, XCircle, AlertCircle,
 } from "lucide-react";
 import {
-  api, createProject, deleteProject, getProjectHealth, listProjects, listWorkers, mergeProject, updateProject,
+  api, createProject, deleteProject, getProjectHealth, listProjects, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,
 } from "../api.js";
 import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { pushToast } from "../toast.js";
@@ -701,7 +701,7 @@ export default function ProjectsView({
     try {
       const [pRes, mRes, sRes, tRes, wRes] = await Promise.all([
         listProjects(),
-        api("/api/missions").catch(() => ({ missions: [] })),
+        api(MISSIONS_LIST_PATH).catch(() => ({ missions: [] })),
         api("/api/memory-scopes").catch(() => ({ scopes: [] })),
         api("/api/topologies").catch(() => ({ topologies: [] })),
         listWorkers().catch(() => ({ nodes: [] })),
@@ -869,13 +869,14 @@ export default function ProjectsView({
                   {[...missions].sort((a, b) => new Date(b.finishedAt || b.startedAt || b.createdAt || 0) - new Date(a.finishedAt || a.startedAt || a.createdAt || 0)).slice(0, 8).map((m) => {
                     const names = (m.projectIds || []).map((id) => projects.find((p) => p.id === id)?.name).filter(Boolean);
                     return (
-                      <button key={m.id} type="button" className="proj-recent-row" onClick={() => onOpenMission?.(m.id)} data-recent-mission={m.id}>
+                      <button key={m.id} type="button" className="proj-recent-row" onClick={() => onOpenMission?.(m.id)} data-recent-mission={m.id} data-mission-archived={missionIsArchived(m) ? "1" : "0"}>
                         <span className="min-w-0">
                           <span className="block text-xs font-medium truncate">{m.title}</span>
                           <span className="mono text-[10px] text-white/45">{names.length ? names.join(" · ") : "Unassigned"} · {(m.workers || []).length} workers</span>
                         </span>
                         <span className="mono text-[10px] text-white/40">{ago(m.finishedAt || m.startedAt || m.createdAt)}</span>
                         <Badge variant={missionStatusTone(m.status)}>{m.status}</Badge>
+                        {missionIsArchived(m) && <Badge variant="paused">Archived</Badge>}
                       </button>
                     );
                   })}
@@ -1075,6 +1076,7 @@ export default function ProjectsView({
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <Badge variant={missionStatusTone(m.status)}>{m.status}</Badge>
+                          {missionIsArchived(m) && <Badge variant="paused">Archived</Badge>}
                           {m.prUrl && <Badge variant="running">{prLabel(m.prUrl)}</Badge>}
                         </div>
                       </button>
@@ -1242,6 +1244,7 @@ export default function ProjectsView({
                   </button>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Badge variant={missionStatusTone(m.status)}>{m.status}</Badge>
+                    {missionIsArchived(m) && <Badge variant="paused">Archived</Badge>}
                     {m.prUrl && (
                       <a href={m.prUrl} target="_blank" rel="noopener noreferrer" className="proj-chip proj-chip-accent mono">
                         <GitPullRequest size={11} /> {prLabel(m.prUrl)} <ExternalLink size={10} />

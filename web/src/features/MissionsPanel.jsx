@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   Activity, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bot, ClipboardList, Database, Folder, FolderGit2, Layers, LayoutDashboard, Search, SlidersHorizontal, Workflow, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, Flag, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
+import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, missionIsArchived, MISSIONS_LIST_PATH, promoteMemory, runMissionGate } from "../api.js";
 import LiveRunPanel from "./LiveRunPanel.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList, fmtBytes } from "../ui/ArtifactList.jsx";
@@ -1747,8 +1747,6 @@ export default function MissionsPanel({
   onOpenProject = null,
 }) {
   const [missions, setMissions] = useState([]);
-  const [archivedMissions, setArchivedMissions] = useState([]);
-  const [archivedCount, setArchivedCount] = useState(0);
   const [selectedMissionFallback, setSelectedMissionFallback] = useState(null);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
@@ -1772,10 +1770,9 @@ export default function MissionsPanel({
 
   const reload = useCallback(async () => {
     try {
-      const res = await api("/api/missions");
+      const res = await api(MISSIONS_LIST_PATH);
       const list = Array.isArray(res.missions) ? res.missions : [];
       setMissions(list);
-      setArchivedCount(Number(res.archivedCount || 0));
       setSupervisorApiConfigured(Boolean(res.supervisorApiConfigured));
       loaded.current = true;
       setInitialLoading(false);
@@ -1789,21 +1786,9 @@ export default function MissionsPanel({
 
   useEffect(() => { reload(); }, [reload]);
 
-  const loadArchived = useCallback(async () => {
-    try {
-      const res = await api("/api/missions?archived=only");
-      setArchivedMissions(Array.isArray(res.missions) ? res.missions : []);
-      setArchivedCount(Number(res.archivedCount || 0));
-    } catch { /* ignore */ }
-  }, []);
-
-  useEffect(() => {
-    if (missionFilter === "archived") loadArchived();
-  }, [missionFilter, loadArchived]);
-
   useEffect(() => {
     if (!selectedId) { setSelectedMissionFallback(null); return; }
-    if (missions.some((m) => m.id === selectedId) || archivedMissions.some((m) => m.id === selectedId)) {
+    if (missions.some((m) => m.id === selectedId)) {
       setSelectedMissionFallback(null);
       return;
     }
@@ -1812,7 +1797,7 @@ export default function MissionsPanel({
       .then((res) => { if (alive && res?.mission) setSelectedMissionFallback(res.mission); })
       .catch(() => {});
     return () => { alive = false; };
-  }, [selectedId, missions, archivedMissions]);
+  }, [selectedId, missions]);
 
   useEffect(() => {
     if (!launchRequest?.nonce) return;
@@ -1855,7 +1840,6 @@ export default function MissionsPanel({
   useEffect(() => onWsMessage((m) => {
     if (m.type === "mission_deleted" && m.id) {
       setMissions((prev) => prev.filter((x) => x.id !== m.id));
-      setArchivedMissions((prev) => prev.filter((x) => x.id !== m.id));
     } else if (m.type === "missions_cleared") {
       reload();
     } else if (m.type === "mission" && m.mission) {
@@ -1891,12 +1875,14 @@ export default function MissionsPanel({
   };
 
   const finishedMissionsCount = useMemo(() => countFinished(missions), [missions]);
+  const archivedCount = useMemo(() => missions.filter((m) => missionIsArchived(m)).length, [missions]);
 
   const filteredMissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const sourceList = missionFilter === "archived" ? archivedMissions : missions;
-    return sourceList.filter((m) => {
-      if (missionFilter !== "archived" && !matchesHistoryFilter(m.status, missionFilter)) return false;
+    return missions.filter((m) => {
+      if (missionFilter === "archived") {
+        if (!missionIsArchived(m)) return false;
+      } else if (!matchesHistoryFilter(m.status, missionFilter)) return false;
       if (projectFilter && projectFilter !== "all") {
         const pIds = new Set([...(m.projectIds || []), ...(m.projects || []).map((p) => p.id)]);
         if (!pIds.has(projectFilter)) return false;
@@ -1915,7 +1901,7 @@ export default function MissionsPanel({
       }
       return true;
     });
-  }, [missions, archivedMissions, missionFilter, projectFilter, searchQuery]);
+  }, [missions, missionFilter, projectFilter, searchQuery]);
 
   const groupedRows = useMemo(() => {
     if (!groupRuns) {
@@ -1980,9 +1966,8 @@ export default function MissionsPanel({
   const shown = useMemo(() => {
     if (!selectedId) return null;
     return missions.find((m) => m.id === selectedId)
-      || archivedMissions.find((m) => m.id === selectedId)
       || (selectedMissionFallback?.id === selectedId ? selectedMissionFallback : null);
-  }, [missions, archivedMissions, selectedMissionFallback, selectedId]);
+  }, [missions, selectedMissionFallback, selectedId]);
 
   const liveSelectedWorker = useMemo(() => {
     if (!selectedWorker || !shown) return null;
@@ -2116,7 +2101,7 @@ export default function MissionsPanel({
               </div>
             )}
 
-            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter missions by status">
+            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter missions">
               {[
                 { id: "all", label: "All" },
                 { id: "active", label: "Active" },
@@ -2163,6 +2148,7 @@ export default function MissionsPanel({
           <div className="msn-list-summary mono text-[10px] text-white/45 px-1">
             {groupedRows.length} {groupRuns ? "mission group" + (groupedRows.length === 1 ? "" : "s") : "mission" + (groupedRows.length === 1 ? "" : "s")}
             {groupRuns && filteredMissions.length !== groupedRows.length ? " (" + filteredMissions.length + " total runs)" : ""}
+            {missionFilter === "all" && archivedCount > 0 ? " · " + archivedCount + " archived" : ""}
           </div>
 
           {groupedRows.length === 0 ? (
@@ -2176,7 +2162,7 @@ export default function MissionsPanel({
                 const workerCount = Array.isArray(latest.workers) ? latest.workers.length : 0;
                 const projList = latest.projects || [];
                 return (
-                  <div key={key} className="msn-list-group" role="listitem" data-mission-list-item={latest.id}>
+                  <div key={key} className="msn-list-group" role="listitem" data-mission-list-item={latest.id} data-mission-archived={missionIsArchived(latest) ? "1" : "0"}>
                     <div
                       className="msn-list-row"
                       role="button"
@@ -2187,6 +2173,7 @@ export default function MissionsPanel({
                       <div className="msn-list-row-main">
                         <div className="flex items-center gap-2 flex-wrap">
                           <MissionStatusPill status={latest.status} />
+                          {missionIsArchived(latest) && <Badge variant="paused">Archived</Badge>}
                           <span className="msn-list-title">{latest.title}</span>
                           {runs.length > 1 && (
                             <button
@@ -2256,8 +2243,10 @@ export default function MissionsPanel({
                             type="button"
                             className="msn-subrun-row mono"
                             onClick={() => selectMission(r.id)}
+                            data-mission-archived={missionIsArchived(r) ? "1" : "0"}
                           >
                             <MissionStatusPill status={r.status} />
+                            {missionIsArchived(r) && <Badge variant="paused">Archived</Badge>}
                             <span className="truncate text-white/75">{r.id}</span>
                             <span>C{r.cycle || 0}/{r.maxCycles || 0}</span>
                             <span>{(r.workers || []).length}w</span>
@@ -2276,7 +2265,7 @@ export default function MissionsPanel({
       ) : (
         /* === MISSION DETAIL VIEW === */
         <div className="msn-workspace">
-          <Panel className="msn-graph-card msn-detail-card" data-mission-detail="1">
+          <Panel className="msn-graph-card msn-detail-card" data-mission-detail="1" data-mission-archived={missionIsArchived(shown) ? "1" : "0"}>
             <div className="flex items-start justify-between gap-2 pb-2 mb-3 border-b border-white/10 flex-wrap">
               <div className="min-w-0">
                 <div className="text-[15px] font-semibold">{shown.title}</div>
@@ -2365,7 +2354,7 @@ export default function MissionsPanel({
                   </button>
                 )) : <span className="mono text-[10px] text-white/35">Unassigned</span>}
               </div>
-              {shown.archived && <Badge tone="neutral">Archived</Badge>}
+              {missionIsArchived(shown) && <Badge variant="paused">Archived</Badge>}
               {shown.repoPath && (
                 <div className="msn-context-group">
                   <span className="msn-context-label mono">Repo</span>
