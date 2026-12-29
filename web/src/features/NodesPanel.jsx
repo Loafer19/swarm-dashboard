@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, Pause, Play, Plus, RefreshCw, Server } from "lucide-react";
 import { deleteWorkerNode, listWorkers, refreshWorkerRepos, setWorkerDraining } from "../api.js";
 import { pushToast } from "../toast.js";
+import { isWsLive, onWsMessage } from "../wsBus.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, Panel } from "../ui/index.js";
 import {
   WORKERS_POLL_MS,
@@ -423,10 +424,18 @@ export default function NodesPanel({ state }) {
       }
     };
     load();
-    const timer = window.setInterval(load, WORKERS_POLL_MS);
+    const timer = window.setInterval(() => { if (!isWsLive()) load(); }, WORKERS_POLL_MS);
+    let deb = null;
+    const off = onWsMessage((m) => {
+      const hit = m?.type === "workers" || m?.type === "sync_reset" || ((m?.type === "sync" || m?.type === "sync_replay") && m.entity === "workers");
+      if (!hit || deb) return;
+      deb = window.setTimeout(() => { deb = null; load(); }, 300);
+    });
     return () => {
       alive = false;
       window.clearInterval(timer);
+      off();
+      if (deb) window.clearTimeout(deb);
     };
   }, []);
 

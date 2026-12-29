@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
+import { isWsLive, onWsMessage } from "./wsBus.js";
 import { scoreAgents } from "./heatmap.js";
 
 const ACTIVE = new Set(["running", "queued", "starting"]);
@@ -73,8 +74,13 @@ export function useGraphReplay(live) {
     let stop = false;
     const pull = () => api("/api/history?hours=24").then((h) => { if (!stop) setHistory(h); }).catch(() => {});
     pull();
-    const id = setInterval(pull, 20000);
-    return () => { stop = true; clearInterval(id); };
+    const id = setInterval(() => { if (!isWsLive()) pull(); }, 20000);
+    let deb = null;
+    const off = onWsMessage((m) => {
+      if (!["state", "mission", "playbook_run", "sync_reset"].includes(m?.type) || deb) return;
+      deb = setTimeout(() => { deb = null; pull(); }, 2000);
+    });
+    return () => { stop = true; clearInterval(id); off(); if (deb) clearTimeout(deb); };
   }, [live?.company?.id, live?.mode]);
 
   useEffect(() => {

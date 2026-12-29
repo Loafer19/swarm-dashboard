@@ -13,6 +13,7 @@ import { Badge, Button, ConfirmDeleteButton, CopyButton, Input, Modal, Select, T
 import WorkGrid from "../features/WorkGrid.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList } from "../ui/ArtifactList.jsx";
+import { onWsMessage } from "../wsBus.js";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
 
@@ -722,6 +723,18 @@ export default function ProjectsView({
   }, [onProjectsChanged]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+  // Projects, missions and memory arrive as sync events; reload coalesced.
+  useEffect(() => {
+    let timer = null;
+    const off = onWsMessage((m) => {
+      const ent = m?.entity;
+      const hit = m?.type === "sync_reset" || ["mission", "mission_deleted", "missions_cleared"].includes(m?.type)
+        || ((m?.type === "sync" || m?.type === "sync_replay") && ["project", "mission", "memory", "artifact"].includes(ent));
+      if (!hit || timer) return;
+      timer = setTimeout(() => { timer = null; loadAll(); }, 800);
+    });
+    return () => { off(); if (timer) clearTimeout(timer); };
+  }, [loadAll]);
 
   const activeProject = useMemo(() => {
     if (subView === "all") return null;

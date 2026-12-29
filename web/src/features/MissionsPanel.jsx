@@ -1878,9 +1878,12 @@ export default function MissionsPanel({
         setSelectedDetail(m.mission);
       }
       setInitialLoading(false);
-    } else if (m.type === "ws_open") {
-      // Reconnected: catch up once on anything missed while offline.
+    } else if (m.type === "sync_reset" || (m.type === "sync_replay" && m.entity === "mission") || (m.type === "sync" && m.entity === "artifact")) {
+      // Missed events replayed from the sync log (or log reset): refresh once, coalesced.
       scheduleReload();
+      if (selectedIdRef.current) loadDetail(selectedIdRef.current);
+    } else if (m.type === "ws_open") {
+      // Reconnected: the sync log catch-up replays missed events; nothing to do here.
       if (selectedIdRef.current) loadDetail(selectedIdRef.current);
     }
   }), [scheduleReload, loadDetail]);

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { GitPullRequest, ScrollText, Send } from "lucide-react";
 import { api, fetchRunPreview } from "../api.js";
 import { pushToast } from "../toast.js";
+import { isWsLive, onWsMessage } from "../wsBus.js";
 import { Button, CopyButton, Input } from "../ui/index.js";
 import { parseLogStream } from "../logParse.js";
 
@@ -280,10 +281,19 @@ export default function LiveRunPanel({
     };
     load();
     if (!runIsActive({ status, stuck })) return () => { cancelled = true; };
-    const timer = window.setInterval(load, 4000);
+    // While the socket is live, log lines push a refresh (debounced); poll only as a fallback.
+    const timer = window.setInterval(() => { if (!isWsLive()) load(); }, 4000);
+    let deb = null;
+    const off = onWsMessage((m) => {
+      const hit = m?.type === "sync_reset" || (m?.type === "logs" && Array.isArray(m.logs) && m.logs.some((l) => l.runId === runId));
+      if (!hit || deb) return;
+      deb = window.setTimeout(() => { deb = null; load(); }, 700);
+    });
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      off();
+      if (deb) window.clearTimeout(deb);
     };
   }, [runId, status, stuck]);
 

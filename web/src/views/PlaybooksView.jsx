@@ -9,7 +9,7 @@ import StepActivity from "../features/StepActivity.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
 import { MissionModeHint } from "../features/TopologyExplain.jsx";
-import { onWsMessage } from "../wsBus.js";
+import { isWsLive, onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
 const SEG_COLORS = ["var(--accent)", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#ff2a85", "#22d3ee", "#fb923c"];
@@ -1086,6 +1086,8 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
       setRuns((prev) => prev.filter((r) => r.id !== m.id));
     } else if (m.type === "playbook_runs_cleared") {
       reload();
+    } else if (m.type === "sync_reset" || (m.type === "sync_replay" && (m.entity === "playbook_run" || m.entity === "playbook"))) {
+      reload();
     } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
       setPlaybooks(m.playbooks);
       setInitialLoading(false);
@@ -1094,7 +1096,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   // Fallback refresh while the shared socket is down.
   useEffect(() => {
     const poll = setInterval(() => { if (!loaded.current) reload(); }, 4000);
-    const slow = setInterval(reload, 15000);
+    const slow = setInterval(() => { if (!isWsLive()) reload(); }, 15000);
     return () => { clearInterval(poll); clearInterval(slow); };
   }, [reload]);
 

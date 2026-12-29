@@ -6,6 +6,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
+import { appendSyncEvent, readSyncSince, syncHead } from "./store/sync-log.js";
 import { PORT, POLL_MS, DASHBOARD_PASSWORD } from "./config.js";
 import { pool, PAPERCLIP_API_KEY } from "./adapters/paperclip.js";
 import { createDemoStore } from "./adapters/demo.js";
@@ -72,8 +73,43 @@ app.use((req, res, next) => {
   if (req.method === "POST" && /^\/api\/missions\/[^/]+\/artifacts\/?$/.test(req.path)) return next();
   return jsonParser(req, res, next);
 });
-mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects });
+// Record successful API mutations that have no broadcast of their own
+// (projects, memory, artifacts, worker nodes, topologies, budgets, approvals).
+const MUTATION_ENTITIES = [
+  [/^\/api\/missions\/[^/]+\/artifacts/, "artifact"],
+  [/^\/api\/missions/, "mission"],
+  [/^\/api\/projects/, "project"],
+  [/^\/api\/memory-scopes\/retro/, "approval"],
+  [/^\/api\/memory/, "memory"],
+  [/^\/api\/workers/, "workers"],
+  [/^\/api\/topologies/, "topology"],
+  [/^\/api\/budgets/, "budget"],
+  [/^\/api\/playbooks/, "playbook"],
+  [/^\/api\/playbook-runs/, "playbook_run"],
+  [/^\/api\/pipelines?/, "pipeline"],
+];
+app.use("/api", (req, res, next) => {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  const full = "/api" + req.path;
+  const hit = MUTATION_ENTITIES.find(([rx]) => rx.test(full));
+  if (!hit) return next();
+  res.on("finish", () => {
+    if (res.statusCode >= 400) return;
+    // Missions and playbook runs already journal their own broadcasts.
+    if (hit[1] === "mission" && !full.includes("/artifacts")) return;
+    if (hit[1] === "playbook_run" || hit[1] === "playbook") return;
+    try {
+      const ev = appendSyncEvent({ type: "changed", entity: hit[1], entityId: null, data: { method: req.method } });
+      const s = JSON.stringify({ ...ev, type: "sync", eventType: ev.type });
+      for (const c of wss.clients) if (c.readyState === 1) c.send(s);
+    } catch (e) {
+      console.warn("sync log: " + (e?.message || e));
+    }
+  });
+  next();
+});
 
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects });
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
 app.get(/^(?!\/(api|ws|healthz)).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
@@ -83,11 +119,61 @@ const wss = new WebSocketServer({ noServer: true });
 const workerWss = new WebSocketServer({ noServer: true });
 memory.wss = wss;
 
+// Map a broadcast to the sync-log entity it describes. Log lines are streamed
+// only (they are not state snapshots), so they are not journaled.
+function syncDescriptor(msg) {
+  const t = msg?.type;
+  if (t === "mission") return { entity: "mission", entityId: msg.mission?.id || null, data: msg.mission ? { status: msg.mission.status || null } : null };
+  if (t === "mission_deleted") return { entity: "mission", entityId: msg.id || null, data: { deleted: true } };
+  if (t === "missions_cleared") return { entity: "mission", entityId: null, data: { cleared: true, removed: msg.removed ?? null } };
+  if (t === "playbook_run") return { entity: "playbook_run", entityId: msg.run?.id || null, data: null };
+  if (t === "playbook_run_deleted") return { entity: "playbook_run", entityId: msg.id || null, data: { deleted: true } };
+  if (t === "playbook_runs_cleared") return { entity: "playbook_run", entityId: null, data: { cleared: true } };
+  if (t === "playbooks") return { entity: "playbook", entityId: null, data: null };
+  if (t === "state") return { entity: "state", entityId: null, data: null };
+  if (t === "workers") return { entity: "workers", entityId: null, data: null };
+  if (typeof t === "string" && /^(project|memory|artifact|approval|pipeline|topology|budget)/.test(t)) return { entity: t.split("_")[0], entityId: msg.id || null, data: null };
+  return null;
+}
+
 function sendAll(msg) {
-  const s = JSON.stringify(msg);
+  let out = msg;
+  if (msg && msg.type !== "logs" && msg.seq == null) {
+    const d = syncDescriptor(msg);
+    if (d) {
+      try {
+        const ev = appendSyncEvent({ type: msg.type, ...d });
+        out = { ...msg, seq: ev.seq };
+      } catch (e) {
+        console.warn("sync log: " + (e?.message || e));
+      }
+    }
+  }
+  const s = JSON.stringify(out);
   for (const c of wss.clients) if (c.readyState === 1) c.send(s);
 }
 memory.sendAll = sendAll;
+
+// Worker nodes change outside HTTP broadcasts (connect, heartbeat timeout,
+// drain). Journal a workers event when the node list actually changes.
+let nodesSig = null;
+setInterval(() => {
+  try {
+    // Ignore volatile metrics (heartbeat time, CPU, load, memory): only
+    // structural changes (nodes, status, runs, repos, CLIs, draining) count.
+    const nodes = listNodes().map((n) => ({
+      id: n.id, status: n.status, activeRuns: n.activeRuns, draining: n.draining, maxSlots: n.maxSlots,
+      repos: n.repos, clis: (n.clis || []).map((c) => c.id + ":" + c.available), name: n.name, tags: n.tags,
+    }));
+    const sig = JSON.stringify(nodes);
+    if (nodesSig == null) { nodesSig = sig; return; }
+    if (sig === nodesSig) return;
+    nodesSig = sig;
+    const ev = appendSyncEvent({ type: "workers", entity: "workers", entityId: null, data: null });
+    const s = JSON.stringify({ ...ev, type: "sync", eventType: ev.type });
+    for (const c of wss.clients) if (c.readyState === 1) c.send(s);
+  } catch { /* ignore */ }
+}, 5000).unref();
 
 server.on("upgrade", (req, socket, head) => {
   let url;
@@ -101,6 +187,7 @@ server.on("upgrade", (req, socket, head) => {
 
 wss.on("connection", async (ws) => {
   if (!memory.state) await runtime.refresh(false);
+  try { ws.send(JSON.stringify({ type: "sync_hello", seq: syncHead() })); } catch {}
   ws.send(JSON.stringify({ type: "state", state: memory.state }));
   ws.isAlive = true;
   ws.sub = null;

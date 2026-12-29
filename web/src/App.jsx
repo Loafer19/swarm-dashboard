@@ -16,7 +16,8 @@ import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
 import { api, listProjects, listWorkers } from "./api.js";
 import { pushToast, subscribeToast } from "./toast.js";
-import { emitWsMessage, setWsLive } from "./wsBus.js";
+import { emitWsMessage, isWsLive, onWsMessage, setWsLive } from "./wsBus.js";
+import { noteWsMessage } from "./sync.js";
 import { Button, Hint, Input, MenuPopover, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
@@ -292,8 +293,15 @@ export default function App() {
       }).catch(() => {});
     };
     load();
-    const timer = setInterval(load, WORKERS_POLL_MS);
-    return () => { alive = false; clearInterval(timer); };
+    // Machines change rarely; refresh on sync events, poll only while the socket is down.
+    const timer = setInterval(() => { if (!isWsLive()) load(); }, WORKERS_POLL_MS);
+    let deb = null;
+    const off = onWsMessage((m) => {
+      const hit = m?.type === "workers" || m?.type === "sync_reset" || ((m?.type === "sync" || m?.type === "sync_replay") && m.entity === "workers");
+      if (!hit || deb) return;
+      deb = setTimeout(() => { deb = null; load(); }, 300);
+    });
+    return () => { alive = false; clearInterval(timer); off(); if (deb) clearTimeout(deb); };
   }, [session?.authed]);
   useEffect(() => { localStorage.setItem("swarm.mode", mode); }, [mode]);
   useEffect(() => {
@@ -454,6 +462,7 @@ export default function App() {
       };
       ws.onmessage = (ev) => {
         const m = JSON.parse(ev.data);
+        noteWsMessage(m);
         if (m.type === "state") setState(m.state);
         emitWsMessage(m);
         if (m.type === "logs") setLogs((prev) => {
