@@ -12,7 +12,8 @@ import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
-import { onWsMessage } from "../wsBus.js";
+import { isWsLive, onWsMessage } from "../wsBus.js";
+import { summarizeMission } from "../missionSummary.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
 const ACTIVE_STATUS = new Set(["running", "waiting_human"]);
@@ -1747,7 +1748,9 @@ export default function MissionsPanel({
   onOpenProject = null,
 }) {
   const [missions, setMissions] = useState([]);
-  const [selectedMissionFallback, setSelectedMissionFallback] = useState(null);
+  // Full mission for the open detail pane (the list only holds summaries).
+  const [selectedDetail, setSelectedDetail] = useState(null);
+  const detailSeq = useRef(0);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [supervisorOpen, setSupervisorOpen] = useState(false);
@@ -1786,18 +1789,31 @@ export default function MissionsPanel({
 
   useEffect(() => { reload(); }, [reload]);
 
+  const loadDetail = useCallback((id) => {
+    if (!id) return Promise.resolve(null);
+    const seq = ++detailSeq.current;
+    return api("/api/missions/" + encodeURIComponent(id))
+      .then((res) => {
+        if (res?.mission && seq === detailSeq.current) setSelectedDetail(res.mission);
+        return res?.mission || null;
+      })
+      .catch(() => null);
+  }, []);
+
   useEffect(() => {
-    if (!selectedId) { setSelectedMissionFallback(null); return; }
-    if (missions.some((m) => m.id === selectedId)) {
-      setSelectedMissionFallback(null);
-      return;
-    }
-    let alive = true;
-    api("/api/missions/" + encodeURIComponent(selectedId))
-      .then((res) => { if (alive && res?.mission) setSelectedMissionFallback(res.mission); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [selectedId, missions]);
+    if (!selectedId) { setSelectedDetail(null); return undefined; }
+    setSelectedDetail((prev) => (prev?.id === selectedId ? prev : null));
+    loadDetail(selectedId);
+    return undefined;
+  }, [selectedId, loadDetail]);
+
+  // Coalesce bursts of change events into one list reload.
+  const reloadTimer = useRef(null);
+  const scheduleReload = useCallback(() => {
+    if (reloadTimer.current) return;
+    reloadTimer.current = setTimeout(() => { reloadTimer.current = null; reload(); }, 400);
+  }, [reload]);
+  useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
 
   useEffect(() => {
     if (!launchRequest?.nonce) return;
@@ -1837,29 +1853,47 @@ export default function MissionsPanel({
     onActiveCountChange?.(active);
   }, [missions, onActiveCountChange]);
 
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+
   useEffect(() => onWsMessage((m) => {
     if (m.type === "mission_deleted" && m.id) {
       setMissions((prev) => prev.filter((x) => x.id !== m.id));
+      if (selectedIdRef.current === m.id) setSelectedDetail(null);
     } else if (m.type === "missions_cleared") {
-      reload();
+      scheduleReload();
     } else if (m.type === "mission" && m.mission) {
+      const summary = summarizeMission(m.mission);
       setMissions((prev) => {
-        const idx = prev.findIndex((x) => x.id === m.mission.id);
+        const idx = prev.findIndex((x) => x.id === summary.id);
         if (idx >= 0) {
           const next = [...prev];
-          next[idx] = m.mission;
+          next[idx] = summary;
           return next;
         }
-        return [m.mission, ...prev];
+        return [summary, ...prev];
       });
+      if (selectedIdRef.current === m.mission.id && !m.mission.summaryView) {
+        detailSeq.current++;
+        setSelectedDetail(m.mission);
+      }
       setInitialLoading(false);
+    } else if (m.type === "ws_open") {
+      // Reconnected: catch up once on anything missed while offline.
+      scheduleReload();
+      if (selectedIdRef.current) loadDetail(selectedIdRef.current);
     }
-  }), [reload]);
+  }), [scheduleReload, loadDetail]);
 
+  // No polling while the shared socket is live; slow fallback only while it is down.
   useEffect(() => {
-    const t = setInterval(reload, 8000);
+    const t = setInterval(() => {
+      if (isWsLive()) return;
+      reload();
+      if (selectedIdRef.current) loadDetail(selectedIdRef.current);
+    }, 15000);
     return () => clearInterval(t);
-  }, [reload]);
+  }, [reload, loadDetail]);
 
   const selectMission = (id) => {
     setSelectedId(id);
@@ -1970,9 +2004,9 @@ export default function MissionsPanel({
 
   const shown = useMemo(() => {
     if (!selectedId) return null;
-    return missions.find((m) => m.id === selectedId)
-      || (selectedMissionFallback?.id === selectedId ? selectedMissionFallback : null);
-  }, [missions, selectedMissionFallback, selectedId]);
+    if (selectedDetail?.id === selectedId) return selectedDetail;
+    return missions.find((m) => m.id === selectedId) || null;
+  }, [missions, selectedDetail, selectedId]);
 
   const liveSelectedWorker = useMemo(() => {
     if (!selectedWorker || !shown) return null;
@@ -1984,7 +2018,8 @@ export default function MissionsPanel({
     try {
       const res = await api("/api/missions/" + encodeURIComponent(id) + "/" + action, { method: "POST", body: "{}" });
       if (res.mission) {
-        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? res.mission : m)));
+        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? summarizeMission(res.mission) : m)));
+        if (selectedIdRef.current === res.mission.id) setSelectedDetail(res.mission);
       }
       pushToast({
         ok: true,
@@ -2005,7 +2040,8 @@ export default function MissionsPanel({
         body: JSON.stringify({ message }),
       });
       if (res.mission) {
-        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? res.mission : m)));
+        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? summarizeMission(res.mission) : m)));
+        if (selectedIdRef.current === res.mission.id) setSelectedDetail(res.mission);
       }
       pushToast({ ok: true, text: "Nudge queued for Supervisor" });
     } catch (e) {
@@ -2020,7 +2056,8 @@ export default function MissionsPanel({
     try {
       const res = await runMissionGate(id, {});
       if (res.mission) {
-        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? res.mission : m)));
+        setMissions((prev) => prev.map((m) => (m.id === res.mission.id ? summarizeMission(res.mission) : m)));
+        if (selectedIdRef.current === res.mission.id) setSelectedDetail(res.mission);
       }
       pushToast({
         ok: res.gate?.status === "passed" || res.gate?.status === "skipped",
@@ -2431,7 +2468,7 @@ export default function MissionsPanel({
               ) : feedTab === "artifacts" ? (
                 <MissionArtifactsPanel mission={shown} state={state} />
               ) : feedTab === "blackboard" ? (
-                <BlackboardPanel mission={shown} onUpdated={(m) => setMissions((prev) => prev.map((x) => (x.id === m.id ? m : x)))} />
+                <BlackboardPanel mission={shown} onUpdated={(m) => { setMissions((prev) => prev.map((x) => (x.id === m.id ? summarizeMission(m) : x))); if (selectedIdRef.current === m.id) setSelectedDetail(m); }} />
               ) : feedTab === "telemetry" ? (
                 <TelemetryPanel mission={shown} />
               ) : (
@@ -2521,7 +2558,7 @@ export default function MissionsPanel({
           supervisorApiConfigured={supervisorApiConfigured}
           onClose={() => { setNewOpen(false); setCloneSource(null); setPresetLaunch(null); setFollowUpSource(null); }}
           onCreated={(m) => {
-            setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);
+            setMissions((prev) => [summarizeMission(m), ...prev.filter((x) => x.id !== m.id)]);
             selectMission(m.id);
           }}
         />

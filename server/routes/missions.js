@@ -33,7 +33,12 @@ export function mountMissions(app, engine) {
     const archivedOnly = archParam === "only" || archParam === "1" || archParam === "true";
     const includeArchived = String(req.query?.includeArchived || "").toLowerCase() === "1" || String(req.query?.includeArchived || "").toLowerCase() === "true" || archParam === "all";
     const q = typeof req.query?.q === "string" ? req.query.q : "";
-    const missions = engine.list({ includeArchived, archivedOnly, q });
+    // Default is the lightweight summary projection. ?full=1 keeps the old full payload.
+    const fullParam = String(req.query?.full || "").toLowerCase();
+    const full = fullParam === "1" || fullParam === "true";
+    const missions = full || typeof engine.listSummary !== "function"
+      ? engine.list({ includeArchived, archivedOnly, q })
+      : engine.listSummary({ includeArchived, archivedOnly, q });
     const activeCount = archivedOnly ? 0 : missions.filter((m) => m.status === "running" || m.status === "waiting_human").length;
     const archivedCount = typeof engine.archivedCount === "function" ? engine.archivedCount() : 0;
     return { missions, activeCount, archivedCount, adapterMode: getActiveAdapter().id, supervisorApiConfigured: supervisorApiConfigured() };

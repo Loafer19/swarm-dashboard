@@ -16,7 +16,7 @@ import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
 import { api, listProjects, listWorkers } from "./api.js";
 import { pushToast, subscribeToast } from "./toast.js";
-import { emitWsMessage } from "./wsBus.js";
+import { emitWsMessage, setWsLive } from "./wsBus.js";
 import { Button, Hint, Input, MenuPopover, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
@@ -444,6 +444,9 @@ export default function App() {
       wsRef.current = ws;
       ws.onopen = () => {
         setWsState("live");
+        setWsLive(true);
+        if (retry > 0 || wsRef.everOpened) emitWsMessage({ type: "ws_open", reconnect: true });
+        wsRef.everOpened = true;
         retry = 0;
         if (subRef.current) {
           try { ws.send(JSON.stringify({ type: "subscribe", agentId: subRef.current })); } catch {}
@@ -460,6 +463,7 @@ export default function App() {
         });
       };
       ws.onclose = () => {
+        setWsLive(false);
         if (closed) return;
         setWsState("offline");
         retry = Math.min(retry + 1, 6);
