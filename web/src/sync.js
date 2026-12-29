@@ -58,6 +58,7 @@ function entityOf(m) {
   if (t === "mission" || t === "mission_deleted" || t === "missions_cleared") return "mission";
   if (t === "playbook_run" || t === "playbook_run_deleted" || t === "playbook_runs_cleared") return "playbook_run";
   if (t === "playbooks") return "playbook";
+  if (t === "trigger" || t === "trigger_deleted" || t === "trigger_run" || t === "triggers_settings") return "trigger";
   if (t === "state" || t === "workers") return t;
   if (typeof t === "string" && /^(project|memory|artifact|approval|pipeline|topology|budget)/.test(t)) return t.split("_")[0];
   return null;

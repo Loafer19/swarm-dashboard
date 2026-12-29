@@ -30,6 +30,9 @@ const BOT_COMMANDS = [
   { command: "menu", description: "Control panel: Projects, Missions, Nodes, Approvals, Spend" },
   { command: "projects", description: "Projects & environment health" },
   { command: "missions", description: "Missions (filter: active|waiting|done|all)" },
+  { command: "mission", description: "Start a mission: /mission [@project] <goal>" },
+  { command: "pipeline", description: "Run a playbook: /pipeline <playbook> <task>" },
+  { command: "triggers", description: "List, toggle & fire triggers" },
   { command: "nodes", description: "Worker nodes: CPU/RAM, drain" },
   { command: "spend", description: "Spend today & by project" },
   { command: "status", description: "Snapshot & quick actions" },
@@ -278,7 +281,7 @@ export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, 
   return { html, text: html, rows };
 }
 
-export function createTelegram({ getState, exec, playbooks, missions, projects = null, nodes = null, budgets = null }) {
+export function createTelegram({ getState, exec, playbooks, missions, projects = null, triggers = null, nodes = null, budgets = null }) {
   const stats = { lastSentAt: null, lastError: null, polling: process.env.TELEGRAM_POLLING === "1" };
   let primed = false;
   let polling = false;
@@ -1610,6 +1613,9 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
       "/menu — Projects · Missions · Nodes · Approvals · Spend",
       "/projects [name] — projects with environment health",
       "/missions [active|waiting|done|all] — missions with filters",
+      "/mission [@project] &lt;goal&gt; — launch a new mission",
+      "/pipeline &lt;playbook&gt; &lt;task&gt; — launch a playbook pipeline",
+      "/triggers — list, toggle &amp; fire triggers",
       "/nodes — worker nodes, CPU/RAM, drain",
       "/spend — spend today and by project",
       "/status — snapshot + quick actions",
@@ -1682,7 +1688,7 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     const state = getState() || {};
     if (cmd === "start" || cmd === "menu") return projectsPanel.mainMenu();
     if (cmd === "status") return statusPanel(state);
-    if (["projects", "project", "missions", "mission", "nodes", "spend", "approvals", "cancel"].includes(cmd)) {
+    if (["projects", "project", "missions", "mission", "pipeline", "triggers", "nodes", "spend", "approvals", "cancel"].includes(cmd)) {
       const own = await projectsPanel.handleCommand(cmd, arg, chatId);
       if (own) return own;
     }
@@ -2143,7 +2149,7 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
   }
 
   const projectsPanel = createProjectsPanel({
-    getState, projects, missions, playbooks, nodes, budgets,
+    getState, projects, missions, playbooks, triggers, nodes, budgets,
     btn, urlBtn, openBtn, kyivTime,
   });
 

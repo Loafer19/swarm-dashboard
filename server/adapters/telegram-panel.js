@@ -117,12 +117,100 @@ export function stepEnvState(prev, observed, { debounce = ENV_DEBOUNCE_CHECKS } 
   return { state: st, transition: null };
 }
 
+
+function slugify(s) {
+  return String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+export function parseMissionCommand(arg, projectsList = []) {
+  const raw = String(arg || "").trim();
+  if (!raw) return null;
+  let project = null;
+  let goal = raw;
+  const m = raw.match(/^@([^\s]+)\s+([\s\S]+)$/);
+  if (m) {
+    const token = m[1].trim().toLowerCase();
+    const tokenSlug = slugify(token);
+    goal = m[2].trim();
+    project = (projectsList || []).find((p) => {
+      if (!p) return false;
+      const id = String(p.id || "").toLowerCase();
+      const name = String(p.name || "").toLowerCase();
+      const slug = slugify(p.name);
+      return id === token || name === token || slug === tokenSlug || id === "proj-" + token;
+    }) || (projectsList || []).find((p) => {
+      if (!p) return false;
+      const name = String(p.name || "").toLowerCase();
+      const slug = slugify(p.name);
+      return name.startsWith(token) || (tokenSlug && slug.startsWith(tokenSlug));
+    }) || null;
+    if (!project) return { error: "Unknown project @" + m[1], goal };
+  } else if (Array.isArray(projectsList) && projectsList.length) {
+    project = projectsList.find((p) => p.isDefault) || projectsList[0] || null;
+  }
+  if (!goal) return { error: "Mission goal is required" };
+  return {
+    projectId: project?.id || null,
+    projectName: project?.name || null,
+    topologyId: project?.defaultTopologyId || null,
+    goal,
+  };
+}
+
+export function parsePipelineCommand(arg, playbooksList = []) {
+  const raw = String(arg || "").trim();
+  if (!raw) return null;
+  const list = Array.isArray(playbooksList) ? playbooksList : [];
+
+  // 1. Quoted playbook name: /pipeline "Feature Ship" add dark mode
+  const qm = raw.match(/^"([^"]+)"\s+([\s\S]+)$/) || raw.match(/^'([^']+)'\s+([\s\S]+)$/);
+  if (qm) {
+    const key = qm[1].trim().toLowerCase();
+    const task = qm[2].trim();
+    const pb = list.find((p) => p.id.toLowerCase() === key || p.name.toLowerCase() === key || slugify(p.name) === slugify(key));
+    if (!pb) return { error: "Unknown playbook: " + qm[1] };
+    return { playbook: pb, task };
+  }
+
+  // 2. Exact id or slug match on first token
+  const sp = raw.match(/^([^\s]+)\s+([\s\S]+)$/);
+  if (sp) {
+    const first = sp[1].trim().toLowerCase();
+    const rest = sp[2].trim();
+    const exact = list.find((p) => p.id.toLowerCase() === first || p.name.toLowerCase() === first || slugify(p.name) === slugify(first));
+    if (exact) return { playbook: exact, task: rest };
+  }
+
+  // 3. Longest multi-word playbook name prefix match
+  const lower = raw.toLowerCase();
+  const sorted = [...list].sort((a, b) => (b.name?.length || 0) - (a.name?.length || 0));
+  for (const pb of sorted) {
+    const nm = String(pb.name || "").trim().toLowerCase();
+    if (!nm) continue;
+    if (lower.startsWith(nm + " ")) {
+      const task = raw.slice(nm.length).trim();
+      if (task) return { playbook: pb, task };
+    }
+  }
+
+  // 4. Prefix match on first token
+  if (sp) {
+    const first = sp[1].trim().toLowerCase();
+    const rest = sp[2].trim();
+    const pref = list.find((p) => p.id.toLowerCase().startsWith(first) || slugify(p.name).startsWith(slugify(first)));
+    if (pref) return { playbook: pref, task: rest };
+    return { error: "Unknown playbook: " + sp[1] };
+  }
+  return { error: "Usage: /pipeline <playbook> <task>" };
+}
+
 export function createProjectsPanel(deps) {
   const {
     getState = () => ({}),
     projects = null,
     missions = null,
     playbooks = null,
+    triggers = null,
     nodes = null,
     budgets = null,
     btn,
@@ -240,7 +328,8 @@ export function createProjectsPanel(deps) {
       [btn("📁 Projects", "cp:projects"), btn("🧠 Missions", "cp:missions")],
       [btn("🖥 Machines", "cp:nodes"), btn("✅ Approvals" + (approvals ? " (" + approvals + ")" : ""), "cp:approvals")],
       [btn("💰 Spend", "cp:spend"), btn("↻ Refresh", "cp:menu")],
-      [btn("Agents", "nav:agents"), btn("Playbooks", "nav:playbooks"), btn("🔔 Notify", "cp:notify")],
+      [btn("⚡ Triggers", "cp:triggers"), btn("Playbooks", "nav:playbooks"), btn("🔔 Notify", "cp:notify")],
+      [btn("Agents", "nav:agents")],
     ];
     return { text: lines.join("\n"), rows };
   }
@@ -553,6 +642,43 @@ export function createProjectsPanel(deps) {
     return { text: lines.join("\n"), rows: [[btn("↻ Refresh", "cp:spend"), btn("☰ Menu", "cp:menu")]] };
   }
 
+
+  function listPlaybooksSafe() {
+    if (!playbooks || typeof playbooks.list !== "function") return [];
+    const res = playbooks.list();
+    return Array.isArray(res) ? res : (Array.isArray(res?.playbooks) ? res.playbooks : []);
+  }
+
+  function triggersPanel() {
+    if (!triggers) return { text: "<b>⚡ Triggers</b>\nTriggers engine unavailable.", rows: [menuRow()] };
+    const list = triggers.list();
+    const paused = triggers.isPaused();
+    const lines = ["<b>⚡ Triggers</b> · " + list.length + (paused ? " · ⏸ <b>PAUSED</b>" : "")];
+    const rows = [];
+    if (!list.length) {
+      lines.push("No triggers configured yet.");
+    } else {
+      for (const t of list.slice(0, PAGE)) {
+        const icon = t.enabled ? "🟢" : "⚪";
+        const kindTag = t.kind === "cron" ? "⏰" : t.kind === "webhook" ? "🔗" : "⚡";
+        const fires = Number(t.fireCount || 0);
+        const last = t.lastResult?.status ? " · last: " + esc(t.lastResult.status) : "";
+        lines.push(icon + " " + kindTag + " <b>" + esc(short(t.name, 30)) + "</b> · " + fires + " fires" + last);
+        const r = ref(t.id);
+        rows.push([
+          btn((t.enabled ? "⏸ Disable " : "▶ Enable ") + short(t.name, 16), "cp:trgt:" + r),
+          btn("⚡ Fire", "cp:trgf:" + r),
+        ]);
+      }
+    }
+    if (!triggers.envPaused()) {
+      rows.push([btn(paused ? "▶ Resume all triggers" : "⏸ Pause all triggers", "cp:trgp:" + (paused ? "0" : "1"))]);
+    }
+    rows.push([btn("↻ Refresh", "cp:triggers"), openBtn("?view=triggers", "Open Triggers")]);
+    rows.push(menuRow());
+    return { text: lines.join("\n"), rows };
+  }
+
   // ---------- Commands ----------
   // Returns a panel or null if the command is not ours.
   async function handleCommand(cmd, arg, chatId) {
@@ -564,11 +690,46 @@ export function createProjectsPanel(deps) {
       }
       return projectsList();
     }
+    if (cmd === "mission" && arg && !STATUS_FILTERS.some(([k]) => k === arg.trim().toLowerCase())) {
+      if (!missions || typeof missions.create !== "function") {
+        return { text: "🔴 Missions engine unavailable.", rows: [menuRow()] };
+      }
+      const parsed = parseMissionCommand(arg, listProjects());
+      if (!parsed || parsed.error) {
+        return { text: "🔴 " + esc(parsed?.error || "Usage: /mission [@project] <goal>"), rows: [menuRow()] };
+      }
+      const created = missions.create({
+        goal: parsed.goal,
+        projectIds: parsed.projectId ? [parsed.projectId] : [],
+        topologyId: parsed.topologyId || null,
+      });
+      return missionCard(created.id);
+    }
     if (cmd === "missions" || cmd === "mission") {
       const f = filterOf(chatId);
       if (arg && STATUS_FILTERS.some(([k]) => k === arg.toLowerCase())) f.status = arg.toLowerCase();
       return missionsList(chatId);
     }
+    if (cmd === "pipeline") {
+      if (!playbooks || typeof playbooks.start !== "function") {
+        return { text: "🔴 Playbooks engine unavailable.", rows: [menuRow()] };
+      }
+      const pbs = listPlaybooksSafe();
+      const parsed = parsePipelineCommand(arg, pbs);
+      if (!parsed || parsed.error) {
+        const names = pbs.slice(0, 8).map((p) => "• <code>" + esc(p.id) + "</code> — " + esc(p.name)).join("\n");
+        return {
+          text: "<b>/pipeline &lt;playbook&gt; &lt;task&gt;</b>\n" + (parsed?.error ? "🔴 " + esc(parsed.error) + "\n" : "") + (names ? "\nAvailable:\n" + names : ""),
+          rows: [menuRow()],
+        };
+      }
+      const run = playbooks.start(parsed.playbook.id, { task: parsed.task });
+      return {
+        text: "🚀 <b>Pipeline started</b>\n" + esc(parsed.playbook.name) + "\n<i>" + esc(short(parsed.task, 160)) + "</i>",
+        rows: [[openBtn("?view=playbooks&run=" + encodeURIComponent(run.id), "Open run")], menuRow()],
+      };
+    }
+    if (cmd === "triggers") return triggersPanel();
     if (cmd === "nodes" || cmd === "machines") return nodesPanel();
     if (cmd === "spend") return spendPanel();
     if (cmd === "approvals") return approvalsPanel();
@@ -620,6 +781,27 @@ export function createProjectsPanel(deps) {
         return { panel: approvalsPanel(), note: note || "Done" };
       }
       if (op === "spend") return { panel: spendPanel(), note: "Spend" };
+      if (op === "triggers") return { panel: triggersPanel(), note: "Triggers" };
+      if (op === "trgt") {
+        if (!triggers) throw new Error("triggers unavailable");
+        const id = deref(a1);
+        const cur = triggers.get(id);
+        triggers.update(id, { enabled: !cur.enabled });
+        return { panel: triggersPanel(), note: cur.enabled ? "Disabled" : "Enabled" };
+      }
+      if (op === "trgf") {
+        if (!triggers) throw new Error("triggers unavailable");
+        const id = deref(a1);
+        const res = triggers.fireManual(id, {});
+        const st = res.run?.status || "fired";
+        return { panel: triggersPanel(), note: st === "fired" ? "Triggered!" : "Result: " + st };
+      }
+      if (op === "trgp") {
+        if (!triggers) throw new Error("triggers unavailable");
+        const nextPaused = a1 === "1";
+        triggers.setPaused(nextPaused);
+        return { panel: triggersPanel(), note: nextPaused ? "All triggers paused" : "Triggers resumed" };
+      }
       if (op === "drain") {
         const id = deref(a1);
         if (!nodes?.setDraining) throw new Error("nodes unavailable");

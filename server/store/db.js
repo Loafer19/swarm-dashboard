@@ -102,11 +102,19 @@ CREATE TABLE IF NOT EXISTS triggers (
   position INTEGER NOT NULL DEFAULT 0,
   data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trigger_runs (
+  id TEXT PRIMARY KEY,
+  trigger_id TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  status TEXT NOT NULL,
+  data TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_missions_archived ON missions(archived, position);
 CREATE INDEX IF NOT EXISTS idx_memory_items_scope ON memory_items(scope_id, position);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS idx_workers_kind ON workers(kind, mission_id);
 CREATE INDEX IF NOT EXISTS idx_runs_source ON runs(source, position);
+CREATE INDEX IF NOT EXISTS idx_trigger_runs_trigger ON trigger_runs(trigger_id, ts DESC);
 `;
 
 let database = null;
@@ -844,6 +852,7 @@ export function exportBackup() {
           ...(data && typeof data === "object" && !Array.isArray(data) ? data : { value: data }),
         };
       }),
+      trigger_runs: backupTable(db, "SELECT data FROM trigger_runs ORDER BY ts DESC, rowid DESC"),
       meta: db.prepare("SELECT key, value FROM meta ORDER BY key ASC").all(),
     },
   };

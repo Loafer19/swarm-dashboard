@@ -35,6 +35,51 @@ function readLocalBudget() {
   return null;
 }
 
+
+function TriggersKillSwitchSection() {
+  const [paused, setPaused] = useState(false);
+  const [envPaused, setEnvPaused] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/triggers").then((d) => {
+      if (cancelled) return;
+      setPaused(Boolean(d.paused));
+      setEnvPaused(Boolean(d.envPaused));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const onToggle = async (active) => {
+    setBusy(true);
+    try {
+      const res = await api("/api/triggers/settings", { method: "PUT", body: JSON.stringify({ paused: !active }) });
+      setPaused(Boolean(res.paused));
+      pushToast({ ok: true, text: res.paused ? "All triggers paused" : "Triggers resumed" });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message || "Could not update triggers setting" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="glass p-3 space-y-2" aria-labelledby="settings-triggers-title" data-settings-triggers="1">
+      <div id="settings-triggers-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Triggers Kill Switch</div>
+      <p className="text-[11px] text-white/45">
+        {envPaused
+          ? "Paused via SWARM_TRIGGERS_PAUSED=1 environment variable."
+          : "Globally pause or resume all cron, webhook, and event triggers."}
+      </p>
+      <Toggle
+        id="settings-triggers-active"
+        checked={!paused}
+        disabled={envPaused || busy}
+        onCheckedChange={onToggle}
+        label={paused ? "All triggers paused" : "Triggers active"}
+      />
+    </section>
+  );
+}
+
 // Company-wide daily budget (moved here from the lonely Analytics > Budgets sub-tab).
 function BudgetsSection({ sectionRef, onOpenAgents, onClose, todayCents = null }) {
   const [budgetText, setBudgetText] = useState("");
@@ -236,6 +281,7 @@ export default function SettingsDrawer({
     <DrawerShell open onClose={onClose} icon={<Settings size={16} strokeWidth={1.75} />} title="Settings" subtitle="Dashboard, alerts & integrations" label="Settings" size="md" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }}>
       <div className="space-y-4">
         <BudgetsSection sectionRef={budgetsRef} onOpenAgents={onOpenAgents} onClose={onClose} todayCents={todayCents} />
+        <TriggersKillSwitchSection />
 
         <section className="glass p-3 space-y-2" aria-labelledby="settings-backup-title" data-settings-backup="1">
           <div id="settings-backup-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Backup</div>

@@ -15,13 +15,15 @@ import { mountWorkers } from "./workers.js";
 import { mountProjects } from "./projects.js";
 import { mountArtifacts } from "./artifacts.js";
 import { mountBackup } from "./backup.js";
+import { mountTriggerWebhooks, mountTriggersApi } from "./triggers.js";
 import { attachSnapshotSeq } from "./snapshot-sync.js";
 import { readSyncSince, syncHead } from "../store/sync-log.js";
 import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
-export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects }) {
+export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers }) {
   mountAuth(app, memory);
   mountTelegramWebhook(app, memory);
+  if (triggers) mountTriggerWebhooks(app, triggers);
   app.use("/api", (req, res, next) => {
     if (authed(req)) return next();
     // Mission workers hold a scoped read-only memory token instead of the dashboard session.
@@ -50,6 +52,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (topologies) mountTopologies(app, topologies);
   if (missions) mountArtifacts(app, missions);
   if (projects) mountProjects(app, projects);
+  if (triggers) mountTriggersApi(app, triggers);
   mountBackup(app);
   // Sync log catch-up: missed events after `since`, or reset when older than retention.
   app.get("/api/events", (req, res) => {

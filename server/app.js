@@ -25,6 +25,7 @@ import { createMemoryScopes } from "./store/memory-scopes.js";
 import { createMemoryRetro } from "./store/memory-retro.js";
 import { createTopologies } from "./store/topologies.js";
 import { createProjects } from "./store/projects.js";
+import { createTriggers } from "./store/triggers.js";
 import { authed } from "./routes/auth.js";
 import { createBudgetEnforcer } from "./store/budget-enforce.js";
 import { handleWorkerUpgrade, refreshHubInventory, listNodes, setNodeDraining } from "./store/workers.js";
@@ -63,6 +64,9 @@ projects.setMissions(missions);
 playbooks.setMissions?.(missions);
 playbooks.setProjects?.(projects);
 memoryScopes.setMissions(missions);
+const triggers = createTriggers({ memory, missions, playbooks, projects });
+missions.setTriggers?.(triggers);
+playbooks.setTriggers?.(triggers);
 runtime.setMissions(missions);
 runtime.setEnforcer(createBudgetEnforcer({ memory, demoStore, refresh: (b) => runtime.refresh(b) }));
 const control = createControl({ memory, demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
@@ -75,6 +79,7 @@ const jsonParser = express.json({ limit: "256kb" });
 // Artifact uploads (multipart / base64 up to the artifact cap) read their own raw body.
 app.use((req, res, next) => {
   if (req.method === "POST" && /^\/api\/missions\/[^/]+\/artifacts\/?$/.test(req.path)) return next();
+  if (req.method === "POST" && /^\/api\/hooks\/[^/]+\/?$/.test(req.path)) return next();
   return jsonParser(req, res, next);
 });
 // Record successful API mutations that have no broadcast of their own
@@ -113,7 +118,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects });
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers });
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
 app.get(/^(?!\/(api|ws|healthz)).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
@@ -135,6 +140,10 @@ function syncDescriptor(msg) {
   if (t === "playbook_run_deleted") return { entity: "playbook_run", entityId: msg.id || null, data: { deleted: true } };
   if (t === "playbook_runs_cleared") return { entity: "playbook_run", entityId: null, data: { cleared: true } };
   if (t === "playbooks") return { entity: "playbook", entityId: null, data: null };
+  if (t === "trigger") return { entity: "trigger", entityId: msg.trigger?.id || null, data: null };
+  if (t === "trigger_deleted") return { entity: "trigger", entityId: msg.id || null, data: { deleted: true } };
+  if (t === "trigger_run") return { entity: "trigger", entityId: msg.run?.triggerId || null, data: { runId: msg.run?.id || null } };
+  if (t === "triggers_settings") return { entity: "trigger", entityId: null, data: { paused: Boolean(msg.paused) } };
   if (t === "state") return { entity: "state", entityId: null, data: null };
   if (t === "workers") return { entity: "workers", entityId: null, data: null };
   if (typeof t === "string" && /^(project|memory|artifact|approval|pipeline|topology|budget)/.test(t)) return { entity: t.split("_")[0], entityId: msg.id || null, data: null };
@@ -221,6 +230,7 @@ memory.telegram = createTelegram({
   playbooks,
   missions,
   projects,
+  triggers,
   nodes: { list: listNodes, setDraining: setNodeDraining },
   budgets: { effective: () => effectiveCompanyDailyBudget(DAILY_BUDGET_USD) },
 });
@@ -250,3 +260,4 @@ refreshHubInventory().catch(() => {});
 runtime.refresh(false);
 playbooks.boot();
 missions.boot();
+triggers.boot();
