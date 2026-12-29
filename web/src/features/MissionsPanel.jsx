@@ -11,7 +11,7 @@ import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, countFinished, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { onWsMessage } from "../wsBus.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
 
@@ -1874,7 +1874,11 @@ export default function MissionsPanel({
     onTabChange?.(nextTab);
   };
 
-  const finishedMissionsCount = useMemo(() => countFinished(missions), [missions]);
+  // Clear finished only deletes finished missions that are not archived.
+  const finishedMissionsCount = useMemo(
+    () => missions.filter((m) => !ACTIVE_STATUS.has(m.status) && !missionIsArchived(m)).length,
+    [missions],
+  );
   const archivedCount = useMemo(() => missions.filter((m) => missionIsArchived(m)).length, [missions]);
 
   const filteredMissions = useMemo(() => {
@@ -1928,7 +1932,8 @@ export default function MissionsPanel({
   const clearFinished = async () => {
     try {
       const res = await clearFinishedMissions();
-      setMissions((prev) => prev.filter((x) => ACTIVE_STATUS.has(x.status)));
+      // The server keeps archived missions, so keep them in client state too.
+      setMissions((prev) => prev.filter((x) => ACTIVE_STATUS.has(x.status) || missionIsArchived(x)));
       pushToast({ ok: true, text: "Cleared " + (res.removed || 0) + " finished missions" });
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };

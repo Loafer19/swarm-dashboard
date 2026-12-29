@@ -615,39 +615,47 @@ function writeName(db, name, value) {
   });
 }
 
+// Only these files are Swarm state. Everything else under SWARM_DATA_DIR is a
+// payload or a cache (artifact bodies under artifacts/, local-logs/,
+// supervisor-scratch/, cloned repos, agent homes) and is never imported.
+const KNOWN_STORE_FILES = [
+  "missions.json",
+  "missions-archive.jsonl",
+  "memory-events.jsonl",
+  "projects.json",
+  "playbooks.json",
+  "playbook-runs.json",
+  "artifacts/index.json",
+  "memory-scopes.json",
+  "memory-retro.json",
+  "local-state.json",
+  "local-agents.json",
+  "worker-drains.json",
+  "topologies.json",
+  "budgets.json",
+  "plugins.json",
+  "adapter-mode.json",
+  "telegram.json",
+  "telegram-sent.json",
+  "telegram-context.json",
+  "telegram-panel-refs.json",
+  "telegram-env-health.json",
+];
+
 function listJsonFiles(dir) {
   const out = [];
-  function walk(abs, rel) {
-    let entries;
+  for (const rel of KNOWN_STORE_FILES) {
+    const abs = path.join(dir, rel);
+    let st;
     try {
-      entries = fs.readdirSync(abs, { withFileTypes: true });
+      st = fs.statSync(abs);
     } catch (err) {
-      if (err && err.code === "ENOENT") return;
+      if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) continue;
       throw importFileError(abs, err);
     }
-    for (const ent of entries) {
-      if (ent.name.startsWith(".")) continue;
-      if (ent.name.endsWith(".bak") || ent.name.endsWith(".tmp")) continue;
-      if (ent.name === DB_FILE || ent.name.startsWith(DB_FILE + "-")) continue;
-      const childRel = rel ? rel + "/" + ent.name : ent.name;
-      const childAbs = path.join(abs, ent.name);
-      if (ent.isDirectory()) {
-        walk(childAbs, childRel);
-        continue;
-      }
-      if (!ent.isFile() && !ent.isSymbolicLink()) continue;
-      if (!ent.name.endsWith(".json") && !ent.name.endsWith(".jsonl")) continue;
-      let st;
-      try {
-        st = fs.statSync(childAbs);
-      } catch (err) {
-        throw importFileError(childAbs, err);
-      }
-      if (!st.isFile()) continue;
-      out.push({ rel: childRel, abs: childAbs });
-    }
+    if (!st.isFile()) continue;
+    out.push({ rel, abs });
   }
-  walk(dir, "");
   return out;
 }
 
@@ -690,6 +698,11 @@ function applyImport(db, rel, body) {
   }
   if (rel === "missions.json") {
     importMissions(db, body.value);
+    return;
+  }
+  if (body.kind === "jsonl") {
+    // A known JSONL store that has no dedicated table keeps its rows as data.
+    writeGeneric(db, rel, Array.isArray(body.rows) ? body.rows : []);
     return;
   }
   const handler = STRUCTURED[rel];

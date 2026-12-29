@@ -35,11 +35,11 @@ function runParent() {
     assert.equal(first.artifactBytes, false);
 
     fs.writeFileSync(path.join(dir, "missions.json"), JSON.stringify([{ id: "msn_edited", title: "edited" }], null, 2));
-    fs.writeFileSync(path.join(dir, "notes.json"), JSON.stringify({ note: "changed" }));
+    fs.writeFileSync(path.join(dir, "budgets.json"), JSON.stringify({ note: "changed" }));
     const second = runChildMode("summarize", dir);
     assert.deepEqual(second.missionIds, first.missionIds);
     assert.equal(second.note, "keep");
-    assert.equal(fs.readFileSync(path.join(dir, "notes.json"), "utf8"), JSON.stringify({ note: "changed" }));
+    assert.equal(fs.readFileSync(path.join(dir, "budgets.json"), "utf8"), JSON.stringify({ note: "changed" }));
     console.log("  [ok] import once; later edits to the JSON backup are ignored");
 
     const corruptDir = path.join(tmp, "corrupt");
@@ -97,7 +97,8 @@ function writeFixture(dir) {
     { id: "msn_hot", title: "Hot", status: "done", workers: [{ id: "wrk_1", title: "Worker", status: "succeeded" }] },
   ], null, 2));
   fs.writeFileSync(path.join(dir, "missions-archive.jsonl"), '{"id":"msn_old","title":"Old","status":"done","archivedAt":"2019-01-01T00:00:00.000Z"}\n');
-  fs.writeFileSync(path.join(dir, "notes.json"), JSON.stringify({ note: "keep" }));
+  fs.writeFileSync(path.join(dir, "budgets.json"), JSON.stringify({ note: "keep" }));
+  fs.writeFileSync(path.join(dir, "notes.json"), JSON.stringify({ note: "unknown-payload" }));
   fs.writeFileSync(path.join(dir, "memory-events.jsonl"), '{"id":"mev_1","ts":"2020-01-01T00:00:00.000Z","event":"create","scopeId":"global","entryId":"mi_1","key":"k"}\n');
   fs.mkdirSync(path.join(dir, "artifacts"));
   fs.writeFileSync(path.join(dir, "artifacts", "blob.bin"), Buffer.from("not-json-bytes"));
@@ -167,7 +168,7 @@ async function runChild(mode) {
   openDatabase();
   const hot = readJson("missions.json", []);
   const archived = readMissionArchive();
-  const note = readJson("notes.json", null);
+  const note = readJson("budgets.json", null);
   const events = readMemoryEvents({});
   const backup = exportBackup();
   const artifact = backup.tables.artifacts[0] || {};
