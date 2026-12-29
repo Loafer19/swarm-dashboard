@@ -471,7 +471,8 @@ export function createProjectsPanel(deps) {
       });
       gates.slice(0, 5).forEach((g, i) => {
         const key = g.runId && (g.stepId || g.nodeId) ? g.runId + ":" + (g.stepId || g.nodeId) : g.id;
-        lines.push("⛩ " + esc(g.playbookName) + " · step " + ((g.stepIndex || 0) + 1) + "/" + (g.stepCount || "?") + " " + esc(g.stepLabel || ""));
+        const repHint = g.gateContext?.reportLinks?.[0]?.missionId ? " · report <code>" + esc(g.gateContext.reportLinks[0].reportArtifactId || ("rep_" + g.gateContext.reportLinks[0].missionId)) + "</code>" : "";
+        lines.push("⛩ " + esc(g.playbookName) + " · step " + ((g.stepIndex || 0) + 1) + "/" + (g.stepCount || "?") + " " + esc(g.stepLabel || "") + repHint);
         rows.push([btn("Approve gate " + (i + 1), "pb:approve:" + key), btn("Reject gate " + (i + 1), "pb:reject:" + key)]);
       });
     }

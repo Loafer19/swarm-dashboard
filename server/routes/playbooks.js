@@ -25,7 +25,7 @@ export function mountPlaybooks(app, engine) {
     }
   });
   const stepOf = (req) => req.body?.stepId || req.body?.nodeId || null;
-  app.post("/api/playbook-runs/:runId/approve", wrap((req) => ({ ok: true, run: engine.approve(req.params.runId, "ui", stepOf(req)) })));
+  app.post("/api/playbook-runs/:runId/approve", wrap((req) => ({ ok: true, run: engine.approve(req.params.runId, "ui", stepOf(req), { note: req.body?.note, selectedItems: req.body?.selectedItems }) })));
   app.post("/api/playbook-runs/:runId/reject", wrap((req) => ({ ok: true, run: engine.reject(req.params.runId, "ui", stepOf(req)) })));
   app.post("/api/playbook-runs/:runId/stop", wrap((req) => ({ ok: true, run: engine.stop(req.params.runId) })));
 }

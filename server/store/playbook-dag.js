@@ -3,6 +3,67 @@
 
 export const MAX_FANOUT = 8;
 export const DEFAULT_FANOUT = 6;
+export const STEP_TYPES = new Set(["task", "mission", "gate"]);
+const AUTONOMY_POLICIES = new Set(["full_auto", "guardrailed", "co_pilot"]);
+
+export function cleanStepType(raw) {
+  const t = String(raw || "task").trim().toLowerCase();
+  return STEP_TYPES.has(t) ? t : "task";
+}
+
+export function cleanMissionConfig(raw) {
+  if (!raw || typeof raw !== "object") return {
+    topologyId: null,
+    goalTemplate: "{{task}}",
+    autonomyPolicy: "full_auto",
+    budgetCapUsd: null,
+    maxCycles: 6,
+    maxWorkers: 4,
+    requireIntegrationGate: false,
+    repoPath: null,
+    baseRef: null,
+    targetNode: "auto",
+  };
+  const policy = String(raw.autonomyPolicy || "full_auto").trim().toLowerCase();
+  const budgetRaw = raw.budgetCapUsd != null && raw.budgetCapUsd !== "" ? Number(raw.budgetCapUsd) : null;
+  return {
+    topologyId: raw.topologyId ? String(raw.topologyId).trim().slice(0, 80) : null,
+    goalTemplate: String(raw.goalTemplate ?? raw.goal ?? "{{task}}").slice(0, 6000),
+    autonomyPolicy: AUTONOMY_POLICIES.has(policy) ? policy : "full_auto",
+    budgetCapUsd: budgetRaw != null && Number.isFinite(budgetRaw) && budgetRaw > 0 ? Math.round(clampNum(budgetRaw, 0.1, 10000, 10) * 100) / 100 : null,
+    maxCycles: Math.round(clampNum(raw.maxCycles, 1, 50, 6)),
+    maxWorkers: Math.round(clampNum(raw.maxWorkers, 1, 12, 4)),
+    requireIntegrationGate: Boolean(raw.requireIntegrationGate),
+    repoPath: raw.repoPath ? String(raw.repoPath).trim().slice(0, 500) : null,
+    baseRef: raw.baseRef ? String(raw.baseRef).trim().slice(0, 120) : null,
+    targetNode: raw.targetNode ? String(raw.targetNode).trim().slice(0, 80) : "auto",
+  };
+}
+
+export function cleanGateConfig(raw) {
+  const g = raw && typeof raw === "object" ? raw : {};
+  const show = Array.isArray(g.show)
+    ? g.show.map((x) => String(x || "").trim().slice(0, 120)).filter(Boolean).slice(0, 12)
+    : [];
+  return {
+    kind: "human",
+    show,
+    prompt: String(g.prompt || "").trim().slice(0, 1000),
+  };
+}
+
+export function cleanStepInputs(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, 16)) {
+    if (!item || typeof item !== "object") continue;
+    const from = String(item.from || "").trim().slice(0, 80);
+    if (!from) continue;
+    const select = String(item.select || "report").trim().slice(0, 120) || "report";
+    out.push({ from, select });
+  }
+  return out;
+}
 
 export function bad(message, status = 400) {
   const e = new Error(message);
@@ -78,16 +139,26 @@ export function normalizeSteps(raw, { maxSteps = 12 } = {}) {
     while (used.has(id)) id = (base + "-" + n++).slice(0, 80);
     used.add(id);
     if (requested && requested !== id) rename.set(requested, id);
-    const gate = Boolean(s?.gate || s?.requireApproval);
+    const type = cleanStepType(s?.type);
+    const gateBool = type === "gate" ? true : Boolean(s?.gate === true || s?.requireApproval);
+    const gateConfig = type === "gate"
+      ? cleanGateConfig(s?.gateConfig || (s?.gate && typeof s.gate === "object" ? s.gate : null))
+      : null;
+    const mission = type === "mission" ? cleanMissionConfig(s?.mission) : null;
+    const inputs = type === "mission" ? cleanStepInputs(s?.inputs) : [];
     return {
       id,
+      type,
       label,
       agentId: s?.agentId ? String(s.agentId).slice(0, 80) : null,
-      promptTemplate: String(s?.promptTemplate ?? "{{task}}").slice(0, 6000),
-      requireApproval: gate,
-      gate,
-      estimatedSec: Math.round(clampNum(s?.estimatedSec, 5, 86400, 120)),
-      fanout: cleanFanout(s?.fanout),
+      promptTemplate: String(s?.promptTemplate ?? (type === "mission" ? (mission?.goalTemplate || "{{task}}") : "{{task}}")).slice(0, 6000),
+      requireApproval: gateBool,
+      gate: gateBool,
+      gateConfig,
+      mission,
+      inputs,
+      estimatedSec: Math.round(clampNum(s?.estimatedSec, 5, 86400, type === "gate" ? 30 : 120)),
+      fanout: type === "task" ? cleanFanout(s?.fanout) : null,
       _dependsRaw: s?.dependsOn,
       _index: i,
     };
@@ -109,6 +180,9 @@ export function normalizeSteps(raw, { maxSteps = 12 } = {}) {
       uniq.push(id);
     }
     s.dependsOn = uniq;
+    if (Array.isArray(s.inputs) && s.inputs.length) {
+      s.inputs = s.inputs.map((inp) => ({ ...inp, from: rename.get(inp.from) || inp.from })).filter((inp) => ids.has(inp.from));
+    }
     delete s._dependsRaw;
     delete s._index;
   }

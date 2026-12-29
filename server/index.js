@@ -40,6 +40,8 @@ getRegistry().local?.setProjects?.(projects);
 const memoryRetro = createMemoryRetro({ memoryScopes, projects });
 const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, memoryRetro, projects });
 projects.setMissions(missions);
+playbooks.setMissions?.(missions);
+playbooks.setProjects?.(projects);
 memoryScopes.setMissions(missions);
 runtime.setMissions(missions);
 runtime.setEnforcer(createBudgetEnforcer({ memory, demoStore, refresh: (b) => runtime.refresh(b) }));
