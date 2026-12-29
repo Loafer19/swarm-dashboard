@@ -23,6 +23,7 @@ Options:
   --version, -v           Print version
 
 With no database the sandbox starts on its own.
+DASHBOARD_PASSWORD is required unless DASHBOARD_ALLOW_EMPTY_PASSWORD=1, which listens on 127.0.0.1 only.
 `);
 }
 

@@ -148,6 +148,7 @@ const srv = spawn(process.execPath, ["server/index.js"], {
     SWARM_ADAPTER: "local",
     SWARM_LOCAL_ENABLED: "1",
     DASHBOARD_PASSWORD: PASSWORD,
+    SWARM_ALLOW_COMMAND_EXEC: "1",
     SWARM_WORKER_TOKEN: "secret-worker-tok",
     TELEGRAM_BOT_TOKEN: "123456:secret-tg",
     DATABASE_URL: "postgres://secret",

@@ -1,6 +1,23 @@
 // Supervisor Missions REST endpoints.
 import { getActiveAdapter } from "../adapters/registry.js";
 import { supervisorApiConfigured } from "../config.js";
+import { commandExecAllowed } from "../security/control-plane.js";
+import { authed } from "./auth.js";
+
+function assertBuildCmd(req, body) {
+  const cmd = body?.buildCmd;
+  if (cmd == null || !String(cmd).trim()) return;
+  if (!commandExecAllowed()) {
+    const err = new Error("command execution is disabled");
+    err.status = 403;
+    throw err;
+  }
+  if (!authed(req)) {
+    const err = new Error("auth_required");
+    err.status = 401;
+    throw err;
+  }
+}
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -21,7 +38,10 @@ export function mountMissions(app, engine) {
     const archivedCount = typeof engine.archivedCount === "function" ? engine.archivedCount() : 0;
     return { missions, activeCount, archivedCount, adapterMode: getActiveAdapter().id, supervisorApiConfigured: supervisorApiConfigured() };
   }));
-  app.post("/api/missions", wrap((req) => ({ ok: true, mission: engine.create(req.body || {}) })));
+  app.post("/api/missions", wrap((req) => {
+    assertBuildCmd(req, req.body || {});
+    return { ok: true, mission: engine.create(req.body || {}) };
+  }));
   app.delete("/api/missions", wrap(() => ({ ok: true, ...engine.clearFinished() })));
   app.get("/api/missions/:id", wrap((req) => ({ mission: engine.get(req.params.id) })));
   app.delete("/api/missions/:id", wrap((req) => ({ ok: true, ...engine.remove(req.params.id) })));
@@ -32,7 +52,10 @@ export function mountMissions(app, engine) {
   app.get("/api/missions/:id/locks", wrap((req) => ({ locks: engine.listFileLocks(req.params.id) })));
   app.post("/api/missions/:id/locks", wrap((req) => engine.acquireFileLock(req.params.id, req.body || {})));
   app.delete("/api/missions/:id/locks", wrap((req) => engine.releaseFileLock(req.params.id, req.body || {})));
-  app.post("/api/missions/:id/integration-gate", wrap((req) => engine.runGate(req.params.id, req.body || {})));
+  app.post("/api/missions/:id/integration-gate", wrap((req) => {
+    assertBuildCmd(req, req.body || {});
+    return engine.runGate(req.params.id, req.body || {});
+  }));
   app.post("/api/missions/:id/mailbox", wrap((req) => engine.postMailbox(req.params.id, req.body || {}, "ui")));
   app.post("/api/missions/:id/stop", wrap((req) => ({ ok: true, mission: engine.stop(req.params.id, "ui") })));
   app.post("/api/missions/:id/resume", wrap((req) => ({ ok: true, mission: engine.resume(req.params.id, req.body || {}, "ui") })));
