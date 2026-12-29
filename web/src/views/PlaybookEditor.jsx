@@ -416,7 +416,7 @@ function EditorDag({ steps, selectedId, onSelect, m }) {
   }, []);
 
   const fitScale = avail.w ? Math.min(1, (avail.w - 16) / L.width, avail.h ? (avail.h - 40) / L.height : 1) : 1;
-  const scale = auto ? Math.max(0.45, fitScale) : zoom;
+  const scale = auto ? Math.max(0.15, fitScale) : zoom;
 
   const toCanvas = useCallback((e) => {
     const r = canvasRef.current?.getBoundingClientRect();
@@ -634,10 +634,11 @@ function GeneralFields({ m, isBuiltin }) {
           value={m.form.description}
           onChange={(e) => m.set({ description: e.target.value })}
           placeholder="What this workflow does"
+          title={m.form.description || undefined}
           data-field="playbook-description"
         />
       </label>
-      <div className="pbe-grid-2">
+      <div className="pbe-general-project">
         <label className="pb-field">
           <span>Project</span>
           <Select
@@ -954,22 +955,24 @@ function StepRows({ m }) {
               onClick={() => { m.setSelectedEdge(null); m.setSelectedId(s.id); }}
               aria-expanded={on}
             >
-              <span className="pb-step-num mono">{i + 1}</span>
               <span className="pbe-row-text">
-                <span className="pbe-row-label">{s.label || <em>Untitled step</em>}</span>
-                <span className="pbe-row-sub mono">
-                  <span className={"pbe-type-chip pbe-type-" + s.type}><Icon size={10} strokeWidth={2} /> {T.label}</span>
-                  <span className="truncate">{stepWho(s, m)}</span>
-                  <span>· {fmtDur(s.estimatedSec)}</span>
+                <span className="pbe-row-top">
+                  <span className="pb-step-num mono">{i + 1}</span>
+                  <span className="pbe-row-label" title={s.label || "Untitled step"}>{s.label || <em>Untitled step</em>}</span>
                   <span className="pbe-row-deps">
                     {deps.length
-                      ? deps.map((d) => <span key={d} className="pbe-dep-mini mono" title={"after " + (labelOf.get(d) || d)}>← {idx.get(d)}</span>)
+                      ? <span className="pbe-dep-mini mono" title={"after " + deps.map((d) => labelOf.get(d) || d).join(", ")}>← {deps.map((d) => idx.get(d)).join(", ")}</span>
                       : <span className="pbe-dep-mini mono start">start</span>}
                   </span>
+                  {on ? <ChevronDown size={14} className="pbe-row-chev-mob" /> : null}
+                  <ChevronRight size={14} className="pbe-row-chev" />
+                </span>
+                <span className="pbe-row-sub mono">
+                  <span className={"pbe-type-chip pbe-type-" + s.type}><Icon size={10} strokeWidth={2} /> {T.label}</span>
+                  <span className="truncate pbe-row-agent" title={stepWho(s, m)}>{stepWho(s, m)}</span>
+                  <span className="pbe-row-dur">· {fmtDur(s.estimatedSec)}</span>
                 </span>
               </span>
-              {on ? <ChevronDown size={14} className="pbe-row-chev-mob" /> : null}
-              <ChevronRight size={14} className="pbe-row-chev" />
             </button>
             {on && (
               <div className="pbe-row-inline pbe-row-inline-mobile">
