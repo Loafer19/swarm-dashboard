@@ -2319,7 +2319,7 @@ export default function MissionsPanel({
                   <CopyButton value={shown.id} label="Copy mission ID" />
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              <div className="msn-detail-actions flex items-center gap-1.5 flex-wrap min-w-0 max-w-full">
                 <IntegrationGatePill gate={shown.integrationGate} />
                 <Hint content="Run dry-run Integration & Merge-Conflict Gate" side="top">
                   <Button variant="secondary" size="sm" className="msn-gate-run" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate">
