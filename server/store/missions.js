@@ -836,6 +836,102 @@ function viewPr(url, cwd) {
   });
 }
 
+// missions-archive.jsonl is not a single JSON value, so it cannot go through writeJson.
+// Same durability idea: unique temp, fsync, rename, and a .bak of the previous bytes.
+// A missing archive may be created. A corrupt or unreadable one is never replaced.
+function archiveFileError(target, err) {
+  const parse = err instanceof SyntaxError || (err && err.name === "SyntaxError");
+  const kind = parse ? "corrupt JSONL" : "unreadable JSONL";
+  const e = new Error("swarm-dashboard: refusing to overwrite " + kind + " at " + target + ": " + (err && err.message ? err.message : err));
+  e.code = parse ? "ECORRUPT" : ((err && err.code) || "ECORRUPT");
+  e.cause = err;
+  return e;
+}
+
+function uniqueTmp(target) {
+  return target + "." + process.pid + "." + crypto.randomBytes(6).toString("hex") + ".tmp";
+}
+
+function writeAll(fd, buf) {
+  let off = 0;
+  while (off < buf.length) {
+    const n = fs.writeSync(fd, buf, off, buf.length - off);
+    if (n <= 0) {
+      const e = new Error("short write");
+      e.code = "EIO";
+      throw e;
+    }
+    off += n;
+  }
+}
+
+function fsyncDir(dir) {
+  let fd;
+  try {
+    fd = fs.openSync(dir, "r");
+    fs.fsyncSync(fd);
+  } catch {
+    /* some filesystems reject directory fsync */
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function atomicWriteFile(target, data) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
+  const tmp = uniqueTmp(target);
+  let fd;
+  try {
+    fd = fs.openSync(tmp, "wx");
+    writeAll(fd, buf);
+    fs.fsyncSync(fd);
+  } catch (err) {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+  try {
+    fs.closeSync(fd);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+  try {
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
+  fsyncDir(path.dirname(target));
+}
+
+// null when the archive is absent. Throws when it exists but cannot be read,
+// or when any non-empty line is not JSON. Does not modify the target.
+function readExistingArchive(target) {
+  let buf;
+  try {
+    buf = fs.readFileSync(target);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return null;
+    throw archiveFileError(target, err);
+  }
+  const lines = buf.toString("utf8").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    try {
+      JSON.parse(lines[i]);
+    } catch (err) {
+      const lineErr = new SyntaxError("line " + (i + 1) + ": " + (err && err.message ? err.message : "invalid JSON"));
+      throw archiveFileError(target, lineErr);
+    }
+  }
+  return buf;
+}
+
 export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null }) {
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
@@ -871,12 +967,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   function writeArchive(list) {
-    archiveCache = list;
     const target = archivePath();
-    const tmp = target + ".tmp";
     const body = list.map((item) => JSON.stringify({ ...item, archived: true, archivedAt: item.archivedAt || nowIso() })).join("\n") + (list.length ? "\n" : "");
-    fs.writeFileSync(tmp, body);
-    fs.renameSync(tmp, target);
+    // Validate before any temp file so a corrupt or unreadable archive stays byte-for-byte.
+    // The previous bytes are durable in .bak before the target name is replaced.
+    const previous = readExistingArchive(target);
+    if (previous) atomicWriteFile(target + ".bak", previous);
+    atomicWriteFile(target, body);
+    archiveCache = list;
   }
 
   function archiveOverflow(list) {
