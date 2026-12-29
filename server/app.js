@@ -26,10 +26,18 @@ import { createBudgetEnforcer } from "./store/budget-enforce.js";
 import { handleWorkerUpgrade, refreshHubInventory, listNodes, setNodeDraining } from "./store/workers.js";
 import { effectiveCompanyDailyBudget } from "./store/budgets.js";
 import { DAILY_BUDGET_USD } from "./config.js";
+import { openDatabase } from "./store/db.js";
 
 const listenPlan = resolveListen();
 if (listenPlan.refuse) {
   console.error(listenPlan.reason);
+  process.exit(1);
+}
+
+try {
+  openDatabase();
+} catch (err) {
+  console.error(err && err.message ? err.message : err);
   process.exit(1);
 }
 

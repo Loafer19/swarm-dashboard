@@ -1,15 +1,9 @@
 // Append-only event log for memory lifecycle (create, update, supersede, use, stale, retro_*).
-import fs from "node:fs";
-import path from "node:path";
+// Rows live in the sqlite events table. memory-events.jsonl is only the import backup.
 import crypto from "node:crypto";
-import { dataDir } from "./data-dir.js";
+import { appendEvent, listEvents } from "./db.js";
 
-const FILE = "memory-events.jsonl";
 const uid = () => "mev_" + crypto.randomBytes(5).toString("hex");
-
-function logPath() {
-  return path.join(dataDir(), FILE);
-}
 
 export function appendMemoryEvent(evt = {}) {
   const rec = {
@@ -24,30 +18,17 @@ export function appendMemoryEvent(evt = {}) {
     detail: evt.detail ? String(evt.detail).slice(0, 300) : null,
   };
   try {
-    fs.appendFileSync(logPath(), JSON.stringify(rec) + "\n");
+    appendEvent(rec);
   } catch {
     // Non-fatal: event log must never break primary memory operations.
   }
   return rec;
 }
 
-export function readMemoryEvents({ scopeId = null, entryId = null, event = null, limit = 100 } = {}) {
-  const max = Math.max(1, Math.min(500, Number(limit) || 100));
-  let raw = "";
+export function readMemoryEvents(opts = {}) {
   try {
-    raw = fs.readFileSync(logPath(), "utf8");
+    return listEvents(opts);
   } catch {
     return [];
   }
-  const lines = raw.split("\n").filter(Boolean);
-  const out = [];
-  for (let i = lines.length - 1; i >= 0 && out.length < max; i--) {
-    let rec;
-    try { rec = JSON.parse(lines[i]); } catch { continue; }
-    if (scopeId && rec.scopeId !== scopeId) continue;
-    if (entryId && rec.entryId !== entryId) continue;
-    if (event && rec.event !== event) continue;
-    out.push(rec);
-  }
-  return out;
 }

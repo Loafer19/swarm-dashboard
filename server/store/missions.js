@@ -2,9 +2,9 @@
 // across Paperclip, Local CLI, and Demo adapters.
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 import { execFile } from "node:child_process";
-import { dataDir, readJson, writeJson } from "./data-dir.js";
+import { readJson, writeJson } from "./data-dir.js";
+import { openDatabase, readMissionArchive, writeMissionArchive } from "./db.js";
 import { buildAgentEnv } from "./agent-env.js";
 import { describeNodeLinks, resolveAgentNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
 import { runIntegrationGate } from "./integration-gate.js";
@@ -25,8 +25,6 @@ import { createMissionTickGuard } from "../runtime/mission-tick.js";
 import { decideWatchdogAction, noteAdapterStuck } from "../runtime/stuck-watchdog.js";
 
 const FILE = "missions.json";
-const ARCHIVE_FILE = "missions-archive.jsonl";
-const MAX_MISSIONS = 60;
 const TICK_MS = 1000;
 const LIVE_WATCHDOG_MS = 30000;
 const ACTIVE_MISSION = new Set(["running", "waiting_human"]);
@@ -714,6 +712,8 @@ function decorateMission(m) {
     integrationGate: m.integrationGate || emptyIntegrationGate(),
     cycleMetrics: Array.isArray(m.cycleMetrics) ? m.cycleMetrics.slice(-60) : [],
     mailbox: Array.isArray(m.mailbox) ? m.mailbox.slice(-80) : [],
+    archived: m.archived === true,
+    archivedAt: m.archived === true ? (m.archivedAt || null) : null,
   };
 }
 
@@ -750,8 +750,10 @@ function completeResultFromOutput(text) {
 }
 
 function allMissionsOnDisk() {
+  openDatabase();
   const raw = readJson(FILE, []);
-  return Array.isArray(raw) ? raw : [];
+  const hot = Array.isArray(raw) ? raw : [];
+  return hot.concat(readMissionArchive());
 }
 
 const FINISHED_MISSION = new Set(["done", "failed", "stopped", "cancelled", "budget_stopped", "error"]);
@@ -838,102 +840,6 @@ function viewPr(url, cwd) {
   });
 }
 
-// missions-archive.jsonl is not a single JSON value, so it cannot go through writeJson.
-// Same durability idea: unique temp, fsync, rename, and a .bak of the previous bytes.
-// A missing archive may be created. A corrupt or unreadable one is never replaced.
-function archiveFileError(target, err) {
-  const parse = err instanceof SyntaxError || (err && err.name === "SyntaxError");
-  const kind = parse ? "corrupt JSONL" : "unreadable JSONL";
-  const e = new Error("swarm-dashboard: refusing to overwrite " + kind + " at " + target + ": " + (err && err.message ? err.message : err));
-  e.code = parse ? "ECORRUPT" : ((err && err.code) || "ECORRUPT");
-  e.cause = err;
-  return e;
-}
-
-function uniqueTmp(target) {
-  return target + "." + process.pid + "." + crypto.randomBytes(6).toString("hex") + ".tmp";
-}
-
-function writeAll(fd, buf) {
-  let off = 0;
-  while (off < buf.length) {
-    const n = fs.writeSync(fd, buf, off, buf.length - off);
-    if (n <= 0) {
-      const e = new Error("short write");
-      e.code = "EIO";
-      throw e;
-    }
-    off += n;
-  }
-}
-
-function fsyncDir(dir) {
-  let fd;
-  try {
-    fd = fs.openSync(dir, "r");
-    fs.fsyncSync(fd);
-  } catch {
-    /* some filesystems reject directory fsync */
-  } finally {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch { /* ignore */ }
-    }
-  }
-}
-
-function atomicWriteFile(target, data) {
-  const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
-  const tmp = uniqueTmp(target);
-  let fd;
-  try {
-    fd = fs.openSync(tmp, "wx");
-    writeAll(fd, buf);
-    fs.fsyncSync(fd);
-  } catch (err) {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch { /* ignore */ }
-    }
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-    throw err;
-  }
-  try {
-    fs.closeSync(fd);
-  } catch (err) {
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-    throw err;
-  }
-  try {
-    fs.renameSync(tmp, target);
-  } catch (err) {
-    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-    throw err;
-  }
-  fsyncDir(path.dirname(target));
-}
-
-// null when the archive is absent. Throws when it exists but cannot be read,
-// or when any non-empty line is not JSON. Does not modify the target.
-function readExistingArchive(target) {
-  let buf;
-  try {
-    buf = fs.readFileSync(target);
-  } catch (err) {
-    if (err && err.code === "ENOENT") return null;
-    throw archiveFileError(target, err);
-  }
-  const lines = buf.toString("utf8").split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
-    try {
-      JSON.parse(lines[i]);
-    } catch (err) {
-      const lineErr = new SyntaxError("line " + (i + 1) + ": " + (err && err.message ? err.message : "invalid JSON"));
-      throw archiveFileError(target, lineErr);
-    }
-  }
-  return buf;
-}
-
 export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null }) {
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
@@ -942,70 +848,21 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   let timer = null;
   const missionTickGuard = createMissionTickGuard();
 
-  function archivePath() {
-    return path.join(dataDir(), ARCHIVE_FILE);
-  }
-
   function loadArchive() {
     if (archiveCache) return archiveCache;
-    const byId = new Map();
-    try {
-      const text = fs.readFileSync(archivePath(), "utf8");
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const item = JSON.parse(trimmed);
-          if (item && item.id) {
-            item.archived = true;
-            byId.set(item.id, item);
-          }
-        } catch { /* skip corrupt line */ }
-      }
-    } catch { /* archive does not exist yet */ }
-    archiveCache = [...byId.values()].sort((a, b) =>
-      String(b.archivedAt || b.finishedAt || b.createdAt || "").localeCompare(String(a.archivedAt || a.finishedAt || a.createdAt || ""))
-    );
+    openDatabase();
+    archiveCache = readMissionArchive();
     return archiveCache;
   }
 
   function writeArchive(list) {
-    const target = archivePath();
-    const body = list.map((item) => JSON.stringify({ ...item, archived: true, archivedAt: item.archivedAt || nowIso() })).join("\n") + (list.length ? "\n" : "");
-    // Validate before any temp file so a corrupt or unreadable archive stays byte-for-byte.
-    // The previous bytes are durable in .bak before the target name is replaced.
-    const previous = readExistingArchive(target);
-    if (previous) atomicWriteFile(target + ".bak", previous);
-    atomicWriteFile(target, body);
-    archiveCache = list;
-  }
-
-  function archiveOverflow(list) {
-    if (list.length <= MAX_MISSIONS) return list;
-    const active = [];
-    const finished = [];
-    for (const item of list) {
-      if (ACTIVE_MISSION.has(item.status)) active.push(item);
-      else finished.push(item);
-    }
-    const keepFinishedCount = Math.max(0, MAX_MISSIONS - active.length);
-    const keepFinished = finished.slice(0, keepFinishedCount);
-    const overflow = finished.slice(keepFinishedCount);
-    const keepSet = new Set([...active, ...keepFinished]);
-    const kept = list.filter((item) => keepSet.has(item));
-    if (overflow.length) {
-      const existing = loadArchive();
-      const map = new Map(existing.map((x) => [x.id, x]));
-      const now = nowIso();
-      for (const item of overflow) {
-        map.set(item.id, { ...item, archived: true, archivedAt: item.archivedAt || now });
-      }
-      const nextArchive = [...map.values()].sort((a, b) =>
-        String(b.archivedAt || b.finishedAt || b.createdAt || "").localeCompare(String(a.archivedAt || a.finishedAt || a.createdAt || ""))
-      );
-      writeArchive(nextArchive);
-    }
-    return kept;
+    const next = (Array.isArray(list) ? list : []).map((item) => ({
+      ...item,
+      archived: true,
+      archivedAt: item.archivedAt || nowIso(),
+    }));
+    writeMissionArchive(next);
+    archiveCache = next;
   }
 
   function findRawWithSource(id) {
@@ -1018,22 +875,16 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   function load() {
     if (missions) return missions;
+    openDatabase();
     const raw = readJson(FILE, []);
-    const list = Array.isArray(raw) ? raw : [];
-    if (list.length > MAX_MISSIONS) {
-      missions = archiveOverflow(list);
-      writeJson(FILE, missions);
-    } else {
-      missions = list;
-    }
+    missions = Array.isArray(raw) ? raw : [];
+    for (const item of missions) item.archived = false;
     return missions;
   }
 
   function save() {
     if (!missions) return;
-    if (missions.length > MAX_MISSIONS) {
-      missions = archiveOverflow(missions);
-    }
+    for (const item of missions) item.archived = false;
     writeJson(FILE, missions);
   }
 
@@ -3341,28 +3192,22 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   function list(opts = {}) {
-    const includeArchived = Boolean(opts?.includeArchived);
     const archivedOnly = Boolean(opts?.archivedOnly);
     const q = String(opts?.q || "").trim().toLowerCase();
     const hot = archivedOnly ? [] : load();
-    const arch = (archivedOnly || includeArchived) ? loadArchive() : [];
+    const arch = loadArchive();
     const ids = [];
     for (const m of hot) for (const w of m.workers || []) if (w.runId) ids.push(w.runId);
     const previews = liveRunPreviews(ids);
-    const hotOut = hot.filter((m) => matchesQuery(m, q)).map((m) => ({ ...present(m, previews), archived: false }));
-    const archOut = arch.filter((m) => matchesQuery(m, q)).map((m) => ({ ...present(m), archived: true, archivedAt: m.archivedAt || null }));
-    return archivedOnly ? archOut : (includeArchived ? [...hotOut, ...archOut] : hotOut);
+    const hotOut = hot.filter((m) => matchesQuery(m, q)).map((m) => present(m, previews));
+    const archOut = arch.filter((m) => matchesQuery(m, q)).map((m) => present(m));
+    return archivedOnly ? archOut : [...hotOut, ...archOut];
   }
 
   function get(id) {
     const hit = findRawWithSource(id);
     if (!hit) { const e = new Error("mission not found"); e.status = 404; throw e; }
-    const view = present(hit.mission);
-    if (hit.archived) {
-      view.archived = true;
-      view.archivedAt = hit.mission.archivedAt || null;
-    }
-    return view;
+    return present(hit.mission);
   }
 
 
@@ -3584,6 +3429,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       decisions: [],
       escalation: null,
       blackboard: emptyBlackboard(),
+      archived: false,
       parentMissionId: payload.parentMissionId ? String(payload.parentMissionId).slice(0, 80) : null,
       pipelineRunId: payload.pipelineRunId ? String(payload.pipelineRunId).slice(0, 80) : null,
       pipelineStepId: payload.pipelineStepId ? String(payload.pipelineStepId).slice(0, 80) : null,

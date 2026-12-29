@@ -14,6 +14,7 @@ import { mountLocal } from "./local.js";
 import { mountWorkers } from "./workers.js";
 import { mountProjects } from "./projects.js";
 import { mountArtifacts } from "./artifacts.js";
+import { mountBackup } from "./backup.js";
 import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects }) {
@@ -47,5 +48,6 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (topologies) mountTopologies(app, topologies);
   if (missions) mountArtifacts(app, missions);
   if (projects) mountProjects(app, projects);
+  mountBackup(app);
   app.use("/api", (_req, res) => res.status(404).json({ error: "not_found" }));
 }
