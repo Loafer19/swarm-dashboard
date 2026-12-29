@@ -56,9 +56,10 @@ export function noteWsMessage(m) {
       // Views load their snapshots around connect time; replaying the retained
       // log once (small invalidations) covers anything that changed in between.
       started = true;
-      lastSeq = 0;
-      if (head > 0) catchUp();
-      else lastSeq = head;
+      // The server sends the current snapshot right after sync_hello, so history
+      // before this point is already covered. Start at the head instead of
+      // replaying the whole retained log (pages of 1000) on every page load.
+      lastSeq = head;
       return;
     }
     if (head < lastSeq) {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, Cpu, ExternalLink, FileText, RefreshCw, RotateCcw, Clock, Coins, Copy, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, Cpu, ExternalLink, FileText, RefreshCw, RotateCcw, Clock, Coins, Copy, Eye, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Search, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
 } from "lucide-react";
 import { api, clearFinishedPlaybookRuns, deletePlaybookRun, listProjects, listTopologies } from "../api.js";
 import { pushToast } from "../toast.js";
@@ -9,7 +9,6 @@ import StepActivity from "../features/StepActivity.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
 import PlaybookEditor from "./PlaybookEditor.jsx";
-import { MissionModeHint } from "../features/TopologyExplain.jsx";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
@@ -192,40 +191,50 @@ function StatusPill({ status }) {
   return <Badge variant={m.variant} dot pulse={status === "running"}>{m.label}</Badge>;
 }
 
+// Flattens the layered DAG into a chain of chips. Each chip carries the arrow that
+// leads INTO it inside one non-wrapping unit, so a line break never leaves a
+// dangling "→" at the end of a row.
 function DagSummary({ steps, numbered = false, fanoutPills = false }) {
   const layers = layerGroups(steps);
   const order = new Map((steps || []).map((s, i) => [nodeKey(s, i), i + 1]));
+  const items = [];
+  layers.forEach((layer, i) => {
+    layer.forEach((s, j) => {
+      const gated = Boolean(s.gate || s.requireApproval);
+      const fan = Boolean(s.fanout?.enabled);
+      const maxW = fan ? fanoutCap(s) : 0;
+      const arrowBefore = items.length > 0 && j === 0;
+      items.push({
+        key: s._id,
+        arrowBefore,
+        node: (
+          <span className={"pb-pill" + (gated ? " pb-pill-gate" : "") + (fan ? " pb-pill-fan" : "")} title={gated ? "Manual approve gate" : fan ? "Dynamic fan-out · up to ×" + maxW + " workers" : undefined}>
+            {gated && <Hand size={10} strokeWidth={2} />}
+            {fan && !fanoutPills && <Split size={10} strokeWidth={2} />}
+            {numbered && order.get(s._id) ? order.get(s._id) + ". " : ""}{s.label}
+          </span>
+        ),
+      });
+      if (fan && fanoutPills) {
+        items.push({
+          key: s._id + "__fan",
+          arrowBefore: true,
+          node: (
+            <span className="pb-pill pb-pill-fanout mono" data-fanout-pill={maxW} title={"Planner spawns a dynamic pool of up to " + maxW + " parallel workers"}>
+              <Split size={10} strokeWidth={2} /> up to ×{maxW}
+            </span>
+          ),
+        });
+      }
+    });
+  });
   return (
     <div className={"pb-pills" + (fanoutPills ? " pb-pills-recipe" : "")}>
-      {layers.map((layer, i) => (
-        <React.Fragment key={i}>
-          {i > 0 && !(fanoutPills && layers[i - 1].some((s) => s.fanout?.enabled)) && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
-          <span className="pb-layer">
-            {layer.map((s) => {
-              const gated = Boolean(s.gate || s.requireApproval);
-              const fan = Boolean(s.fanout?.enabled);
-              const maxW = fan ? fanoutCap(s) : 0;
-              return (
-                <React.Fragment key={s._id}>
-                  <span className={"pb-pill" + (gated ? " pb-pill-gate" : "") + (fan ? " pb-pill-fan" : "")} title={gated ? "Manual approve gate" : fan ? "Dynamic fan-out · up to ×" + maxW + " workers" : undefined}>
-                    {gated && <Hand size={10} strokeWidth={2} />}
-                    {fan && !fanoutPills && <Split size={10} strokeWidth={2} />}
-                    {numbered && order.get(s._id) ? order.get(s._id) + ". " : ""}{s.label}
-                  </span>
-                  {fan && fanoutPills && (
-                    <>
-                      <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />
-                      <span className="pb-pill pb-pill-fanout mono" data-fanout-pill={maxW} title={"Planner spawns a dynamic pool of up to " + maxW + " parallel workers"}>
-                        <Split size={10} strokeWidth={2} /> up to ×{maxW}
-                      </span>
-                      {(i < layers.length - 1 || s !== layer[layer.length - 1]) && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
-                    </>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </span>
-        </React.Fragment>
+      {items.map((it) => (
+        <span className="pb-chain-item" key={it.key}>
+          {it.arrowBefore && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
+          {it.node}
+        </span>
       ))}
     </div>
   );
@@ -367,15 +376,15 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
   );
 }
 
-function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
+function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete, runCount = 0 }) {
   return (
-    <Panel className="pb-card" data-playbook={pb.id}>
+    <Panel className="pb-card" data-playbook={pb.id} data-playbook-kind={pb.builtin ? "preset" : "custom"}>
       <div className="pb-card-head">
         <div className="min-w-0">
           <Hint content={pb.name} side="top">
             <div className="pb-card-title truncate">{pb.name}</div>
           </Hint>
-          <div className="pb-card-kind mono">{pb.builtin ? "preset" : "custom"} · {pb.steps.length} steps</div>
+          <div className="pb-card-kind mono">{pb.builtin ? "preset" : "custom"} · {pb.steps.length} {pb.steps.length === 1 ? "step" : "steps"}{runCount ? " · " + runCount + (runCount === 1 ? " run" : " runs") : ""}</div>
         </div>
         <Workflow size={16} strokeWidth={1.75} className="pb-card-icon shrink-0" />
       </div>
@@ -394,17 +403,15 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
             <Button variant="ghost" onClick={() => onEdit(pb)} aria-label={"Edit " + pb.name}><Pencil size={14} strokeWidth={1.75} /></Button>
           </Hint>
           <Hint content="Duplicate playbook" side="top">
-            <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name}><Copy size={14} strokeWidth={1.75} /></Button>
+            <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name} data-action="duplicate-playbook"><Copy size={14} strokeWidth={1.75} /></Button>
           </Hint>
-          {!pb.builtin && (
-            <ConfirmDeleteButton
-              iconOnly
-              tooltip="Delete playbook"
-              ariaLabel={"Delete " + pb.name}
-              dataAction="delete-playbook"
-              onConfirm={() => onDelete(pb)}
-            />
-          )}
+          <ConfirmDeleteButton
+            iconOnly
+            tooltip={pb.builtin ? "Hide preset (can be restored)" : "Delete playbook"}
+            ariaLabel={(pb.builtin ? "Hide preset " : "Delete ") + pb.name}
+            dataAction="delete-playbook"
+            onConfirm={() => onDelete(pb)}
+          />
         </div>
       </div>
     </Panel>
@@ -675,6 +682,10 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const tab = tabProp || tabState;
   const setTab = (v) => { setTabState(v); onTabChange?.(v); };
   const [playbooks, setPlaybooks] = useState([]);
+  const [hiddenPresets, setHiddenPresets] = useState([]);
+  const [showHidden, setShowHidden] = useState(false);
+  const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState("all");
   const [runs, setRuns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [topologies, setTopologies] = useState([]);
@@ -703,6 +714,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
         listTopologies().catch(() => ({ topologies: [] })),
       ]);
       setPlaybooks(p.playbooks || []);
+      setHiddenPresets(p.hiddenPresets || []);
       setRuns(r.runs || []);
       setProjects(prj.projects || []);
       setTopologies(topo.topologies || []);
@@ -741,6 +753,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
       reload();
     } else if (m.type === "playbooks" && Array.isArray(m.playbooks)) {
       setPlaybooks(m.playbooks);
+      if (Array.isArray(m.hiddenPresets)) setHiddenPresets(m.hiddenPresets);
       setInitialLoading(false);
     }
   }), []);
@@ -802,9 +815,31 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
 
   const remove = async (pb) => {
     try {
-      await api("/api/playbooks/" + pb.id, { method: "DELETE" });
+      const res = await api("/api/playbooks/" + pb.id, { method: "DELETE" });
       setPlaybooks((prev) => prev.filter((p) => p.id !== pb.id));
-      pushToast({ ok: true, text: "Deleted " + pb.name });
+      if (res?.hidden) {
+        setHiddenPresets((prev) => (prev.some((h) => h.id === pb.id) ? prev : [...prev, { id: pb.id, name: pb.name, description: pb.description || "", steps: pb.steps.length }]));
+        pushToast({ ok: true, text: "Hid preset " + pb.name + ". Restore it from Hidden presets." });
+      } else {
+        pushToast({ ok: true, text: "Deleted " + pb.name });
+      }
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const restorePreset = async (h) => {
+    try {
+      const res = await api("/api/playbooks/" + h.id + "/restore", { method: "POST", body: "{}" });
+      if (res?.playbook) setPlaybooks((prev) => (prev.some((p) => p.id === res.playbook.id) ? prev : [...prev, res.playbook]));
+      setHiddenPresets((prev) => prev.filter((x) => x.id !== h.id));
+      pushToast({ ok: true, text: "Restored " + h.name });
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+  };
+
+  const restoreAllPresets = async () => {
+    try {
+      await api("/api/playbooks/restore-hidden", { method: "POST", body: "{}" });
+      await reload();
+      pushToast({ ok: true, text: "Restored hidden presets" });
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
 
@@ -834,6 +869,18 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
 
+  const runCounts = useMemo(() => {
+    const m = new Map();
+    for (const r of runs) m.set(r.playbookId, (m.get(r.playbookId) || 0) + 1);
+    return m;
+  }, [runs]);
+  const q = query.trim().toLowerCase();
+  const matchesQuery = (pb) => !q || [pb.name, pb.description, ...(pb.steps || []).map((s) => s.label)].some((t) => String(t || "").toLowerCase().includes(q));
+  const presets = useMemo(() => playbooks.filter((p) => p.builtin && matchesQuery(p)), [playbooks, q]);
+  const customPlaybooks = useMemo(() => playbooks.filter((p) => !p.builtin && matchesQuery(p)), [playbooks, q]);
+  const presetTotal = playbooks.filter((p) => p.builtin).length;
+  const customTotal = playbooks.length - presetTotal;
+
   const finishedRunsCount = useMemo(() => countFinished(runs), [runs]);
   const filteredRuns = useMemo(() => runs.filter((r) => matchesHistoryFilter(r.status, runFilter)), [runs, runFilter]);
 
@@ -848,7 +895,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             <div className="mono text-[11px] text-white/55 mt-1">
               {tab === "topology"
                 ? "Design agent graphs, memory links, and which scopes a mission can read or write"
-                : "DAG pipelines with parallel branches, dynamic fan-out, budget caps, and approve gates"}
+                : "Fixed pipelines with parallel steps, budget caps, and approve gates"}
               {mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip") : ""}
             </div>
           </div>
@@ -856,24 +903,92 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
           )}
         </div>
-        {tab === "dag" && <MissionModeHint />}
         {tab === "topology" ? (
           <TopologyStudio onLaunchMission={(topologyId) => onLaunchMission?.(topologyId)} />
         ) : (<>
 
-        <div className="pb-grid">
-          {initialLoading && !playbooks.length && (
-            <div className="pb-loading mono text-[11px] text-white/50" data-playbooks-loading="1" role="status" aria-live="polite">
-              <RefreshCw size={14} strokeWidth={1.75} className="msn-loading-spin" /> Loading playbooks…
-            </div>
+        <div className="pb-library-toolbar" data-playbook-toolbar="1">
+          <label className="pb-search">
+            <Search size={14} strokeWidth={1.75} />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search playbooks or steps…" aria-label="Search playbooks" data-field="playbook-search" />
+            {query && <button type="button" className="pb-search-clear" onClick={() => setQuery("")} aria-label="Clear search"><X size={12} strokeWidth={2} /></button>}
+          </label>
+          <div className="pb-kind-filter" role="tablist" aria-label="Filter playbooks">
+            {[["all", "All", playbooks.length], ["presets", "Presets", presetTotal], ["mine", "My playbooks", customTotal]].map(([id, label, n]) => (
+              <button key={id} type="button" role="tab" aria-selected={kindFilter === id} className={"pb-kind-btn" + (kindFilter === id ? " on" : "")} onClick={() => setKindFilter(id)} data-kind-filter={id}>
+                {label} <span className="mono">{n}</span>
+              </button>
+            ))}
+          </div>
+          {hiddenPresets.length > 0 && (
+            <button type="button" className={"pb-kind-btn pb-hidden-toggle" + (showHidden ? " on" : "")} onClick={() => setShowHidden((v) => !v)} data-action="toggle-hidden-presets" aria-expanded={showHidden}>
+              <Eye size={13} strokeWidth={1.75} /> Hidden presets <span className="mono">{hiddenPresets.length}</span>
+            </button>
           )}
-          {playbooks.map((pb) => (
-            <RecipeCard key={pb.id} pb={pb} onRun={setLaunch} onEdit={(p) => setActiveEditId(p.id)} onDuplicate={duplicate} onDelete={remove} />
-          ))}
-          {!playbooks.length && (loaded.current || loadError) && (loadError
-            ? <LoadError title="playbooks" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
-            : <div className="mono text-[11px] text-white/50">No playbooks yet.</div>)}
         </div>
+
+        {showHidden && hiddenPresets.length > 0 && (
+          <Panel className="pb-hidden-panel" data-hidden-presets="1">
+            <div className="pb-section-head">
+              <div className="pb-section-title">Hidden presets <span className="mono text-white/50">{hiddenPresets.length}</span></div>
+              <Button variant="ghost" size="sm" onClick={restoreAllPresets} data-action="restore-all-presets"><RotateCcw size={13} strokeWidth={1.75} /> Restore all</Button>
+            </div>
+            <div className="pb-hidden-list">
+              {hiddenPresets.map((h) => (
+                <div className="pb-hidden-row" key={h.id} data-hidden-preset={h.id}>
+                  <div className="min-w-0">
+                    <div className="pb-hidden-name truncate">{h.name}</div>
+                    <div className="mono text-[10px] text-white/50">{h.steps} steps{h.description ? " · " + h.description : ""}</div>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => restorePreset(h)} data-action="restore-preset" aria-label={"Restore " + h.name}><RotateCcw size={13} strokeWidth={1.75} /> Restore</Button>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        )}
+
+        {kindFilter !== "mine" && (presetTotal > 0 || initialLoading) && (
+          <section className="pb-section" data-playbook-section="presets">
+            <div className="pb-section-head">
+              <div className="pb-section-title">Presets <span className="mono text-white/50">{presets.length}{q ? " / " + presetTotal : ""}</span></div>
+              <div className="mono text-[10px] text-white/45">Built-in pipelines. Deleting one hides it; restore it any time.</div>
+            </div>
+            <div className="pb-grid">
+              {initialLoading && !playbooks.length && (
+                <div className="pb-loading mono text-[11px] text-white/50" data-playbooks-loading="1" role="status" aria-live="polite">
+                  <RefreshCw size={14} strokeWidth={1.75} className="msn-loading-spin" /> Loading playbooks…
+                </div>
+              )}
+              {presets.map((pb) => (
+                <RecipeCard key={pb.id} pb={pb} runCount={runCounts.get(pb.id) || 0} onRun={setLaunch} onEdit={(p) => setActiveEditId(p.id)} onDuplicate={duplicate} onDelete={remove} />
+              ))}
+              {!presets.length && !initialLoading && <div className="mono text-[11px] text-white/50">{q ? "No presets match this search." : "All presets are hidden."}</div>}
+            </div>
+          </section>
+        )}
+
+        {kindFilter !== "presets" && (
+          <section className="pb-section" data-playbook-section="mine">
+            <div className="pb-section-head">
+              <div className="pb-section-title">My playbooks <span className="mono text-white/50">{customPlaybooks.length}{q ? " / " + customTotal : ""}</span></div>
+              <div className="mono text-[10px] text-white/45">Playbooks you created or duplicated.</div>
+            </div>
+            <div className="pb-grid">
+              {customPlaybooks.map((pb) => (
+                <RecipeCard key={pb.id} pb={pb} runCount={runCounts.get(pb.id) || 0} onRun={setLaunch} onEdit={(p) => setActiveEditId(p.id)} onDuplicate={duplicate} onDelete={remove} />
+              ))}
+              {!customPlaybooks.length && !initialLoading && (
+                <div className="pb-mine-empty mono text-[11px] text-white/50">
+                  {q ? "No playbooks match this search." : customTotal ? "No playbooks." : "No playbooks of your own yet. Duplicate a preset or create one with New Playbook."}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {!playbooks.length && !hiddenPresets.length && (loaded.current || loadError) && (loadError
+          ? <LoadError title="playbooks" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
+          : null)}
 
         <div className="pb-bottom">
           {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} agents={agents} runs={state?.runs || []} pinned={pinned} setPinned={setPinned}   onEditPlaybook={liveRun?.playbookId && playbooks.some((p) => p.id === liveRun.playbookId) ? () => setActiveEditId(liveRun.playbookId) : null}
@@ -892,7 +1007,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             </Panel>
           )}
 
-          <Panel className="pb-history history-panel" data-run-history="dag">
+          {(runs.length > 0 || initialLoading) && <Panel className="pb-history history-panel" data-run-history="dag">
             <HistoryToolbar
               title="Run History"
               count={filteredRuns.length}
@@ -960,7 +1075,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
                 </div>
               )}
             </div>
-          </Panel>
+          </Panel>}
         </div>
         </>)}
       </div>

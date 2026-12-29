@@ -354,6 +354,9 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   function setMissions(ref) { missionsRef = ref || null; }
   function setProjects(ref) { projectsRef = ref || null; }
   let playbooks = null;
+  // Built-in presets the user hid ("deleted"). Kept in the playbooks envelope
+  // (removedBuiltins) so an edited preset comes back unchanged on restore.
+  let removedBuiltins = [];
   let runs = null;
   let timer = null;
   let lastPersist = 0;
@@ -371,6 +374,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     if (playbooks) return playbooks;
     const raw = readJson(PLAYBOOKS_FILE, null);
     if (raw && Array.isArray(raw.playbooks)) {
+      removedBuiltins = [...new Set((Array.isArray(raw.removedBuiltins) ? raw.removedBuiltins : []).map(String))];
       let changed = false;
       playbooks = raw.playbooks.map((p) => {
         const migrated = migratePlaybook(p);
@@ -389,7 +393,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   }
 
   function savePlaybooks() {
-    writeJson(PLAYBOOKS_FILE, { version: 1, playbooks: playbooks || [] });
+    writeJson(PLAYBOOKS_FILE, { version: 1, playbooks: playbooks || [], removedBuiltins: removedBuiltins || [] });
   }
 
   function hydrateRun(run) {
@@ -509,7 +513,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   }
 
   function broadcastList() {
-    try { memory.sendAll({ type: "playbooks", playbooks: loadPlaybooks() }); } catch {}
+    try { const l = list(); memory.sendAll({ type: "playbooks", playbooks: l.playbooks, hiddenPresets: l.hiddenPresets }); } catch {}
   }
 
   async function telegram(text, rows) {
@@ -1454,8 +1458,21 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     }
   }
 
+  function isHidden(p) {
+    return Boolean(p?.builtin) && removedBuiltins.includes(p.id);
+  }
+
+  function hiddenSummary() {
+    return loadPlaybooks().filter(isHidden).map((p) => ({ id: p.id, name: p.name, description: p.description || "", steps: (p.steps || []).length }));
+  }
+
   function list() {
-    return { playbooks: loadPlaybooks(), mode: mode() };
+    const all = loadPlaybooks();
+    return { playbooks: all.filter((p) => !isHidden(p)), hiddenPresets: hiddenSummary(), mode: mode() };
+  }
+
+  function activeRunsOf(id) {
+    return loadRuns().filter((r) => r.playbookId === id && ACTIVE_RUN.has(r.status));
   }
 
   function get(id) {
@@ -1484,11 +1501,41 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
 
   function remove(id) {
     const p = get(id);
-    if (p.builtin) throw bad("built-in presets cannot be deleted; duplicate and edit instead", 409);
+    const active = activeRunsOf(id);
+    if (active.length) {
+      throw bad((p.builtin ? "preset" : "playbook") + " has " + active.length + " active run" + (active.length === 1 ? "" : "s") + "; stop " + (active.length === 1 ? "it" : "them") + " first", 409);
+    }
+    if (p.builtin) {
+      // Presets live in code, so "delete" hides them for this install.
+      if (!removedBuiltins.includes(id)) removedBuiltins.push(id);
+      savePlaybooks();
+      broadcastList();
+      return { id, hidden: true };
+    }
     playbooks = loadPlaybooks().filter((x) => x.id !== id);
     savePlaybooks();
     broadcastList();
-    return { id };
+    return { id, hidden: false };
+  }
+
+  function restore(id) {
+    loadPlaybooks();
+    const p = playbooks.find((x) => x.id === id);
+    if (!p || !p.builtin) throw bad("hidden preset not found", 404);
+    if (!removedBuiltins.includes(id)) throw bad("preset is not hidden", 409);
+    removedBuiltins = removedBuiltins.filter((x) => x !== id);
+    savePlaybooks();
+    broadcastList();
+    return { id, playbook: p };
+  }
+
+  function restoreAll() {
+    loadPlaybooks();
+    const ids = playbooks.filter(isHidden).map((p) => p.id);
+    removedBuiltins = [];
+    savePlaybooks();
+    broadcastList();
+    return { restored: ids };
   }
 
   function duplicate(id) {
@@ -1820,5 +1867,5 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return run.tgMessageId;
   }
 
-  return { setMissions, setProjects, list, get, create, update, remove, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
+  return { setMissions, setProjects, list, get, create, update, remove, restore, restoreAll, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }
