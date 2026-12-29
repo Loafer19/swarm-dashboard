@@ -5,9 +5,27 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { adapterMeta, configuredMode, getActiveAdapter, getRegistry, setAdapterMode } from "../adapters/registry.js";
 import { FORCE_DEMO } from "../config.js";
+import { commandExecAllowed } from "../security/control-plane.js";
+import { authed } from "./auth.js";
 
 function local() {
   return getRegistry().local;
+}
+
+function assertCustomCommand(req, body) {
+  const cli = String(body?.cli || "");
+  const custom = String(body?.customCommand || "");
+  if (cli !== "custom" && !custom.trim()) return;
+  if (!commandExecAllowed()) {
+    const err = new Error("command execution is disabled");
+    err.status = 403;
+    throw err;
+  }
+  if (!authed(req)) {
+    const err = new Error("auth_required");
+    err.status = 401;
+    throw err;
+  }
 }
 
 const DEFAULT_REPOS_DIR = process.env.SWARM_REPOS_DIR || "/data/repos";
@@ -161,6 +179,7 @@ export function mountLocal(app) {
 
   app.post("/api/local/agents", (req, res) => {
     try {
+      assertCustomCommand(req, req.body || {});
       const agent = local().createAgent(req.body || {});
       res.status(201).json({ ok: true, agent });
     } catch (e) {
@@ -170,6 +189,7 @@ export function mountLocal(app) {
 
   app.patch("/api/local/agents/:id", (req, res) => {
     try {
+      assertCustomCommand(req, req.body || {});
       const agent = local().updateAgent(req.params.id, req.body || {});
       res.json({ ok: true, agent });
     } catch (e) {

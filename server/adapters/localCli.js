@@ -14,6 +14,7 @@ import { capDescription } from "../store/prompt-cap.js";
 import { buildAgentEnv } from "../store/agent-env.js";
 import { dataDir, readJson, writeJson } from "../store/data-dir.js";
 import { DAILY_BUDGET_USD, DASHBOARD_PASSWORD, SWARM_LOCAL_ENABLED } from "../config.js";
+import { commandExecAllowed } from "../security/control-plane.js";
 import { askRunDiff, bindRun, isNodeOnline, releaseRun, reserveRun, selectTarget, sendToNode } from "../store/workers.js";
 import { capTail, detectPrUrl, diffStatOf, TAIL_LINES } from "../store/run-preview.js";
 import { resolveTask } from "../store/tasks.js";
@@ -426,6 +427,7 @@ export function createLocalCliAdapter({ memory, projects } = {}) {
     if (!CLI_SET.has(cli)) fail(400, "cli must be grok, claude, codex, or custom");
     const customCommand = String(input?.customCommand != null ? input.customCommand : (prev?.customCommand || "")).slice(0, 1000);
     if (cli === "custom") {
+      if (!commandExecAllowed()) fail(403, "command execution is disabled");
       if (!customCommand.trim()) fail(400, "custom command is required");
       tokenize(customCommand);
     }
@@ -529,6 +531,7 @@ export function createLocalCliAdapter({ memory, projects } = {}) {
       args.push(prompt);
       return { bin: binFor(agent, clis), args };
     }
+    if (!commandExecAllowed()) fail(403, "command execution is disabled");
     const raw = String(agent.customCommand || "");
     const hasPrompt = raw.includes("{{prompt}}");
     const tokens = tokenize(raw).map((token) => token
@@ -1128,6 +1131,7 @@ async function prepareWorkspace(agent, runId) {
     const modelTier = opts.modelTier === undefined ? null : opts.modelTier;
     if (!agent.enabled) fail(409, "agent is disabled");
     if (agent.paused) fail(409, "agent is paused");
+    if (agent.cli === "custom" && !commandExecAllowed()) fail(403, "command execution is disabled");
     const linked = issue || (issueId ? state.issues.find((i) => i.id === issueId) || null : null);
     const effectiveProjectId = opts.projectId || linked?.projectId || "proj-local";
     const effectiveRepoPath = (opts.repoPath && String(opts.repoPath).trim()) || agent.repoPath || null;

@@ -1,6 +1,7 @@
 // Health check, password session, and the /api auth gate.
 import crypto from "node:crypto";
 import { DASHBOARD_PASSWORD } from "../config.js";
+import { sessionCookieHeader } from "../security/control-plane.js";
 import { pool } from "../adapters/paperclip.js";
 import { adapterMeta } from "../adapters/registry.js";
 
@@ -43,15 +44,15 @@ export function mountAuth(app, memory) {
     if (a.n >= 10) return res.status(429).json({ error: "Too many attempts" });
     if (!DASHBOARD_PASSWORD || safeEq(req.body?.password || "", DASHBOARD_PASSWORD)) {
       a.n = 0;
-      res.setHeader("Set-Cookie", "swarm_session=" + sessionToken() + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000");
+      res.setHeader("Set-Cookie", sessionCookieHeader(sessionToken(), req, { maxAge: 2592000 }));
       return res.json({ ok: true });
     }
     a.n++; loginAttempts.set(ip, a);
     res.status(401).json({ error: "Wrong password" });
   });
 
-  app.post("/api/logout", (_req, res) => {
-    res.setHeader("Set-Cookie", "swarm_session=; HttpOnly; Secure; Path=/; Max-Age=0");
+  app.post("/api/logout", (req, res) => {
+    res.setHeader("Set-Cookie", sessionCookieHeader("", req, { maxAge: 0, sameSite: false }));
     res.json({ ok: true });
   });
 

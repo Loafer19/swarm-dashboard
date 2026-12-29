@@ -9,6 +9,7 @@ import path from "node:path";
 import { WebSocket } from "ws";
 import { detectClis, discoverRepos, hostFacts, hostMetrics } from "../server/store/node-inventory.js";
 import { buildAgentEnv } from "../server/store/agent-env.js";
+import { commandExecAllowed } from "../server/security/control-plane.js";
 
 const HEARTBEAT_MS = 10000;
 const BUFFER_MAX = 200;
@@ -350,6 +351,7 @@ function buildInvocation(agent, prompt, clis) {
     return { bin: binFor("codex"), args };
   }
   if (cli === "custom") {
+    if (!commandExecAllowed(process.env, { worker: true })) throw new Error("command execution is disabled");
     const raw = String(agent.customCommand || "");
     const hasPrompt = raw.includes("{{prompt}}");
     const cwd = agent.cwd || "";

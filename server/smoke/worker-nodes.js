@@ -334,6 +334,7 @@ async function main() {
         SWARM_WORKER_NAME: "Omarchy 1",
         SWARM_WORKER_TAGS: "linux,omarchy",
         SWARM_WORKER_MAX_SLOTS: "4",
+        SWARM_ALLOW_COMMAND_EXEC: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
