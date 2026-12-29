@@ -291,7 +291,7 @@ export default function TriggersView({
             {triggers.length ? "No triggers match your filter" : "No triggers yet"}
           </div>
           <p className="text-xs text-white/45 max-w-md mx-auto">
-            Create a cron schedule, a GitHub/Sentry webhook, or an event chain that fires a playbook when a mission finishes.
+            A trigger starts a mission or playbook on a schedule, from a webhook, or when another run finishes.
           </p>
           {!triggers.length && (
             <Button variant="primary" size="sm" onClick={() => { setEditorTab("config"); onEditChange?.("new"); }}>

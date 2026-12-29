@@ -23,6 +23,14 @@ export function mountTelegramApi(app, memory) {
       res.status(e.status || 500).json({ error: safeTelegramError(e) });
     }
   });
+  app.get("/api/telegram/managed-link", async (_req, res) => {
+    try {
+      if (!memory.telegram?.managedLink) return res.status(503).json({ error: "telegram unavailable" });
+      res.json(await memory.telegram.managedLink());
+    } catch (e) {
+      res.status(e.status || 500).json({ error: safeTelegramError(e) });
+    }
+  });
   app.post("/api/telegram/test", async (_req, res) => {
     try {
       if (!memory.telegram) return res.status(503).json({ error: "telegram unavailable" });
