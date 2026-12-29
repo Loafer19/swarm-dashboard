@@ -547,10 +547,10 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
                   <Button variant="ghost" size="sm" onClick={() => removeEnv(idx)} aria-label="Remove environment"><Trash2 size={12} /></Button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <Input value={env.healthzUrl} onChange={(e) => patchEnv(idx, { healthzUrl: e.target.value })} placeholder="https://app.example.com/healthz" className="sm:col-span-6 mono" />
-                <Input value={env.externalId} onChange={(e) => patchEnv(idx, { externalId: e.target.value })} placeholder="External app ID (optional)" className="sm:col-span-3 mono" />
-                <Input value={env.externalUrl} onChange={(e) => patchEnv(idx, { externalUrl: e.target.value })} placeholder="Provider dashboard URL (optional)" className="sm:col-span-3 mono" />
+              <Input value={env.healthzUrl} onChange={(e) => patchEnv(idx, { healthzUrl: e.target.value })} placeholder="https://app.example.com/healthz" className="mono" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Input value={env.externalId} onChange={(e) => patchEnv(idx, { externalId: e.target.value })} placeholder="External app ID (optional)" className="mono" />
+                <Input value={env.externalUrl} onChange={(e) => patchEnv(idx, { externalUrl: e.target.value })} placeholder="Provider dashboard URL (optional)" className="mono" />
               </div>
             </div>
           ))}
@@ -668,6 +668,7 @@ export default function ProjectsView({
   onProjectsChanged,
   onOpenGlobalMemory,
   createRequest = null,
+  container = null,
 }) {
   const [projects, setProjects] = useState([]);
   const [missions, setMissions] = useState([]);
@@ -1287,6 +1288,7 @@ export default function ProjectsView({
           project={activeProject}
           onRefresh={loadAll}
           onOpenGlobalMemory={onOpenGlobalMemory}
+          container={container}
         />
       )}
 

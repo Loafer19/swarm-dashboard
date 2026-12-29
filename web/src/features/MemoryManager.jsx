@@ -44,6 +44,7 @@ export default function MemoryManager({
   showScopeCrud = false,
   initialLayer = null,
   onOpenGlobalMemory = null,
+  container = null,
 }) {
   const [layer, setLayer] = useState(() => initialLayer || (project ? "project" : "all"));
   const [entryType, setEntryType] = useState("all");
@@ -487,7 +488,7 @@ export default function MemoryManager({
           {addOpen && (
             <form onSubmit={handleAddEntry} className="mem-form-box p-3 rounded space-y-2" data-memory-add-form="1">
               <div className="mono text-[10px] uppercase tracking-widest text-accent">Add memory entry (auto-dedupes by key/text)</div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.65fr)_minmax(0,1.2fr)_minmax(105px,0.65fr)] gap-2">
                 <Select
                   value={addScopeId}
                   onValueChange={setAddScopeId}
@@ -702,6 +703,7 @@ export default function MemoryManager({
       <DrawerShell
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
+        container={container}
         size="md"
         icon={<Database size={15} />}
         title={selected?.item?.key || "Memory Entry"}
@@ -717,7 +719,7 @@ export default function MemoryManager({
                 <span className={"mem-layer-pill mem-layer-" + selected.scope.scopeType + " mono"}>{LAYER_LABELS[selected.scope.scopeType]}</span>
                 {selected.item.seeded && <span className="mem-seed-pill mono">seeded</span>}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button variant="ghost" size="sm" onClick={() => { setEditMode((v) => !v); setSupersedeOpen(false); }}>
                   {editMode ? "Cancel" : "Edit"}
                 </Button>
