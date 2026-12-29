@@ -12,10 +12,28 @@ import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Input, Modal, Select, Textarea } from "../ui/index.js";
 import WorkGrid from "../features/WorkGrid.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
+import { ArtifactList } from "../ui/ArtifactList.jsx";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
 
 const COLORS = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
+
+function ProjectArtifactFiles({ missions, onOpenMission }) {
+  const [items, setItems] = useState([]);
+  const key = missions.map((m) => m.id + ":" + m.status + ":" + (m.finishedAt || "")).join("|");
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all(missions.map((m) => api("/api/missions/" + encodeURIComponent(m.id) + "/artifacts").then((r) => r.artifacts || []).catch(() => [])))
+      .then((lists) => { if (!cancelled) setItems(lists.flat().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))); });
+    return () => { cancelled = true; };
+  }, [key]);
+  return (
+    <section className="glass p-4 space-y-2.5" data-project-artifact-files="1">
+      <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Reports &amp; Files ({items.length})</div>
+      <ArtifactList artifacts={items} onOpenMission={onOpenMission} showMission empty="No mission reports or uploaded files yet." />
+    </section>
+  );
+}
 
 function initials(name) {
   const parts = String(name || "P").trim().split(/[\s_-]+/).filter(Boolean);
@@ -1229,6 +1247,7 @@ export default function ProjectsView({
       {/* === ARTIFACTS TAB === */}
       {tab === "artifacts" && (
         <div className="space-y-4">
+          <ProjectArtifactFiles missions={pMissions} onOpenMission={onOpenMission} />
           <section className="glass p-4 space-y-2.5">
             <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Pull Requests ({prs.length})</div>
             {prs.length === 0 ? (

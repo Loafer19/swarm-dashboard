@@ -4,6 +4,7 @@
 // - Strategy A (Fallback w/o tools): always-on rules + role handbook + contracts + top-K full entries by BM25 under budget.
 // Hidden entry metadata (timestamps, author, source, status, useCount, tags) is never injected into agent prompts.
 import { fitSections } from "./prompt-cap.js";
+import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
 
 const CHARS_PER_TOKEN = 4;
 
@@ -288,14 +289,18 @@ export function buildWorkerMemoryContext({
       }
       sections.push({ lines, priority: 70, keep: "head", minLines: 2 });
     }
-    const base = apiBaseUrl || ("http://127.0.0.1:" + (process.env.PORT || 3000));
+    const base = apiBaseUrl || memoryApiBase();
     const mParam = mission?.id ? "&missionId=" + encodeURIComponent(mission.id) : "";
     const rParam = role ? "&role=" + encodeURIComponent(role) : "";
+    // Scoped run token for this mission: lets the worker pass the dashboard auth gate
+    // without ever seeing DASHBOARD_PASSWORD. Read-only for memory; artifacts of this mission only.
+    const token = mission?.id ? mintMemoryReadToken({ missionId: mission.id, role, kind: "worker" }) : null;
+    const auth = token ? ' -H "Authorization: Bearer ' + token + '"' : "";
     sections.push({
       lines: [
-        "MEMORY TOOLS (access filtered by topology):",
-        "- memory_search: GET " + base + "/api/memory-scopes/search?q=<query>" + mParam + rParam + " (BM25 search across allowed scopes)",
-        "- memory_read:   GET " + base + "/api/memory-scopes/entries/<entryId>?1=1" + mParam + rParam + " (fetch full entry by id from catalog/search)",
+        "MEMORY TOOLS (access filtered by topology" + (token ? "; run token scoped to this mission" : "") + "):",
+        "- memory_search: curl -sS" + auth + ' "' + base + "/api/memory-scopes/search?q=<query>" + mParam + rParam + '"' + " (BM25 search across allowed scopes)",
+        "- memory_read:   curl -sS" + auth + ' "' + base + "/api/memory-scopes/entries/<entryId>?1=1" + mParam + rParam + '"' + " (fetch full entry by id from catalog/search)",
       ],
       priority: 80,
       keep: "head",

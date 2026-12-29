@@ -9,6 +9,8 @@ import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
+import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
+import { resolveArtifact, reportArtifactId, missionArtifacts } from "../routes/artifacts.js";
 import { buildSupervisorMemoryContext, buildWorkerMemoryContext, resolveActorScopes, supportsMemoryTools } from "./memory-context.js";
 import {
   pc, fetchLogs, PAPERCLIP_API_KEY,
@@ -686,8 +688,19 @@ function decorateMission(m) {
     escalation: m.escalation || null,
     supervisorBusy: Boolean(m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status)),
     parentMissionId: m.parentMissionId || null,
+    followUp: Boolean(m.followUp),
+    inputs: m.inputs ? { ...m.inputs } : null,
+    parentMission: (() => {
+      if (!m.parentMissionId) return null;
+      const p = allMissionsOnDisk().find((x) => x.id === m.parentMissionId);
+      return p ? { id: p.id, title: p.title, status: p.status } : { id: m.parentMissionId, title: null, status: "deleted" };
+    })(),
     domain: m.domain || null,
     childMissionIds: Array.isArray(m.childMissionIds) ? m.childMissionIds : [],
+    childMissions: (Array.isArray(m.childMissionIds) ? m.childMissionIds : []).map((cid) => {
+      const c = allMissionsOnDisk().find((x) => x.id === cid);
+      return c ? { id: c.id, title: c.title, status: c.status, followUp: Boolean(c.followUp), createdAt: c.createdAt } : null;
+    }).filter(Boolean),
     requireIntegrationGate: m.requireIntegrationGate !== false,
     repoPath: m.repoPath || null,
     targetNode: m.targetNode ? String(m.targetNode) : "auto",
@@ -727,6 +740,11 @@ function completeResultFromOutput(text) {
     if (v) return v;
   }
   return null;
+}
+
+function allMissionsOnDisk() {
+  const raw = readJson(FILE, []);
+  return Array.isArray(raw) ? raw : [];
 }
 
 const FINISHED_MISSION = new Set(["done", "failed", "stopped", "cancelled", "budget_stopped", "error"]);
@@ -1139,6 +1157,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "",
       injected ? (hasBbInInjected ? injected : injected + "\n\n" + bbBlock) : bbBlock,
       "",
+      ...(renderInputsBlock(m, { kind: "worker", role: w.role }) ? ["", renderInputsBlock(m, { kind: "worker", role: w.role })] : []),
+      ...(m.adapterMode !== "demo" ? ["", renderArtifactApiBlock(m, { kind: "worker", role: w.role })] : []),
       ...(m.adapterMode === "local" && w.role === "coder" ? [
         "",
         "Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it with `gh pr create`.",
@@ -2259,9 +2279,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
     // Trim order (lowest priority first): worker detail tails inside STATE JSON, then older
     // blackboard/memory lines, then STATE JSON. Goal, ledger, PR and gate state are pinned.
+    const inputLines = renderInputsBlock(m, supervisorActor(m)).split("\n").filter((l, i, arr) => !(arr.length === 1 && l === ""));
     return fitSections([
       { lines: head, priority: 100, minLines: head.length },
       { lines: ["GOAL:", ...goalLines], priority: 100, minLines: goalLines.length + 1 },
+      ...(inputLines.length ? [{ lines: inputLines, priority: 97, keep: "head", minLines: Math.min(inputLines.length, 4) }] : []),
       { lines: ledgerLines, priority: 95, keep: "tail", minLines: 1 },
       { lines: prLines, priority: 100, minLines: prLines.length },
       { lines: stateLines, priority: 70, keep: "head", minLines: stateLines.length },
@@ -3123,6 +3145,83 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return present(m);
   }
 
+
+  // Follow-up inputs: parent artifacts are passed BY REFERENCE (id, title, type, size, summary).
+  // Only a tiny excerpt (<=1k chars) of the parent report is inlined; agents fetch full content on demand.
+  function buildMissionInputs(m, payload, all) {
+    const parent = all.find((x) => x.id === m.parentMissionId);
+    if (!parent) {
+      if (m.followUp) { const e = new Error("parent mission not found"); e.status = 400; throw e; }
+      return null;
+    }
+    if (!m.followUp) return null;
+    const engineRef = { get: (id) => { const x = all.find((y) => y.id === id); if (!x) { const e = new Error("mission not found"); e.status = 404; throw e; } return present(x); } };
+    const available = missionArtifacts(engineRef, parent.id);
+    let ids;
+    if (Array.isArray(payload.inputArtifactIds)) ids = payload.inputArtifactIds.map((x) => String(x).slice(0, 120));
+    else ids = [reportArtifactId(parent.id)];
+    const artifacts = [];
+    for (const id of [...new Set(ids)].slice(0, 40)) {
+      const found = available.find((a) => a.id === id);
+      if (!found) { const e = new Error("input artifact " + id + " does not belong to the parent mission"); e.status = 400; throw e; }
+      artifacts.push({ id: found.id, title: found.title, name: found.name, type: found.type, kind: found.kind, size: found.size, summary: found.summary || "", missionId: found.missionId });
+    }
+    const items = Array.isArray(payload.inputItems)
+      ? payload.inputItems.map((x) => String(x || "").replace(/\s+/g, " ").trim().slice(0, 300)).filter(Boolean).slice(0, 60)
+      : [];
+    let excerpt = "";
+    const rep = artifacts.find((a) => a.id === reportArtifactId(parent.id));
+    if (rep) {
+      const r = missionResultOf(parent);
+      excerpt = r ? String(r.text).slice(0, 1000) : "";
+    }
+    return { parentMissionId: parent.id, parentTitle: parent.title || parent.id, artifactIds: artifacts.map((a) => a.id), artifacts, items, excerpt, at: nowIso() };
+  }
+
+  function renderInputsBlock(m, actor) {
+    const inp = m.inputs;
+    if (!inp || (!inp.artifacts?.length && !inp.items?.length)) return "";
+    const base = memoryApiBase();
+    const token = mintMemoryReadToken({ missionId: m.id, role: actor?.role || null, kind: actor?.kind === "supervisor" ? "supervisor" : "worker" });
+    const auth = ' -H "Authorization: Bearer ' + token + '"';
+    const lines = ["INPUT FROM PARENT MISSION " + JSON.stringify(inp.parentTitle || inp.parentMissionId) + " (" + inp.parentMissionId + ") — artifacts by reference:"];
+    for (const a of inp.artifacts || []) {
+      lines.push("- " + a.id + " | " + a.type + (a.kind && a.kind !== a.type ? "/" + a.kind : "") + " | " + (a.title || a.name) + " | " + formatBytes(a.size) + (a.summary ? " | " + a.summary : ""));
+    }
+    if (inp.items?.length) {
+      lines.push("SELECTED ITEMS FROM THE PARENT REPORT (the owner chose these):");
+      for (const it of inp.items) lines.push("- " + it);
+    }
+    if (inp.excerpt) lines.push("PARENT REPORT EXCERPT (truncated; fetch the full report by id):", inp.excerpt);
+    lines.push(
+      "Fetch full content on demand with this mission's run token:",
+      "- curl -sS" + auth + ' "' + base + '/api/artifacts/<artifactId>" (JSON: metadata + text for md/csv/txt/json)',
+      "- curl -sS" + auth + ' -o <file> "' + base + '/api/artifacts/<artifactId>/download" (raw bytes, e.g. xlsx/pdf/png)',
+    );
+    return lines.join("\n");
+  }
+
+  function formatBytes(n) {
+    const v = Number(n || 0);
+    if (v < 1024) return v + " B";
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
+    return (v / 1024 / 1024).toFixed(1) + " MB";
+  }
+
+  function renderArtifactApiBlock(m, actor) {
+    if (!m?.id) return "";
+    const base = memoryApiBase();
+    const token = mintMemoryReadToken({ missionId: m.id, role: actor?.role || null, kind: actor?.kind === "supervisor" ? "supervisor" : "worker" });
+    const auth = ' -H "Authorization: Bearer ' + token + '"';
+    return [
+      "ARTIFACTS API (save deliverables such as reports, xlsx, csv, pdf, png, json as mission artifacts):",
+      "- upload: curl -sS" + auth + ' -F "file=@<path>" -F "title=<title>" -F "summary=<1-2 lines>" -F "type=file|report" "' + base + "/api/missions/" + m.id + '/artifacts"',
+      '  or JSON: { "name": "<file>", "contentBase64": "..." | "content": "<text>", "title", "summary", "type": "file|report" }',
+      "- list:   curl -sS" + auth + ' "' + base + "/api/missions/" + m.id + '/artifacts"',
+      "- The token is scoped to this mission (memory reads + this mission's artifacts). Do not print or commit it.",
+    ].join("\n");
+  }
+
   function create(payload = {}) {
     const goal = String(payload.goal || "").trim();
     if (!goal) { const e = new Error("goal is required"); e.status = 400; throw e; }
@@ -3191,6 +3290,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       escalation: null,
       blackboard: emptyBlackboard(),
       parentMissionId: payload.parentMissionId ? String(payload.parentMissionId).slice(0, 80) : null,
+      followUp: Boolean(payload.parentMissionId) && (payload.followUp === true || Array.isArray(payload.inputArtifactIds) || Array.isArray(payload.inputItems)),
+      inputs: null,
       domain: payload.domain ? String(payload.domain).trim().slice(0, 60) : null,
       childMissionIds: [],
       requireIntegrationGate: payload.requireIntegrationGate !== false,
@@ -3218,6 +3319,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     else m.requireHumanApproval = payload.requireHumanApproval === true;
 
     const all = load();
+    if (m.parentMissionId) {
+      try { m.inputs = buildMissionInputs(m, payload, all); } catch (e) { if (m.followUp) throw e; }
+    }
     if (m.parentMissionId) {
       const parent = all.find((x) => x.id === m.parentMissionId);
       if (parent) {

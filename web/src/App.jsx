@@ -240,6 +240,7 @@ export default function App() {
   const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
   const [missionTab, setMissionTab] = useState(() => initialLink.missionTab || "overview");
   const [missionLaunch, setMissionLaunch] = useState(null);
+  const initialFollowUpId = useMemo(() => { try { return new URLSearchParams(window.location.search).get("followup") || ""; } catch { return ""; } }, []);
   const [projectCreateRequest, setProjectCreateRequest] = useState(null);
   const [memoryLayer, setMemoryLayer] = useState("all");
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
@@ -929,7 +930,7 @@ export default function App() {
                 onSelectMission={(id) => { setMissionFocus(id || null); if (!id) setMissionTab("overview"); }}
                 initialTab={missionTab}
                 onTabChange={setMissionTab}
-                launchRequest={missionLaunch}
+                launchRequest={missionLaunch} initialFollowUpId={initialFollowUpId}
                 onOpenProject={(pid) => { setSelectedProjectId(pid); setProjectsSub("overview"); setMode("projects"); }}
               />
             </div>

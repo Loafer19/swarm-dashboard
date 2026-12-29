@@ -9,6 +9,13 @@ export function mountMemoryScopes(app, store, { retro = null, missions = null } 
   };
 
   function resolveAllowedScopes(req) {
+    // Worker memory token: mission and role come from the signed token, query params cannot widen access.
+    if (req.memoryGrant) {
+      const g = req.memoryGrant;
+      if (!missions?.allowedScopeIdsForActor) return [];
+      const ids = missions.allowedScopeIdsForActor(g.missionId, { kind: g.kind, role: g.role, label: g.role || null });
+      return Array.isArray(ids) ? ids : [];
+    }
     const missionId = req.query.missionId ? String(req.query.missionId).trim() : null;
     if (!missionId || !missions?.allowedScopeIdsForActor) return null;
     const role = req.query.role ? String(req.query.role).trim() : null;
@@ -23,7 +30,7 @@ export function mountMemoryScopes(app, store, { retro = null, missions = null } 
   // BM25 search (tool: memory_search, plus UI search)
   app.get("/api/memory-scopes/search", wrap((req) => {
     const allowedScopeIds = resolveAllowedScopes(req);
-    const includeMeta = req.query.includeMeta === "1" || req.query.includeMeta === "true";
+    const includeMeta = !req.memoryGrant && (req.query.includeMeta === "1" || req.query.includeMeta === "true");
     return store.search({
       query: req.query.q || req.query.query || "",
       allowedScopeIds,
@@ -38,14 +45,14 @@ export function mountMemoryScopes(app, store, { retro = null, missions = null } 
   // Single entry read (tool: memory_read — enforces topology access & records useCount)
   app.get("/api/memory-scopes/entries/:entryId", wrap((req) => {
     const allowedScopeIds = resolveAllowedScopes(req);
-    const includeMeta = req.query.includeMeta === "1" || req.query.includeMeta === "true";
+    const includeMeta = !req.memoryGrant && (req.query.includeMeta === "1" || req.query.includeMeta === "true");
     const trackUse = req.query.trackUse !== "0";
     return store.readEntry(req.params.entryId, {
       allowedScopeIds,
       includeMeta,
       trackUse,
-      missionId: req.query.missionId || null,
-      actor: req.query.role || req.query.actor || (includeMeta ? "ui" : "agent"),
+      missionId: req.memoryGrant ? req.memoryGrant.missionId : (req.query.missionId || null),
+      actor: req.memoryGrant ? (req.memoryGrant.role || "worker") : (req.query.role || req.query.actor || (includeMeta ? "ui" : "agent")),
     });
   }));
 

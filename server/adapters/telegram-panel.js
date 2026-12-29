@@ -407,6 +407,10 @@ export function createProjectsPanel(deps) {
     if (pr) nav.push(urlBtn("Open " + prLabel(pr), pr));
     const ob = openBtn?.({ view: "missions", mission: m.id });
     if (ob) nav.push(ob);
+    if (!ACTIVE.has(m.status)) {
+      const fb = openBtn?.({ view: "missions", followup: m.id }, "↪ Follow-up mission");
+      if (fb) nav.push(fb);
+    }
     if (nav.length) rows.push(nav);
     rows.push([btn("↻ Refresh", "cp:msn:" + mid), btn("‹ Missions", "cp:missions"), btn("☰ Menu", "cp:menu")]);
     return { text: lines.join("\n"), rows, ctx: { type: "mission", missionId: m.id, label: m.title || m.id } };
