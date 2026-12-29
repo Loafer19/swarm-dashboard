@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
 import { detectClis, discoverRepos, hostFacts, hostMetrics } from "../server/store/node-inventory.js";
+import { buildAgentEnv } from "../server/store/agent-env.js";
 
 const HEARTBEAT_MS = 10000;
 const BUFFER_MAX = 200;
@@ -89,11 +90,8 @@ function safeLogUrl(raw) {
   catch { return "(invalid url)"; }
 }
 
-function childEnv() {
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  delete env.SWARM_WORKER_TOKEN;
-  delete env.SWARM_URL;
-  return env;
+function childEnv(projectEnv = null, runEnv = null) {
+  return buildAgentEnv({ baseEnv: process.env, projectEnv, runEnv });
 }
 
 function pruneBuffer() {
@@ -375,7 +373,11 @@ function git(cwd, args) {
       cwd,
       timeout: 20000,
       maxBuffer: 4 * 1024 * 1024,
-      env: childEnv(),
+      env: childEnv(msg.agentEnv || null, {
+        SWARM_RUN_ID: runId,
+        SWARM_MISSION_ID: msg.missionId || "",
+        SWARM_PROJECT_ID: msg.projectId || "",
+      }),
     }, (err, stdout, stderr) => {
       if (err) reject(new Error(String(stderr || err.message || "git failed").trim().slice(0, 300)));
       else resolve(String(stdout || ""));
@@ -519,9 +521,11 @@ async function resolveCwd(msg, repos) {
     fs.mkdirSync(scratch, { recursive: true });
     return { cwd: scratch, worktreePath: null, branch: null, note: "supervisor scratch" };
   }
-  const repoPath = resolveRepo(msg.agent?.repoPath, repos);
-  if (!repoPath) throw new Error("repo not found on worker: " + (msg.agent?.repoPath || "(none)"));
-  return prepareWorkspace({ ...msg.agent, repoPath }, msg.runId);
+  const requestedRepo = msg.repoPath || msg.agent?.repoPath;
+  const repoPath = resolveRepo(requestedRepo, repos);
+  if (!repoPath) throw new Error("repo not found on worker: " + (requestedRepo || "(none)"));
+  const baseBranch = msg.baseBranch || msg.agent?.baseBranch || null;
+  return prepareWorkspace({ ...msg.agent, repoPath, baseBranch }, msg.runId);
 }
 
 function statusPaths(text) {

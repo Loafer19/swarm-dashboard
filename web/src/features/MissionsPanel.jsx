@@ -1747,6 +1747,9 @@ export default function MissionsPanel({
   onOpenProject = null,
 }) {
   const [missions, setMissions] = useState([]);
+  const [archivedMissions, setArchivedMissions] = useState([]);
+  const [archivedCount, setArchivedCount] = useState(0);
+  const [selectedMissionFallback, setSelectedMissionFallback] = useState(null);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
   const [supervisorOpen, setSupervisorOpen] = useState(false);
@@ -1772,6 +1775,7 @@ export default function MissionsPanel({
       const res = await api("/api/missions");
       const list = Array.isArray(res.missions) ? res.missions : [];
       setMissions(list);
+      setArchivedCount(Number(res.archivedCount || 0));
       setSupervisorApiConfigured(Boolean(res.supervisorApiConfigured));
       loaded.current = true;
       setInitialLoading(false);
@@ -1784,6 +1788,31 @@ export default function MissionsPanel({
   }, []);
 
   useEffect(() => { reload(); }, [reload]);
+
+  const loadArchived = useCallback(async () => {
+    try {
+      const res = await api("/api/missions?archived=only");
+      setArchivedMissions(Array.isArray(res.missions) ? res.missions : []);
+      setArchivedCount(Number(res.archivedCount || 0));
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    if (missionFilter === "archived") loadArchived();
+  }, [missionFilter, loadArchived]);
+
+  useEffect(() => {
+    if (!selectedId) { setSelectedMissionFallback(null); return; }
+    if (missions.some((m) => m.id === selectedId) || archivedMissions.some((m) => m.id === selectedId)) {
+      setSelectedMissionFallback(null);
+      return;
+    }
+    let alive = true;
+    api("/api/missions/" + encodeURIComponent(selectedId))
+      .then((res) => { if (alive && res?.mission) setSelectedMissionFallback(res.mission); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [selectedId, missions, archivedMissions]);
 
   useEffect(() => {
     if (!launchRequest?.nonce) return;
@@ -1826,6 +1855,7 @@ export default function MissionsPanel({
   useEffect(() => onWsMessage((m) => {
     if (m.type === "mission_deleted" && m.id) {
       setMissions((prev) => prev.filter((x) => x.id !== m.id));
+      setArchivedMissions((prev) => prev.filter((x) => x.id !== m.id));
     } else if (m.type === "missions_cleared") {
       reload();
     } else if (m.type === "mission" && m.mission) {
@@ -1864,8 +1894,9 @@ export default function MissionsPanel({
 
   const filteredMissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return missions.filter((m) => {
-      if (!matchesHistoryFilter(m.status, missionFilter)) return false;
+    const sourceList = missionFilter === "archived" ? archivedMissions : missions;
+    return sourceList.filter((m) => {
+      if (missionFilter !== "archived" && !matchesHistoryFilter(m.status, missionFilter)) return false;
       if (projectFilter && projectFilter !== "all") {
         const pIds = new Set([...(m.projectIds || []), ...(m.projects || []).map((p) => p.id)]);
         if (!pIds.has(projectFilter)) return false;
@@ -1884,7 +1915,7 @@ export default function MissionsPanel({
       }
       return true;
     });
-  }, [missions, missionFilter, projectFilter, searchQuery]);
+  }, [missions, archivedMissions, missionFilter, projectFilter, searchQuery]);
 
   const groupedRows = useMemo(() => {
     if (!groupRuns) {
@@ -1948,8 +1979,10 @@ export default function MissionsPanel({
 
   const shown = useMemo(() => {
     if (!selectedId) return null;
-    return missions.find((m) => m.id === selectedId) || null;
-  }, [missions, selectedId]);
+    return missions.find((m) => m.id === selectedId)
+      || archivedMissions.find((m) => m.id === selectedId)
+      || (selectedMissionFallback?.id === selectedId ? selectedMissionFallback : null);
+  }, [missions, archivedMissions, selectedMissionFallback, selectedId]);
 
   const liveSelectedWorker = useMemo(() => {
     if (!selectedWorker || !shown) return null;
@@ -2089,6 +2122,7 @@ export default function MissionsPanel({
                 { id: "active", label: "Active" },
                 { id: "done", label: "Done" },
                 { id: "failed", label: "Failed" },
+                { id: "archived", label: archivedCount > 0 ? "Archived (" + archivedCount + ")" : "Archived" },
               ].map((f) => (
                 <button
                   key={f.id}
@@ -2331,6 +2365,7 @@ export default function MissionsPanel({
                   </button>
                 )) : <span className="mono text-[10px] text-white/35">Unassigned</span>}
               </div>
+              {shown.archived && <Badge tone="neutral">Archived</Badge>}
               {shown.repoPath && (
                 <div className="msn-context-group">
                   <span className="msn-context-label mono">Repo</span>

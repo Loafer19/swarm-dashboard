@@ -266,6 +266,9 @@ export function createControl({ memory, demoStore, refresh }) {
             title, description, priority, status, wake,
             projectId: req.body?.projectId || null,
             assigneeAgentId: req.body?.assigneeAgentId || null,
+            repoPath: req.body?.repoPath ? String(req.body.repoPath).slice(0, 500) : null,
+            baseBranch: req.body?.baseBranch ? String(req.body.baseBranch).slice(0, 120) : null,
+            missionId: req.body?.missionId ? String(req.body.missionId).slice(0, 80) : null,
           });
           res.json({ ok: true, result: issue });
           setTimeout(() => refresh(true), 40);

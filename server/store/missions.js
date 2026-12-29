@@ -2,8 +2,10 @@
 // across Paperclip, Local CLI, and Demo adapters.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { execFile } from "node:child_process";
-import { readJson, writeJson } from "./data-dir.js";
+import { dataDir, readJson, writeJson } from "./data-dir.js";
+import { buildAgentEnv } from "./agent-env.js";
 import { describeNodeLinks, resolveAgentNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
@@ -21,6 +23,7 @@ import {
 } from "../config.js";
 
 const FILE = "missions.json";
+const ARCHIVE_FILE = "missions-archive.jsonl";
 const MAX_MISSIONS = 60;
 const TICK_MS = 1000;
 const LIVE_WATCHDOG_MS = 30000;
@@ -821,7 +824,7 @@ function viewPr(url, cwd) {
     const opts = {
       timeout: 10000,
       maxBuffer: 2 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+      env: buildAgentEnv({ baseEnv: process.env }),
     };
     if (cwd && fs.existsSync(cwd)) opts.cwd = cwd;
     execFile("gh", ["pr", "view", url, "--json", "state,headRefName,files,commits"], opts, (err, stdout) => {
@@ -835,18 +838,99 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
   let missions = null;
+  let archiveCache = null;
   let timer = null;
+
+  function archivePath() {
+    return path.join(dataDir(), ARCHIVE_FILE);
+  }
+
+  function loadArchive() {
+    if (archiveCache) return archiveCache;
+    const byId = new Map();
+    try {
+      const text = fs.readFileSync(archivePath(), "utf8");
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const item = JSON.parse(trimmed);
+          if (item && item.id) {
+            item.archived = true;
+            byId.set(item.id, item);
+          }
+        } catch { /* skip corrupt line */ }
+      }
+    } catch { /* archive does not exist yet */ }
+    archiveCache = [...byId.values()].sort((a, b) =>
+      String(b.archivedAt || b.finishedAt || b.createdAt || "").localeCompare(String(a.archivedAt || a.finishedAt || a.createdAt || ""))
+    );
+    return archiveCache;
+  }
+
+  function writeArchive(list) {
+    archiveCache = list;
+    const target = archivePath();
+    const tmp = target + ".tmp";
+    const body = list.map((item) => JSON.stringify({ ...item, archived: true, archivedAt: item.archivedAt || nowIso() })).join("\n") + (list.length ? "\n" : "");
+    fs.writeFileSync(tmp, body);
+    fs.renameSync(tmp, target);
+  }
+
+  function archiveOverflow(list) {
+    if (list.length <= MAX_MISSIONS) return list;
+    const active = [];
+    const finished = [];
+    for (const item of list) {
+      if (ACTIVE_MISSION.has(item.status)) active.push(item);
+      else finished.push(item);
+    }
+    const keepFinishedCount = Math.max(0, MAX_MISSIONS - active.length);
+    const keepFinished = finished.slice(0, keepFinishedCount);
+    const overflow = finished.slice(keepFinishedCount);
+    const keepSet = new Set([...active, ...keepFinished]);
+    const kept = list.filter((item) => keepSet.has(item));
+    if (overflow.length) {
+      const existing = loadArchive();
+      const map = new Map(existing.map((x) => [x.id, x]));
+      const now = nowIso();
+      for (const item of overflow) {
+        map.set(item.id, { ...item, archived: true, archivedAt: item.archivedAt || now });
+      }
+      const nextArchive = [...map.values()].sort((a, b) =>
+        String(b.archivedAt || b.finishedAt || b.createdAt || "").localeCompare(String(a.archivedAt || a.finishedAt || a.createdAt || ""))
+      );
+      writeArchive(nextArchive);
+    }
+    return kept;
+  }
+
+  function findRawWithSource(id) {
+    const hot = load().find((x) => x.id === id);
+    if (hot) return { mission: hot, archived: false };
+    const arch = loadArchive().find((x) => x.id === id);
+    if (arch) return { mission: arch, archived: true };
+    return null;
+  }
 
   function load() {
     if (missions) return missions;
     const raw = readJson(FILE, []);
-    missions = Array.isArray(raw) ? raw.slice(0, MAX_MISSIONS) : [];
+    const list = Array.isArray(raw) ? raw : [];
+    if (list.length > MAX_MISSIONS) {
+      missions = archiveOverflow(list);
+      writeJson(FILE, missions);
+    } else {
+      missions = list;
+    }
     return missions;
   }
 
   function save() {
     if (!missions) return;
-    if (missions.length > MAX_MISSIONS) missions = missions.slice(0, MAX_MISSIONS);
+    if (missions.length > MAX_MISSIONS) {
+      missions = archiveOverflow(missions);
+    }
     writeJson(FILE, missions);
   }
 
@@ -1955,6 +2039,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       reuseWorktreePath: w.worktreePath || null,
       reuseBranch: w.branch || null,
       targetNode: m.targetNode || "auto",
+      repoPath: m.repoPath || null,
+      baseBranch: m.baseRef || null,
+      projectId: (Array.isArray(m.projectIds) && m.projectIds[0]) || null,
+      missionId: m.id,
     });
     if (w.issueId && w.issueId !== created?.id) {
       w.issueIds = pushUnique(w.issueIds, w.issueId);
@@ -2572,6 +2660,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         assigneeAgentId: supAgent.id,
         wake: true,
         source: "mission_supervisor",
+        projectId: (Array.isArray(m.projectIds) && m.projectIds[0]) || null,
+        missionId: m.id,
       });
       m.supervisorRun.issueId = created?.id || null;
       m.supervisorRun.runId = created?.runId || null;
@@ -3131,31 +3221,53 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   // ---------- Public API ----------
-  function list() {
-    const all = load();
+  function archivedCount() {
+    return loadArchive().length;
+  }
+
+  function matchesQuery(m, q) {
+    if (!q) return true;
+    const hay = [m.id, m.title, m.goal, m.summary, m.repoPath, m.prUrl, m.domain].filter(Boolean).join(" ").toLowerCase();
+    return hay.includes(q);
+  }
+
+  function list(opts = {}) {
+    const includeArchived = Boolean(opts?.includeArchived);
+    const archivedOnly = Boolean(opts?.archivedOnly);
+    const q = String(opts?.q || "").trim().toLowerCase();
+    const hot = archivedOnly ? [] : load();
+    const arch = (archivedOnly || includeArchived) ? loadArchive() : [];
     const ids = [];
-    for (const m of all) for (const w of m.workers || []) if (w.runId) ids.push(w.runId);
+    for (const m of hot) for (const w of m.workers || []) if (w.runId) ids.push(w.runId);
     const previews = liveRunPreviews(ids);
-    return all.map((m) => present(m, previews));
+    const hotOut = hot.filter((m) => matchesQuery(m, q)).map((m) => ({ ...present(m, previews), archived: false }));
+    const archOut = arch.filter((m) => matchesQuery(m, q)).map((m) => ({ ...present(m), archived: true, archivedAt: m.archivedAt || null }));
+    return archivedOnly ? archOut : (includeArchived ? [...hotOut, ...archOut] : hotOut);
   }
 
   function get(id) {
-    const m = load().find((x) => x.id === id);
-    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
-    return present(m);
+    const hit = findRawWithSource(id);
+    if (!hit) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    const view = present(hit.mission);
+    if (hit.archived) {
+      view.archived = true;
+      view.archivedAt = hit.mission.archivedAt || null;
+    }
+    return view;
   }
 
 
   // Follow-up inputs: parent artifacts are passed BY REFERENCE (id, title, type, size, summary).
   // Only a tiny excerpt (<=1k chars) of the parent report is inlined; agents fetch full content on demand.
   function buildMissionInputs(m, payload, all) {
-    const parent = all.find((x) => x.id === m.parentMissionId);
+    const parentHit = findRawWithSource(m.parentMissionId);
+    const parent = parentHit?.mission || all.find((x) => x.id === m.parentMissionId);
     if (!parent) {
       if (m.followUp) { const e = new Error("parent mission not found"); e.status = 400; throw e; }
       return null;
     }
     if (!m.followUp) return null;
-    const engineRef = { get: (id) => { const x = all.find((y) => y.id === id); if (!x) { const e = new Error("mission not found"); e.status = 404; throw e; } return present(x); } };
+    const engineRef = { get: (id) => { const h = findRawWithSource(id); if (!h) { const e = new Error("mission not found"); e.status = 404; throw e; } return present(h.mission); } };
     const available = missionArtifacts(engineRef, parent.id);
     let ids;
     if (Array.isArray(payload.inputArtifactIds)) ids = payload.inputArtifactIds.map((x) => String(x).slice(0, 120));
@@ -3236,8 +3348,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const topologyId = payload.topologyId ? String(payload.topologyId).slice(0, 80) : null;
     const projectIds = Array.isArray(payload.projectIds) ? [...new Set(payload.projectIds.filter(Boolean).map((x) => String(x).slice(0, 80)))] : [];
     let projectScopeId = payload.projectScopeId ? String(payload.projectScopeId).slice(0, 80) : null;
-    if (!projectScopeId && projectIds.length && projectsRef) {
-      try { projectScopeId = projectsRef.get(projectIds[0])?.memoryScopeId || null; } catch {}
+    let defaultProjectRepo = null;
+    if (projectIds.length && projectsRef) {
+      try {
+        const proj = projectsRef.get(projectIds[0]);
+        if (!projectScopeId) projectScopeId = proj?.memoryScopeId || null;
+        if (Array.isArray(proj?.repos) && proj.repos.length) {
+          defaultProjectRepo = proj.repos.find((r) => r.isDefault) || proj.repos[0] || null;
+        }
+      } catch {}
     }
     if (topologyId && topologies) {
       try { topologies.get(topologyId); }
@@ -3279,7 +3398,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       fileLockConflicts: [],
       resumedCount: 0,
       resumedAt: null,
-      baseRef: payload.baseRef ? String(payload.baseRef).trim().slice(0, 120) : null,
+      baseRef: payload.baseRef ? String(payload.baseRef).trim().slice(0, 120) : (defaultProjectRepo?.baseBranch ? String(defaultProjectRepo.baseBranch).trim().slice(0, 120) : null),
       createdAt: nowIso(),
       startedAt: nowIso(),
       finishedAt: null,
@@ -3295,7 +3414,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       domain: payload.domain ? String(payload.domain).trim().slice(0, 60) : null,
       childMissionIds: [],
       requireIntegrationGate: payload.requireIntegrationGate !== false,
-      repoPath: payload.repoPath ? String(payload.repoPath).trim().slice(0, 500) : null,
+      repoPath: payload.repoPath ? String(payload.repoPath).trim().slice(0, 500) : (defaultProjectRepo?.path ? String(defaultProjectRepo.path).trim().slice(0, 500) : null),
       targetNode: normalizeTargetNode(payload.targetNode),
       buildCmd: payload.buildCmd ? String(payload.buildCmd).trim().slice(0, 300) : null,
       integrationGate: emptyIntegrationGate(payload.baseRef || "HEAD"),
@@ -3323,10 +3442,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       try { m.inputs = buildMissionInputs(m, payload, all); } catch (e) { if (m.followUp) throw e; }
     }
     if (m.parentMissionId) {
-      const parent = all.find((x) => x.id === m.parentMissionId);
+      const parentHit = findRawWithSource(m.parentMissionId);
+      const parent = parentHit?.mission || all.find((x) => x.id === m.parentMissionId);
       if (parent) {
         parent.childMissionIds = Array.isArray(parent.childMissionIds) ? parent.childMissionIds : [];
-        if (!parent.childMissionIds.includes(m.id)) parent.childMissionIds.push(m.id);
+        if (!parent.childMissionIds.includes(m.id)) {
+          parent.childMissionIds.push(m.id);
+          if (parentHit?.archived) writeArchive(loadArchive());
+        }
       }
     }
     all.unshift(m);
@@ -3671,16 +3794,23 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function remove(id) {
     const all = load();
     const m = all.find((x) => x.id === id);
-    if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
-    if (m.status === "running" || m.status === "waiting_human") {
-      const e = new Error("cannot delete an active mission; stop it first");
-      e.status = 409;
-      throw e;
+    if (m) {
+      if (m.status === "running" || m.status === "waiting_human") {
+        const e = new Error("cannot delete an active mission; stop it first");
+        e.status = 409;
+        throw e;
+      }
+      missions = all.filter((x) => x.id !== id);
+      save();
+      try { memory.sendAll?.({ type: "mission_deleted", id }); } catch {}
+      return { id };
     }
-    missions = all.filter((x) => x.id !== id);
-    save();
+    const arch = loadArchive();
+    const am = arch.find((x) => x.id === id);
+    if (!am) { const e = new Error("mission not found"); e.status = 404; throw e; }
+    writeArchive(arch.filter((x) => x.id !== id));
     try { memory.sendAll?.({ type: "mission_deleted", id }); } catch {}
-    return { id };
+    return { id, archived: true };
   }
 
   function clearFinished() {
@@ -3764,6 +3894,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     boot,
     setProjects,
     list,
+    archivedCount,
     get,
     create,
     approve,
