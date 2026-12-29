@@ -749,7 +749,23 @@ function completeResultFromOutput(text) {
   return null;
 }
 
+const SUMMARY_FIELDS = [
+  "id", "title", "goal", "status", "adapterMode", "supervisorAgentId", "supervisorAgentName",
+  "budgetCapUsd", "maxTokens", "supervisorMode", "supervisorModeActive", "maxCycles", "maxWorkers",
+  "requireHumanApproval", "autonomyPolicy", "topologyId", "topologyName", "supervisorNodeId",
+  "projectScopeId", "projectIds", "projects", "cycle", "costUsd", "tokens", "cachedTokens", "totalTokens",
+  "prUrl", "baseRef", "createdAt", "startedAt", "finishedAt", "elapsedSec", "error", "summary",
+  "result", "resultSource", "resultExcerpt", "escalation", "supervisorBusy", "parentMissionId",
+  "pipelineRunId", "pipelineStepId", "followUp", "parentMission", "domain", "childMissionIds",
+  "childMissions", "repoPath", "targetNode", "archived", "archivedAt",
+];
+
+// The engine registers its in-memory view here so parent/child lookups do not
+// re-read and re-parse every mission row from SQLite on each decorated mission.
+let allMissionsProvider = null;
+
 function allMissionsOnDisk() {
+  if (allMissionsProvider) return allMissionsProvider();
   openDatabase();
   const raw = readJson(FILE, []);
   const hot = Array.isArray(raw) ? raw : [];
@@ -845,6 +861,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function setProjects(p) { projectsRef = p; }
   let missions = null;
   let archiveCache = null;
+  allMissionsProvider = () => load().concat(loadArchive());
   let timer = null;
   const missionTickGuard = createMissionTickGuard();
 
@@ -3204,6 +3221,63 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return archivedOnly ? archOut : [...hotOut, ...archOut];
   }
 
+  // Lightweight list projection: what list rows, project rows, the command
+  // palette, analytics and clone/follow-up forms read. No blackboard, worker
+  // outputs or log tails, decisions, mailbox, supervisor output or metrics.
+  function summarize(view) {
+    const workers = (view.workers || []).map((w) => ({
+      id: w.id,
+      runId: w.runId || null,
+      status: w.status,
+      role: w.role,
+      agentName: w.agentName,
+      topologyNodeId: w.topologyNodeId || null,
+      branch: w.branch || null,
+      prUrl: w.prUrl || null,
+      startedAt: w.startedAt || null,
+      finishedAt: w.finishedAt || null,
+    }));
+    const out = {};
+    for (const k of SUMMARY_FIELDS) if (view[k] !== undefined) out[k] = view[k];
+    out.workers = workers;
+    out.workerCount = workers.length;
+    out.summaryView = true;
+    return out;
+  }
+
+  function presentSummary(m) {
+    const view = decorateMission(m);
+    const topo = lookupTopology(m.topologyId);
+    view.topologyName = topo?.name || null;
+    if (projectsRef) {
+      const inferred = projectsRef.inferProjectIdsForMission(m);
+      if (inferred.length) view.projectIds = inferred;
+      const projMap = new Map(projectsRef.list().map((p) => [p.id, p]));
+      view.projects = (view.projectIds || []).map((pid) => {
+        const p = projMap.get(pid);
+        return p ? { id: p.id, name: p.name, color: p.color } : { id: pid, name: pid, color: "#ff5500" };
+      });
+    } else {
+      view.projects = [];
+    }
+    return summarize(view);
+  }
+
+  function listSummary(opts = {}) {
+    const archivedOnly = Boolean(opts?.archivedOnly);
+    const q = String(opts?.q || "").trim().toLowerCase();
+    const hot = archivedOnly ? [] : load();
+    const arch = loadArchive();
+    const hotOut = hot.filter((m) => matchesQuery(m, q)).map((m) => presentSummary(m));
+    const archOut = arch.filter((m) => matchesQuery(m, q)).map((m) => presentSummary(m));
+    return archivedOnly ? archOut : [...hotOut, ...archOut];
+  }
+
+  // Summary of an already presented (full) mission, e.g. for WS broadcasts.
+  function toSummary(view) {
+    return view ? summarize(view) : view;
+  }
+
   function get(id) {
     const hit = findRawWithSource(id);
     if (!hit) { const e = new Error("mission not found"); e.status = 404; throw e; }
@@ -3918,6 +3992,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     boot,
     setProjects,
     list,
+    listSummary,
+    toSummary,
     archivedCount,
     get,
     create,

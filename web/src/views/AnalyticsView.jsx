@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowRight, ChartColumn } from "lucide-react";
 import { api, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { MISSIONS_LIST_PATH } from "../api.js";
+import { isWsLive, onWsMessage } from "../wsBus.js";
 import { Button, Input } from "../ui/index.js";
 import TimelineView from "./TimelineView.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
@@ -359,7 +360,17 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
       setProjectsList(p.projects || []);
     }).catch((e) => setBreakdownErr(e.message || "Could not load missions"));
   }, []);
-  useEffect(() => { loadBreakdown(); const t = setInterval(loadBreakdown, 30000); return () => clearInterval(t); }, [loadBreakdown]);
+  useEffect(() => { loadBreakdown(); const t = setInterval(() => { if (!isWsLive()) loadBreakdown(); }, 30000); return () => clearInterval(t); }, [loadBreakdown]);
+  // Mission changes arrive over the shared socket; reload the breakdown coalesced.
+  useEffect(() => {
+    let timer = null;
+    const off = onWsMessage((m) => {
+      if (!["mission", "mission_deleted", "missions_cleared", "ws_open"].includes(m?.type)) return;
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; loadBreakdown(); }, 1000);
+    });
+    return () => { off(); if (timer) clearTimeout(timer); };
+  }, [loadBreakdown]);
   const breakdown = useMemo(() => buildMissionBreakdown(state.runs || [], missionsList, projectsList), [state.runs, missionsList, projectsList]);
   const series = mode === "hourly" ? analytics.hourly || [] : analytics.daily || [];
   // Until the user picks, plot tokens when there is token volume but no recorded cost.
