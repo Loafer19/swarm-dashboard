@@ -21,6 +21,8 @@ import {
 import {
   SUPERVISOR_API_KEY, SUPERVISOR_API_BASE, SUPERVISOR_MODEL, supervisorApiConfigured,
 } from "../config.js";
+import { createMissionTickGuard } from "../runtime/mission-tick.js";
+import { decideWatchdogAction, noteAdapterStuck } from "../runtime/stuck-watchdog.js";
 
 const FILE = "missions.json";
 const ARCHIVE_FILE = "missions-archive.jsonl";
@@ -842,6 +844,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   let missions = null;
   let archiveCache = null;
   let timer = null;
+  const missionTickGuard = createMissionTickGuard();
 
   function archivePath() {
     return path.join(dataDir(), ARCHIVE_FILE);
@@ -2957,7 +2960,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       }
 
       if (r.stuck && w.status !== "stuck") {
-        w.status = "stuck";
+        noteAdapterStuck(w);
         w.stuckCount = (w.stuckCount || 0) + 1;
         m._needsDecision = true;
         changed = true;
@@ -3105,18 +3108,21 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // Heartbeat stuck-worker watchdog:
   // Strikes 1-2: auto-nudge/steer the worker and wake Supervisor.
   // After 2 failed stuck recoveries: kill the stuck run and respawn into a fresh clean worktree (bounded).
+  // Workers already marked stuck stay on this path; they are not skipped.
   async function applyStuckWatchdog(m) {
     const timeoutMs = Math.max(5, Number(m.stuckTimeoutSec) || DEFAULT_STUCK_TIMEOUT_SEC) * 1000;
     let flagged = false;
     for (const w of m.workers || []) {
-      if (!ACTIVE_WORKER.has(w.status)) continue;
       if (m.adapterMode === "demo" && w._willStall) continue;
-      const last = new Date(w.lastActivityAt || w.startedAt || Date.now()).getTime();
-      const timedOut = Date.now() - last >= timeoutMs;
-      const errorLoop = (w._errorRepeatCount || 0) >= 3;
-      if (!timedOut && !errorLoop) continue;
+      const decision = decideWatchdogAction(w, {
+        now: Date.now(),
+        timeoutMs,
+        maxNudges: MAX_WATCHDOG_NUDGES,
+        maxRespawns: MAX_WORKER_RESPAWNS,
+      });
+      if (decision.action === "skip" || decision.action === "wait") continue;
 
-      const reason = errorLoop
+      const reason = decision.errorLoop
         ? "Repeated error loop (" + String(w._lastErrorSig || "error").slice(0, 100) + ")"
         : "No heartbeat for " + heartbeatAgeSec(w) + "s (limit " + Math.round(timeoutMs / 1000) + "s)";
 
@@ -3124,7 +3130,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       w.lastWatchdogAt = nowIso();
       w._errorRepeatCount = 0;
 
-      if ((w.nudgeCount || 0) < MAX_WATCHDOG_NUDGES) {
+      if (decision.action === "nudge") {
         w.nudgeCount = (w.nudgeCount || 0) + 1;
         w.status = "stuck";
         w._stuckByWatchdog = true;
@@ -3142,7 +3148,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           Promise.resolve(memory.telegram.onMissionWatchdog(present(m), { kind: "nudge", worker: w, reason })).catch(() => {});
         }
         flagged = true;
-      } else if ((w.respawnCount || 0) < MAX_WORKER_RESPAWNS) {
+      } else if (decision.action === "respawn") {
         await respawnStuckWorker(m, w, reason);
         m._needsDecision = true;
         flagged = true;
@@ -3211,15 +3217,18 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   async function tick() {
-    const list = load();
-    let anyRunning = false;
-    for (const m of list) {
-      if (m.status !== "running") continue;
-      anyRunning = true;
-      if (m.adapterMode === "demo") await tickDemoMission(m);
-      else await observeLiveMission(m);
-    }
-    if (!anyRunning) stopTimerIfIdle();
+    // Interval and the 25ms kick share one guard. A tick already in flight is skipped.
+    return missionTickGuard.run(async () => {
+      const list = load();
+      let anyRunning = false;
+      for (const m of list) {
+        if (m.status !== "running") continue;
+        anyRunning = true;
+        if (m.adapterMode === "demo") await tickDemoMission(m);
+        else await observeLiveMission(m);
+      }
+      if (!anyRunning) stopTimerIfIdle();
+    });
   }
 
   // ---------- Public API ----------

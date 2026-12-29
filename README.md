@@ -128,7 +128,8 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 | `SWARM_PUBLIC_URL` | Public origin used in the webhook hint & deep links | — |
 | `TELEGRAM_BOT_TOKEN` | Bot token from BotFather | — |
 | `TELEGRAM_CHAT_ID` | Chat that may command the bridge | — |
-| `TELEGRAM_WEBHOOK_SECRET` | Expected `X-Telegram-Bot-Api-Secret-Token` | — |
+| `TELEGRAM_WEBHOOK_SECRET` | Required for the webhook. Requests fail closed when it is missing or `X-Telegram-Bot-Api-Secret-Token` does not match. Polling does not use it | — |
+| `SWARM_HEALTHCHECK_ALLOW_PRIVATE` | Set to `1` to let environment health-checks call private, link-local, and metadata addresses. Default is to refuse them | off |
 | `TELEGRAM_POLLING` | Set to `1` to long-poll instead of a webhook | off |
 | `SWARM_FORCE_DEMO` | `1` ignores `DATABASE_URL` (the `--demo` flag) | — |
 | `POLL_MS` | State poll interval | `1500` |
@@ -140,7 +141,7 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 2. Send the bot a message, then read `https://api.telegram.org/bot<token>/getUpdates` once to find your `chat.id`. You can also paste both into the gear menu → Settings. The token is stored on the server and only a mask is sent back to the browser.
-3. **Webhook** (a host Telegram can reach): set the webhook to `https://<SWARM_PUBLIC_URL>/api/telegram/webhook` and the same secret you put in `TELEGRAM_WEBHOOK_SECRET`. The dashboard checks `X-Telegram-Bot-Api-Secret-Token` and ignores every other chat.
+3. **Webhook** (a host Telegram can reach): set `TELEGRAM_WEBHOOK_SECRET` to a long random value, then point the webhook at `https://<SWARM_PUBLIC_URL>/api/telegram/webhook` with that same secret. The dashboard rejects the update when the secret is unset or `X-Telegram-Bot-Api-Secret-Token` does not match, and it ignores every other chat. Polling does not use this secret.
 4. **Polling** (a laptop): `TELEGRAM_POLLING=1`. No public URL required. Do not run polling and a webhook against the same bot.
 
 Alerts are deduped in `SWARM_DATA_DIR` so a stuck task is announced once, not on every poll. Rich HTML cards include inline Wake / Stop / Retry / Approve / Reject / Refresh buttons, live playbook and mission progress updates, and an optional evening digest. Replying directly to a task or mission message steers the worker or nudges the Supervisor.
