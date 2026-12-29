@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { sanitizeAgentEnvMap } from "./agent-env.js";
+import { healthChecksAllowPrivate, probeHealthUrl } from "../runtime/health-url.js";
 
 const FILE = "projects.json";
 const HEALTH_TTL_MS = 60_000;
@@ -523,18 +524,16 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     }
     const started = Date.now();
     try {
-      const res = await fetch(url, {
-        method: "GET",
-        redirect: "follow",
-        signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
-        headers: { "user-agent": "swarm-dashboard-health/1" },
+      const probed = await probeHealthUrl(url, {
+        allowPrivate: healthChecksAllowPrivate(),
+        timeoutMs: HEALTH_TIMEOUT_MS,
       });
       const result = {
-        status: res.ok ? "ok" : "down",
-        httpStatus: res.status,
+        status: probed.ok ? "ok" : "down",
+        httpStatus: probed.status || null,
         latencyMs: Date.now() - started,
         checkedAt: nowIso(),
-        error: res.ok ? null : ("HTTP " + res.status),
+        error: probed.ok ? null : (probed.error || "unreachable"),
       };
       healthCache.set(url, { at: Date.now(), result });
       return { ...result, cached: false };

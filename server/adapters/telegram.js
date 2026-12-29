@@ -1,6 +1,7 @@
 // Two-way Telegram bridge. Optional: the dashboard works with no token configured.
 import { readJson, writeJson } from "../store/data-dir.js";
 import { createProjectsPanel } from "./telegram-panel.js";
+import { webhookAuthError } from "../runtime/telegram-webhook.js";
 
 const CONFIG_FILE = "telegram.json";
 const SENT_FILE = "telegram-sent.json";
@@ -2100,14 +2101,8 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
       e.status = 503;
       throw e;
     }
-    if (cfg.secret) {
-      const header = req.headers["x-telegram-bot-api-secret-token"] || "";
-      if (!timingSafe(header, cfg.secret)) {
-        const e = new Error("bad webhook secret");
-        e.status = 401;
-        throw e;
-      }
-    }
+    const authError = webhookAuthError(cfg.secret, req.headers?.["x-telegram-bot-api-secret-token"] || "");
+    if (authError) throw authError;
     await handleUpdate(req.body || {});
     return { ok: true };
   }
@@ -2193,13 +2188,4 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function timingSafe(a, b) {
-  const A = Buffer.from(String(a));
-  const B = Buffer.from(String(b));
-  if (A.length !== B.length) return false;
-  let diff = 0;
-  for (let i = 0; i < A.length; i++) diff |= A[i] ^ B[i];
-  return diff === 0;
 }
