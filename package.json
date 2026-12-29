@@ -19,7 +19,8 @@
   "scripts": {
     "build": "npm --prefix web run build",
     "start": "node server/index.js",
-    "prepare": "node bin/prepare.js"
+    "prepare": "node bin/prepare.js",
+    "test": "node scripts/smoke/json-store.mjs && node scripts/smoke/missions-archive.mjs && node scripts/smoke/sqlite-import.mjs && node scripts/smoke/sqlite-crud.mjs && node scripts/smoke/tick-watchdog.mjs"
   },
   "keywords": [],
   "author": "",

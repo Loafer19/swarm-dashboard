@@ -1,11 +1,20 @@
 // Writable directory for budgets, telegram config, missions, and other JSON state.
 // SWARM_DATA_DIR, when set, is the only directory used. A missing file may fall
 // back to the caller's default; a corrupt or unreadable file must not.
+// openDatabase() installs a sqlite backend. After that, readJson and writeJson
+// persist through server/store/db.js and leave the JSON files untouched.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 let cached = null;
+let jsonBackend = null;
+
+// Installed by server/store/db.js once the database is open. Null keeps the
+// atomic file path used by the JSON durability smoke and by rollback snapshots.
+export function setJsonBackend(backend) {
+  jsonBackend = backend || null;
+}
 
 function writable(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -138,6 +147,7 @@ function readExistingValid(target) {
 }
 
 export function readJson(name, fallback) {
+  if (jsonBackend) return jsonBackend.read(name, fallback);
   const target = path.join(dataDir(), name);
   let buf;
   try {
@@ -154,6 +164,7 @@ export function readJson(name, fallback) {
 }
 
 export function writeJson(name, value) {
+  if (jsonBackend) return jsonBackend.write(name, value);
   const target = path.join(dataDir(), name);
   const body = JSON.stringify(value, null, 2);
   if (typeof body !== "string") {

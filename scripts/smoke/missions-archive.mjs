@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Smoke: missions-archive.jsonl follows the writeJson fail-loud rule.
-// A corrupt or unreadable archive is left byte-for-byte in place and the save throws.
-// A readable archive is replaced with temp + fsync + rename, and the previous bytes stay in .bak.
+// Smoke: mission import keeps JSON backups, refuses corrupt or unreadable archives,
+// and does not evict missions past the old MAX_MISSIONS=60 cap.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const self = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(self), "../..");
 const missionsUrl = pathToFileURL(path.join(root, "server/store/missions.js")).href;
-const HOT_COUNT = 61; // MAX_MISSIONS is 60; one finished mission overflows into the archive.
+const HOT_COUNT = 61; // The old cap was 60. Every mission must remain addressable.
 
 if (process.argv[2] === "child") {
   await runChild(process.argv[3]);
@@ -117,25 +116,22 @@ function assertNoTmp(dir) {
   assert.deepEqual(leftovers, []);
 }
 
-function archiveLines(file) {
-  return fs.readFileSync(file, "utf8").split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
-}
-
 async function createFresh(createMissions) {
   const dir = process.env.SWARM_DATA_DIR;
   const archive = path.join(dir, "missions-archive.jsonl");
-  seedHot(dir);
-  engine(createMissions).boot();
-  const lines = archiveLines(archive);
-  assert.equal(lines.length, 1);
-  assert.equal(lines[0].id, "msn_hot_060");
-  assert.equal(lines[0].archived, true);
+  const before = seedHot(dir);
+  const eng = engine(createMissions);
+  eng.boot();
+  assert.equal(fs.existsSync(archive), false);
   assert.equal(fs.existsSync(archive + ".bak"), false);
-  const hot = JSON.parse(fs.readFileSync(path.join(dir, "missions.json"), "utf8"));
-  assert.equal(hot.length, 60);
-  assert.equal(hot.some((item) => item.id === "msn_hot_060"), false);
+  assert.deepEqual(fs.readFileSync(path.join(dir, "missions.json")), before);
+  const listed = eng.list();
+  assert.equal(listed.length, HOT_COUNT);
+  assert.equal(listed.every((item) => item.archived === false), true);
+  assert.equal(eng.archivedCount(), 0);
+  assert.equal(fs.existsSync(path.join(dir, "swarm.sqlite")), true);
   assertNoTmp(dir);
-  console.log("  [ok] missing archive is created; readable overflow is saved");
+  console.log("  [ok] no mission cap; JSON backup is left untouched");
 }
 
 async function readable(createMissions) {
@@ -143,14 +139,21 @@ async function readable(createMissions) {
   const archive = path.join(dir, "missions-archive.jsonl");
   const original = Buffer.from('{"id":"msn_old","status":"done","archived":true,"archivedAt":"2019-05-01T00:00:00.000Z"}\n');
   fs.writeFileSync(archive, original);
-  seedHot(dir);
-  engine(createMissions).boot();
-  assert.deepEqual(fs.readFileSync(archive + ".bak"), original);
-  const lines = archiveLines(archive);
-  const ids = lines.map((item) => item.id).sort();
-  assert.deepEqual(ids, ["msn_hot_060", "msn_old"]);
+  const before = seedHot(dir);
+  const eng = engine(createMissions);
+  eng.boot();
+  assert.equal(fs.existsSync(archive + ".bak"), false);
+  assert.deepEqual(fs.readFileSync(archive), original);
+  assert.deepEqual(fs.readFileSync(path.join(dir, "missions.json")), before);
+  const listed = eng.list();
+  assert.equal(listed.length, HOT_COUNT + 1);
+  assert.equal(listed.find((item) => item.id === "msn_old").archived, true);
+  assert.equal(eng.archivedCount(), 1);
+  const only = eng.list({ archivedOnly: true });
+  assert.equal(only.length, 1);
+  assert.equal(only[0].id, "msn_old");
   assertNoTmp(dir);
-  console.log("  [ok] readable archive rewritten with .bak of the previous bytes");
+  console.log("  [ok] archive JSONL is imported once and left byte-for-byte");
 }
 
 async function corrupt(createMissions) {

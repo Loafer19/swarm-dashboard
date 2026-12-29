@@ -1,5 +1,5 @@
 // Layered memory scopes (Memory v1): global, project, domain, and role handbooks.
-// Persisted in SWARM_DATA_DIR/memory-scopes.json with append-only event log in memory-events.jsonl.
+// Persisted through server/store/db.js (memory_scopes and memory_items) with events in the events table.
 // Hidden entry metadata is preserved losslessly and NOT injected into agent prompts by default.
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";

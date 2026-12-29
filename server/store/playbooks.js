@@ -2,7 +2,7 @@
 // Linear playbooks (steps without dependsOn) stay sequential. Steps with dependsOn run
 // in parallel when their dependencies have all succeeded, and fan-out planners can
 // spawn dynamic workers that a downstream join waits for.
-// Persisted in the data dir (/data on the Dokploy volume) as playbooks.json and playbook-runs.json.
+// Persisted through server/store/db.js as playbooks and pipeline_runs. JSON files stay as the import backup.
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { pool, pc, uuid, q, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/paperclip.js";

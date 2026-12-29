@@ -1,7 +1,8 @@
 // Projects store: top-level containers linking repos, memory scopes, default topologies, environments, and missions.
-// Persisted in SWARM_DATA_DIR/projects.json. Seeded idempotently on first run from existing memory scopes and missions.
+// Persisted through server/store/db.js. Seeded once when no projects document has been stored yet.
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
+import { openDatabase, readMissionArchive } from "./db.js";
 import { sanitizeAgentEnvMap } from "./agent-env.js";
 import { healthChecksAllowPrivate, probeHealthUrl } from "../runtime/health-url.js";
 
@@ -157,9 +158,13 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
   function seedInitial() {
     seeding = true;
     try {
+    openDatabase();
     const scopes = memoryScopes?.list?.() || [];
     const rawMissions = readJson("missions.json", []);
-    const missionList = Array.isArray(rawMissions) ? rawMissions : [];
+    const missionList = [
+      ...(Array.isArray(rawMissions) ? rawMissions : []),
+      ...readMissionArchive(),
+    ];
     const now = nowIso();
     const out = [];
     const claimedPaths = new Set();

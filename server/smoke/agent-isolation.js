@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Smoke test for PR feat/agent-isolation:
 // 1. Env allowlist (hub secrets absent in spawned agent child process, allowlist + project.agentEnv + SWARM_AGENT_ENV_ALLOW present)
-// 2. Mission archive (overflow past MAX_MISSIONS=60 moves to missions-archive.jsonl, GET by id + archived filter + follow-up lineage work)
+// 2. Mission archive flag (archived rows stay in sqlite, GET by id + archived filter + follow-up lineage work)
 // 3. Repo binding per mission (two concurrent runs on different repos with the SAME agent use their own repos/worktrees)
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -90,15 +90,18 @@ function initGitRepo(dir, markerFile) {
 initGitRepo(repoAlpha, "ALPHA.txt");
 initGitRepo(repoBeta, "BETA.txt");
 
-// Seed 65 finished missions to test archiving overflow past MAX_MISSIONS=60
+// Seed 65 finished missions. The last five are archived. None are evicted.
 const seededMissions = [];
 for (let i = 1; i <= 65; i++) {
   const id = "msn_seed_" + String(i).padStart(3, "0");
+  const archived = i > 60;
   seededMissions.push({
     id,
     title: "Seeded Mission #" + i,
     goal: "Goal for seeded mission " + i,
     status: "done",
+    archived,
+    archivedAt: archived ? new Date(Date.now() - i * 60000).toISOString() : undefined,
     adapterMode: "local",
     createdAt: new Date(Date.now() - i * 60000).toISOString(),
     startedAt: new Date(Date.now() - i * 60000).toISOString(),
@@ -196,8 +199,9 @@ try {
 
   // --- Archive checks ---
   const listHot = await api("/api/missions");
-  check("hot missions capped at 60", listHot.status === 200 && listHot.body.missions.length === 60);
+  check("list returns active and archived missions", listHot.status === 200 && listHot.body.missions.length === 65);
   check("archivedCount is 5", listHot.body.archivedCount === 5);
+  check("sixty missions stay active", listHot.body.missions.filter((m) => m.archived === false).length === 60);
 
   const listArch = await api("/api/missions?archived=only");
   check("archived=only returns 5 missions", listArch.status === 200 && listArch.body.missions.length === 5);
