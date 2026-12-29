@@ -1,6 +1,7 @@
 // Two-way Telegram bridge. Optional: the dashboard works with no token configured.
 import { readJson, writeJson } from "../store/data-dir.js";
 import { createProjectsPanel } from "./telegram-panel.js";
+import { ICONS, BOT_COMMANDS as UI_BOT_COMMANDS, buildReplyKeyboard, buildRemoveKeyboard, matchReplyKeyboardText, buildChatMenuButton, buildTriggerFireCard, buildHelpCard, footerRow, pagerRow as uiPagerRow, btn as uiBtn, urlBtn as uiUrlBtn, statusDot } from "./telegram-ui.js";
 import { webhookAuthError } from "../runtime/telegram-webhook.js";
 
 const CONFIG_FILE = "telegram.json";
@@ -258,7 +259,10 @@ export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, 
     if (subtitle) out.push(esc(String(subtitle).slice(0, 320)));
     if (meta.length) out.push(meta.join(" · "));
     if (bLines.length) out.push(bLines.join("\n"));
-    if (qText) out.push("<blockquote>" + esc(qText) + "</blockquote>");
+    if (qText) {
+      const exp = qText.length > 140 || (qText.match(/\n/g) || []).length >= 2;
+      out.push(exp ? "<blockquote expandable>" + esc(qText) + "</blockquote>" : "<blockquote>" + esc(qText) + "</blockquote>");
+    }
     if (cleanFooter) out.push(cleanFooter);
     return out.join("\n");
   };
@@ -435,7 +439,14 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
   async function registerCommands() {
     const cfg = effective();
     if (!cfg.token) return false;
-    await call("setMyCommands", { commands: BOT_COMMANDS }, { allowEmpty: true });
+    await call("setMyCommands", { commands: UI_BOT_COMMANDS }, { allowEmpty: true });
+    const menuButton = buildChatMenuButton(dashboardUrl());
+    await call("setChatMenuButton", { menu_button: menuButton }, { allowEmpty: true }).catch(() => {});
+    if (cfg.chatId) {
+      const cid = Number(cfg.chatId) || cfg.chatId;
+      await call("setMyCommands", { commands: UI_BOT_COMMANDS, scope: { type: "chat", chat_id: cid } }, { allowEmpty: true }).catch(() => {});
+      await call("setChatMenuButton", { chat_id: cid, menu_button: menuButton }, { allowEmpty: true }).catch(() => {});
+    }
     return true;
   }
 
@@ -447,7 +458,7 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
       chat_id: id,
       text: String(text).slice(0, 3900),
       parse_mode: "HTML",
-      disable_web_page_preview: true,
+      link_preview_options: { is_disabled: true },
       ...extra,
     });
     stats.lastSentAt = new Date().toISOString();
@@ -491,12 +502,12 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     return { reply_markup: { inline_keyboard: rows } };
   }
 
-  function btn(text, data) {
-    return { text, callback_data: String(data).slice(0, 64) };
+  function btn(text, data, style = null) {
+    return uiBtn(text, data, style);
   }
 
-  function urlBtn(text, url) {
-    return { text, url };
+  function urlBtn(text, url, style = null) {
+    return uiUrlBtn(text, url, style);
   }
 
   function dashboardUrl() {
@@ -513,8 +524,8 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     return qs ? base + "/?" + qs : base;
   }
 
-  function openBtn(params, label = "Open in Swarm ↗") {
-    return urlBtn(label, deepLink(params));
+  function openBtn(params, label = ICONS.open + " Open in Swarm ↗", style = null) {
+    return urlBtn(label, deepLink(params), style);
   }
 
   function short(s, n = 18) {
@@ -551,10 +562,11 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
           ],
           footer: kyivTime(),
           buttons: [
-            run.agentId
-              ? [btn("Wake", "ag:wake:" + run.agentId), btn("Stop", "ag:stop:" + run.agentId), btn("Retry", "ag:retry:" + run.agentId), btn("Inspect", "see:" + run.agentId)]
-              : [btn("Stop", "stop:" + run.id), btn("Retry", "retry:" + run.id), btn("Inspect", "see:" + run.id)],
-            [openBtn(link)],
+            ...(run.agentId
+              ? [[btn(ICONS.wake + " Wake", "ag:wake:" + run.agentId, "primary"), btn(ICONS.retry + " Retry", "ag:retry:" + run.agentId)],
+                 [btn(ICONS.stop + " Stop", "ag:stop:" + run.agentId, "danger"), btn(ICONS.inspect + " Inspect", "see:" + run.agentId)]]
+              : [[btn(ICONS.retry + " Retry", "retry:" + run.id, "primary"), btn(ICONS.stop + " Stop", "stop:" + run.id, "danger")]]),
+            [openBtn(link), btn(ICONS.home + " Home", "cp:menu")],
           ],
         });
         items.push({
@@ -582,10 +594,11 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
           quote: run.error || "Run failed",
           footer: kyivTime(),
           buttons: [
-            run.agentId
-              ? [btn("Wake", "ag:wake:" + run.agentId), btn("Stop", "ag:stop:" + run.agentId), btn("Retry", "ag:retry:" + run.agentId), btn("Inspect", "see:" + run.agentId)]
-              : [btn("Retry", "retry:" + run.id)],
-            [openBtn(link)],
+            ...(run.agentId
+              ? [[btn(ICONS.retry + " Retry", "ag:retry:" + run.agentId, "primary"), btn(ICONS.stop + " Stop", "ag:stop:" + run.agentId, "danger")],
+                 [btn(ICONS.wake + " Wake", "ag:wake:" + run.agentId), btn(ICONS.inspect + " Inspect", "see:" + run.agentId)]]
+              : [[btn(ICONS.retry + " Retry", "retry:" + run.id, "primary")]]),
+            [openBtn(link), btn(ICONS.home + " Home", "cp:menu")],
           ],
         });
         items.push({
@@ -618,8 +631,8 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
           ],
           footer: kyivTime(),
           buttons: [
-            [btn("Inspect", "see:" + agent.id), btn("Agents", "nav:agents")],
-            [openBtn({ agent: agent.id })],
+            [btn(ICONS.inspect + " Inspect", "see:" + agent.id), btn(ICONS.agents + " Agents", "nav:agents")],
+            [openBtn({ agent: agent.id }), btn(ICONS.home + " Home", "cp:menu")],
           ],
         });
         items.push({
@@ -895,24 +908,26 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
       await flushLiveProgress(run).catch(() => {});
     }
     if (!cfg.alerts.gates || isMuted(cfg)) return;
+    const gateKeyVal = s && (s.id || s.stepId) ? run.id + ":" + (s.id || s.stepId) : run.id;
     const card = renderCard({
-      icon: "🟡",
-      title: "PLAYBOOK GATE · " + run.playbookName,
+      icon: ICONS.gate,
+      title: "Playbook Gate · " + run.playbookName,
       id: run.id?.slice(-6),
       subtitle: short(run.task, 240),
       elapsedMs: (run.elapsedSec || 0) * 1000,
       lines: [
-        "Step " + (idx + 1) + "/" + (run.steps?.length || 0) + " · <b>" + esc(s?.label || "Step") + "</b> is waiting for your approval"
-          + (s?.gateReason === "push" ? " (approve before push)" : ""),
-        ...(s?.gateContext?.reportLinks?.[0]?.summary ? ["Report: " + esc(short(s.gateContext.reportLinks[0].summary, 240))] : []),
-        "Spent <b>" + fmtUsd(run.costUsd) + "</b>" + (run.budgetCapUsd ? " / " + fmtUsd(run.budgetCapUsd) : "") + " · " + fmtTokens(run.tokens) + " tok",
+        ICONS.waiting + " Step " + (idx + 1) + "/" + (run.steps?.length || 0) + " · <b>" + esc(s?.label || "Step") + "</b> waiting for approval"
+          + (s?.gateReason === "push" ? " (before push)" : ""),
+        ICONS.spend + " <b>" + fmtUsd(run.costUsd) + "</b>" + (run.budgetCapUsd ? " / " + fmtUsd(run.budgetCapUsd) : "") + " · " + fmtTokens(run.tokens) + " tok",
       ],
-      footer: kyivTime(),
+      quote: s?.gateContext?.reportLinks?.[0]?.summary ? "Report: " + s.gateContext.reportLinks[0].summary : "",
+      footer: "Updated " + kyivTime(),
       buttons: [
-        [btn("Approve", "pb:approve:" + (s && (s.id || s.stepId) ? run.id + ":" + (s.id || s.stepId) : run.id)), btn("Reject", "pb:reject:" + (s && (s.id || s.stepId) ? run.id + ":" + (s.id || s.stepId) : run.id)), btn("Stop", "pb:stop:" + run.id)],
+        [btn(ICONS.approve + " Approve", "pb:approve:" + gateKeyVal, "success"), btn(ICONS.reject + " Reject", "pb:reject:" + gateKeyVal, "danger")],
+        [btn(ICONS.stop + " Stop Run", "pb:stop:" + run.id, "danger"), btn(ICONS.home + " Home", "cp:menu")],
         [
           openBtn({ view: "playbooks", run: run.id }),
-          ...(s?.gateContext?.reportLinks?.[0]?.missionId ? [openBtn({ view: "missions", mission: s.gateContext.reportLinks[0].missionId, tab: "artifacts" }, "Open Report")] : []),
+          ...(s?.gateContext?.reportLinks?.[0]?.missionId ? [openBtn({ view: "missions", mission: s.gateContext.reportLinks[0].missionId, tab: "artifacts" }, ICONS.report + " Open Report ↗")] : []),
         ],
       ],
     });
@@ -1016,17 +1031,18 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
 
     const btnRows = [];
     if (m.status === "waiting_human") {
-      btnRows.push([btn("Approve", "ms:approve:" + m.id), btn("Reject", "ms:reject:" + m.id), btn("Stop", "ms:stop:" + m.id)]);
+      btnRows.push([btn(ICONS.approve + " Approve", "ms:approve:" + m.id, "success"), btn(ICONS.reject + " Reject", "ms:reject:" + m.id, "danger")]);
+      btnRows.push([btn(ICONS.nudge + " Nudge", "cp:nudge:" + m.id, "primary"), btn(ICONS.stop + " Stop", "ms:stop:" + m.id, "danger")]);
     } else if (m.status === "running") {
-      btnRows.push([btn("Stop", "ms:stop:" + m.id), btn("Refresh", "ms:refresh:" + m.id)]);
+      btnRows.push([btn(ICONS.nudge + " Nudge", "cp:nudge:" + m.id, "primary"), btn(ICONS.stop + " Stop", "ms:stop:" + m.id, "danger")]);
+      btnRows.push([btn(ICONS.refresh + " Refresh", "ms:refresh:" + m.id), btn(ICONS.home + " Home", "cp:menu")]);
     } else if (isResumable) {
-      btnRows.push([btn("▶ Resume", "ms:resume:" + m.id), btn("Refresh", "ms:refresh:" + m.id)]);
-    }
-    if (m.status === "waiting_human" || m.status === "running") {
-      btnRows.push([btn("💬 Nudge", "cp:nudge:" + m.id), btn("☰ Menu", "cp:menu")]);
+      btnRows.push([btn(ICONS.resume + " Resume", "ms:resume:" + m.id, "success"), btn(ICONS.refresh + " Refresh", "ms:refresh:" + m.id)]);
+    } else {
+      btnRows.push([btn(ICONS.missions + " Missions", "cp:missions"), btn(ICONS.home + " Home", "cp:menu")]);
     }
     const navBtns = [];
-    if (prUrl) navBtns.push({ text: "Open PR" + (prNumMatch ? " #" + prNumMatch[1] : ""), url: prUrl });
+    if (prUrl) navBtns.push(urlBtn(ICONS.pr + " Open PR" + (prNumMatch ? " #" + prNumMatch[1] : ""), prUrl));
     const openMissionBtn = openBtn({ view: "missions", mission: m.id });
     if (openMissionBtn) navBtns.push(openMissionBtn);
     if (navBtns.length) btnRows.push(navBtns);
@@ -1306,16 +1322,11 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
   }
 
   function navRow() {
-    return [btn("☰ Menu", "cp:menu"), btn("Agents", "nav:agents"), btn("Approvals", "nav:approvals"), btn("Playbooks", "nav:playbooks"), btn("Refresh", "nav:status")];
+    return footerRow({ home: true });
   }
 
   function pagerRow(kind, page, pages) {
-    if (pages <= 1) return null;
-    const row = [];
-    if (page > 1) row.push(btn("‹ Prev", "nav:" + kind + ":" + (page - 1)));
-    row.push(btn(page + " / " + pages, "noop"));
-    if (page < pages) row.push(btn("Next ›", "nav:" + kind + ":" + (page + 1)));
-    return row;
+    return uiPagerRow("nav:" + kind, page, pages);
   }
 
   function gatesOf(state) {
@@ -1373,21 +1384,22 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
 
   function agentsPanel(state, pageArg) {
     const agents = state.agents || [];
-    if (!agents.length) return { text: "<b>Agents</b>\nNo agents.", rows: [navRow()] };
+    if (!agents.length) return { text: ICONS.agents + " <b>Agents</b>\nNo agents.", rows: [footerRow({ refresh: "nav:agents", home: true })] };
     const { page, pages, start } = pageOf(pageArg, agents.length);
-    const lines = ["<b>Agents</b> · " + agents.length + (pages > 1 ? " · page " + page + "/" + pages : "")];
+    const lines = [ICONS.agents + " <b>Agents</b> · " + agents.length + (pages > 1 ? " · page " + page + "/" + pages : "")];
     const rows = [];
     agents.slice(start, start + PAGE_SIZE).forEach((a, j) => {
       const i = start + j;
+      const dot = statusDot(a.stuck ? "stuck" : a.failed ? "failed" : a.status);
       const mark = a.stuck ? " · STUCK" : a.failed ? " · FAILED" : a.status === "error" ? " · ERROR" : "";
       const issue = a.currentIssue?.identifier ? " · " + esc(a.currentIssue.identifier) : "";
-      lines.push((i + 1) + ". " + esc(a.name) + " · " + esc(a.status || "idle") + mark + issue);
-      const label = (i + 1) + " " + short(a.name, 12);
-      rows.push([btn("Wake " + label, "ag:wake:" + a.id), btn("Stop " + label, "ag:stop:" + a.id), btn("Retry " + label, "ag:retry:" + a.id)]);
+      lines.push(dot + " <b>" + esc(a.name) + "</b> · " + esc(a.status || "idle") + mark + issue);
+      const label = short(a.name, 12);
+      rows.push([btn(ICONS.wake + " Wake " + label, "ag:wake:" + a.id), btn(ICONS.stop + " Stop", "ag:stop:" + a.id, "danger"), btn(ICONS.retry + " Retry", "ag:retry:" + a.id)]);
     });
     const pager = pagerRow("agents", page, pages);
     if (pager) rows.push(pager);
-    rows.push(navRow());
+    rows.push(footerRow({ refresh: "nav:agents:" + page, home: true }));
     return { text: lines.join("\n"), rows };
   }
 
@@ -1422,15 +1434,15 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
   }
 
   function playbooksPanel(state, pageArg) {
-    if (!playbooks) return { text: "<b>Playbooks</b>\nPlaybooks are not available.", rows: [navRow()] };
+    if (!playbooks) return { text: ICONS.playbooks + " <b>Playbooks</b>\nPlaybooks are not available.", rows: [footerRow({ home: true })] };
     let runs = [];
     try { runs = playbooks.listRuns(60).runs || []; } catch { runs = []; }
     const active = runs.filter((r) => r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_gate");
     const recent = runs.filter((r) => r.status !== "running" && r.status !== "waiting_approval" && r.status !== "waiting_gate");
     const ordered = [...active, ...recent];
-    if (!ordered.length) return { text: "<b>Playbooks</b>\nNo playbook runs yet. Use /run to start one.", rows: [navRow()] };
+    if (!ordered.length) return { text: ICONS.playbooks + " <b>Playbooks</b>\nNo playbook runs yet. Use <code>/pipeline &lt;playbook&gt; &lt;task&gt;</code> to start one.", rows: [[openBtn({ view: "playbooks" }, ICONS.open + " Open Playbooks ↗")], footerRow({ refresh: "nav:playbooks", home: true })] };
     const { page, pages, start } = pageOf(pageArg, ordered.length);
-    const lines = ["<b>Playbooks</b> · " + active.length + " active · " + ordered.length + " total" + (pages > 1 ? " · page " + page + "/" + pages : "")];
+    const lines = [ICONS.playbooks + " <b>Playbooks</b> · " + active.length + " active · " + ordered.length + " total" + (pages > 1 ? " · page " + page + "/" + pages : "")];
     const rows = [];
     ordered.slice(start, start + PAGE_SIZE).forEach((r, j) => {
       const i = start + j;
@@ -1489,10 +1501,11 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
         ...Array.from({ length: Math.ceil(labels.length / 2) }, (_, r) =>
           labels.slice(r * 2, r * 2 + 2).map(([k, lbl]) => btn((cfg.alerts[k] ? "✅ " : "⬜ ") + lbl, "cfg:toggle:" + k))
         ),
-        isMuted(cfg)
-          ? [btn("🔔 Unmute", "cfg:mute:off"), btn("Mute 2h", "cfg:mute:2h"), btn("Mute 8h", "cfg:mute:8h")]
-          : [btn("🔕 30m", "cfg:mute:30m"), btn("🔕 1h", "cfg:mute:1h"), btn("🔕 2h", "cfg:mute:2h"), btn("🔕 8h", "cfg:mute:8h")],
-        navRow(),
+        ...(isMuted(cfg)
+          ? [[btn(ICONS.unmute + " Unmute", "cfg:mute:off", "success"), btn(ICONS.mute + " Mute 2h", "cfg:mute:2h")]]
+          : [[btn(ICONS.mute + " 30m", "cfg:mute:30m"), btn(ICONS.mute + " 1h", "cfg:mute:1h")],
+             [btn(ICONS.mute + " 2h", "cfg:mute:2h"), btn(ICONS.mute + " 8h", "cfg:mute:8h")]]),
+        footerRow({ refresh: "cp:notify", home: true }),
       ],
     });
     return { text: card.html, rows: card.rows };
@@ -1686,13 +1699,16 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
   // Returns { text, rows, ctx? } or null when already sent or unknown command.
   async function runCommand(cmd, arg, chatId) {
     const state = getState() || {};
-    if (cmd === "start" || cmd === "menu") return projectsPanel.mainMenu();
+    if (cmd === "start" || cmd === "panel" || cmd === "menu") return projectsPanel.mainMenu();
     if (cmd === "status") return statusPanel(state);
-    if (["projects", "project", "missions", "mission", "pipeline", "triggers", "nodes", "spend", "approvals", "cancel"].includes(cmd)) {
+    if (["projects", "project", "missions", "mission", "pipeline", "triggers", "nodes", "machines", "spend", "approvals", "help", "cancel"].includes(cmd)) {
       const own = await projectsPanel.handleCommand(cmd, arg, chatId);
       if (own) return own;
     }
-    if (cmd === "help") return { text: helpText(), rows: [navRow()] };
+    if (cmd === "help") {
+      const card = buildHelpCard({ openBtn });
+      return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
+    }
     if (cmd === "agents") return agentsPanel(state, arg);
     if (cmd === "approvals") return approvalsPanel(state, arg);
     if (cmd === "playbooks" || cmd === "playbook") return playbooksPanel(state, arg);
@@ -1748,14 +1764,14 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     return "Nothing matched " + esc(id) + ".";
   }
 
-  async function editMessage(chatId, messageId, text, rows) {
+  async function editMessage(chatId, messageId, text, rows, linkPreviewOptions = null) {
     try {
       await call("editMessageText", {
         chat_id: chatId,
         message_id: messageId,
         text: String(text).slice(0, 3900),
         parse_mode: "HTML",
-        disable_web_page_preview: true,
+        link_preview_options: linkPreviewOptions || { is_disabled: true },
         reply_markup: { inline_keyboard: rows || [] },
       });
       return true;
@@ -2014,8 +2030,9 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     if (!chatId || !messageId) return;
     if (panel0) panel = panel0;
     if (panel) {
-      if (!(await editMessage(chatId, messageId, panel.text, panel.rows))) {
-        try { await send(chatId, panel.text, buttons(panel.rows)); } catch (e) { stats.lastError = safeTelegramError(e); }
+      const extra = { ...(buttons(panel.rows) || {}), ...(panel.link_preview_options ? { link_preview_options: panel.link_preview_options } : {}) };
+      if (!(await editMessage(chatId, messageId, panel.text, panel.rows, panel.link_preview_options))) {
+        try { await send(chatId, panel.text, extra); } catch (e) { stats.lastError = safeTelegramError(e); }
       }
       return;
     }
@@ -2055,17 +2072,26 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     const rawText = String(message.text || "").trim();
     if (!rawText) return;
 
-    const parsed = parseCommand(rawText);
+    const replyMenuCmd = matchReplyKeyboardText(rawText);
+    const parsed = parseCommand(rawText) || (replyMenuCmd ? { cmd: replyMenuCmd, arg: "" } : null);
     if (parsed) {
+      if (parsed.cmd === "menu" && /^hide|off|remove$/i.test(parsed.arg || "")) {
+        await send(message.chat.id, ICONS.menu + " Quick menu keyboard hidden. Send <code>/menu</code> anytime to restore it.", { reply_markup: buildRemoveKeyboard() });
+        return;
+      }
+      if (parsed.cmd === "start" || parsed.cmd === "menu") {
+        await send(message.chat.id, ICONS.menu + " <b>Swarm quick menu ready.</b> Pick a section below or use the panel.", { reply_markup: buildReplyKeyboard() });
+      }
       let reply;
       try {
         reply = await runCommand(parsed.cmd, parsed.arg, message.chat.id);
       } catch (e) {
-        reply = { text: esc(e.message || "command failed"), rows: [navRow()] };
+        reply = { text: ICONS.failed + " " + esc(e.message || "command failed"), rows: [navRow()] };
         stats.lastError = safeTelegramError(e);
       }
       if (!reply) return;
-      await send(message.chat.id, reply.text, buttons(reply.rows), reply.ctx || null);
+      const extra = { ...(buttons(reply.rows) || {}), ...(reply.link_preview_options ? { link_preview_options: reply.link_preview_options } : {}) };
+      await send(message.chat.id, reply.text, extra, reply.ctx || null);
       return;
     }
 
@@ -2167,9 +2193,24 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     }
   }
 
+  async function onTriggerFire(trigger, run) {
+    const cfg = effective();
+    if (!cfg.enabled || !cfg.token || !cfg.chatId) return false;
+    if (isMuted(cfg)) return false;
+    const card = buildTriggerFireCard(trigger, run, { openBtn, kyivTimeFn: kyivTime });
+    try {
+      await send(cfg.chatId, card.html, { ...(buttons(card.rows) || {}), link_preview_options: card.link_preview_options });
+      return true;
+    } catch (e) {
+      stats.lastError = safeTelegramError(e);
+      return false;
+    }
+  }
+
   return {
     start,
     onState,
+    onTriggerFire,
     status: publicStatus,
     updateConfig,
     sendTest,

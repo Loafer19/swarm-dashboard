@@ -1,52 +1,46 @@
-// Telegram control panel rebuilt around Projects.
-// Main menu: Projects · Missions · Machines · Approvals · Spend.
+// Telegram control panel rebuilt around Projects & standardized UI system.
 // Pure-ish: all data comes through injected deps, all Telegram I/O through injected helpers,
 // so handlers can be simulated without touching the real Bot API.
 import { readJson, writeJson } from "../store/data-dir.js";
+import {
+  ICONS,
+  esc,
+  short,
+  usd,
+  fmtTokens,
+  fmtDurSec,
+  progressBar,
+  missionIcon,
+  envHealthLabel,
+  escalationKindLabel,
+  triggerKindIcon,
+  statusDot,
+  btn as uiBtn,
+  urlBtn as uiUrlBtn,
+  footerRow,
+  pagerRow,
+  grid2,
+  renderRichCard,
+  buildHelpCard,
+} from "./telegram-ui.js";
 
 const REFS_FILE = "telegram-panel-refs.json";
 const ENV_STATE_FILE = "telegram-env-health.json";
 const PENDING_TTL_MS = 15 * 60 * 1000;
-const PAGE = 8;
+const PAGE = 6;
 const ACTIVE = new Set(["running", "waiting_human"]);
 const RESUMABLE = new Set(["stopped", "budget_stopped", "failed", "cancelled"]);
 const STATUS_FILTERS = [
-  ["active", "Active"],
-  ["waiting", "Waiting"],
-  ["done", "Done"],
-  ["all", "All"],
+  ["active", ICONS.running + " Active"],
+  ["waiting", ICONS.waiting + " Waiting"],
+  ["done", ICONS.done + " Done"],
+  ["all", ICONS.tasks + " All"],
 ];
 
 export const ENV_WATCH_INTERVAL_MS = 60_000;
 export const ENV_DEBOUNCE_CHECKS = 2;
 
-function esc(s) {
-  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function short(s, n = 24) {
-  const t = String(s ?? "");
-  return t.length > n ? t.slice(0, n - 1) + "…" : t;
-}
-
-function usd(n) {
-  return "$" + Number(n || 0).toFixed(2);
-}
-
-function missionIcon(status) {
-  if (status === "waiting_human") return "🟡";
-  if (status === "running") return "🧠";
-  if (status === "done") return "✅";
-  if (status === "budget_stopped") return "⛔";
-  if (status === "stopped" || status === "cancelled") return "⏹";
-  return "🔴";
-}
-
-export function envHealthLabel(status) {
-  if (status === "ok" || status === "live") return "🟢 LIVE";
-  if (status === "down") return "🔴 DOWN";
-  return "⚪ unknown";
-}
+export { envHealthLabel, escalationKindLabel };
 
 // Worst-of across a project's environments: DOWN beats unknown beats LIVE.
 export function aggregateEnvStatus(checks) {
@@ -55,14 +49,6 @@ export function aggregateEnvStatus(checks) {
   if (list.some((c) => c.status === "down")) return "down";
   if (list.every((c) => c.status === "ok")) return "ok";
   return "unknown";
-}
-
-export function escalationKindLabel(kind) {
-  if (kind === "pr_ready") return "PR ready";
-  if (kind === "no_progress") return "No progress";
-  if (kind === "max_cycles") return "Max cycles";
-  if (kind === "supervisor_output") return "Supervisor output";
-  return "Escalation";
 }
 
 function missionPr(m) {
@@ -86,6 +72,14 @@ function fmtRam(used, total) {
   if (u == null || !Number.isFinite(u)) return "—";
   if (t == null || !Number.isFinite(t) || t <= 0) return u > 0 ? u.toFixed(1) + " GB" : "—";
   return u.toFixed(1) + "/" + t.toFixed(1) + " GB";
+}
+
+function pageSlice(list, pageArg, size = PAGE) {
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const n = Math.floor(Number(pageArg));
+  const page = Number.isFinite(n) && n >= 1 ? Math.min(n, pages) : 1;
+  const start = (page - 1) * size;
+  return { page, pages, start, items: list.slice(start, start + size) };
 }
 
 // Debounced environment state machine. A new ok/down value must be seen on
@@ -117,9 +111,8 @@ export function stepEnvState(prev, observed, { debounce = ENV_DEBOUNCE_CHECKS } 
   return { state: st, transition: null };
 }
 
-
 function slugify(s) {
-  return String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
 export function parseMissionCommand(arg, projectsList = []) {
@@ -213,9 +206,9 @@ export function createProjectsPanel(deps) {
     triggers = null,
     nodes = null,
     budgets = null,
-    btn,
-    urlBtn,
-    openBtn,
+    btn = uiBtn,
+    urlBtn = uiUrlBtn,
+    openBtn = null,
     kyivTime = () => "",
   } = deps;
 
@@ -235,7 +228,7 @@ export function createProjectsPanel(deps) {
   }
   function ref(id) {
     const s = String(id);
-    if (s.length <= 44 && !s.includes(":")) return s;
+    if (s.length <= 40 && !s.includes(":")) return s;
     const r = loadRefs();
     if (r.byId[s]) return r.byId[s];
     r.seq += 1;
@@ -287,12 +280,14 @@ export function createProjectsPanel(deps) {
   function listNodes() {
     try { return nodes?.list?.() || []; } catch { return []; }
   }
-
-  function menuRow() {
-    return [btn("☰ Menu", "cp:menu")];
+  function listPlaybooksSafe() {
+    if (!playbooks || typeof playbooks.list !== "function") return [];
+    const res = playbooks.list();
+    return Array.isArray(res) ? res : (Array.isArray(res?.playbooks) ? res.playbooks : []);
   }
-  function backRow(data, label) {
-    return [btn("‹ " + label, data), btn("☰ Menu", "cp:menu")];
+
+  function homeFooter(refresh = null, back = null) {
+    return footerRow({ back, refresh, home: true });
   }
   function filterOf(chatId) {
     const key = String(chatId || "");
@@ -300,7 +295,7 @@ export function createProjectsPanel(deps) {
     return filters.get(key);
   }
 
-  // ---------- Main menu ----------
+  // ---------- Main Control Panel (symmetric 2-column grid) ----------
   async function mainMenu() {
     const state = getState() || {};
     const ps = listProjects();
@@ -310,53 +305,92 @@ export function createProjectsPanel(deps) {
     const ns = listNodes();
     const online = ns.filter((n) => n.status === "online").length;
     const approvals = waiting.length + (state.attention?.approvals?.length || 0) + (state.attention?.playbookGates?.length || 0) + extraApprovalCount();
+    const trgs = triggers ? (triggers.list?.() || []) : [];
+    const trgsEnabled = trgs.filter((t) => t.enabled).length;
+    const trgsPaused = triggers ? Boolean(triggers.isPaused?.()) : false;
+
     const envBits = [];
     for (const p of ps.slice(0, 6)) {
       const agg = aggregateEnvStatus(await healthOf(p.id));
-      if (agg) envBits.push((agg === "down" ? "🔴" : agg === "ok" ? "🟢" : "⚪") + " " + esc(short(p.name, 18)));
+      if (agg) envBits.push((agg === "down" ? ICONS.down : agg === "ok" ? ICONS.live : ICONS.unknown) + " " + esc(short(p.name, 18)));
     }
+
     const lines = [
-      "<b>Swarm control panel</b>",
-      "📁 Projects <b>" + ps.length + "</b>" + (envBits.length ? " · " + envBits.join(" · ") : ""),
-      "🧠 Missions <b>" + active.length + "</b> active" + (waiting.length ? " · 🟡 " + waiting.length + " waiting" : ""),
-      "🖥 Machines <b>" + online + "/" + ns.length + "</b> online",
-      "✅ Approvals <b>" + approvals + "</b> pending",
-      "💰 Spend today <b>" + usd((state.analytics?.todayCostCents || 0) / 100) + "</b>",
-      "<i>Updated " + kyivTime() + "</i>",
+      ICONS.projects + " Projects <b>" + ps.length + "</b>" + (envBits.length ? " · " + envBits.join(" · ") : ""),
+      ICONS.missions + " Missions <b>" + active.length + "</b> active" + (waiting.length ? " · " + ICONS.waiting + " <b>" + waiting.length + "</b> waiting" : ""),
+      ICONS.machines + " Machines <b>" + online + "/" + ns.length + "</b> online",
+      ICONS.approvals + " Approvals <b>" + approvals + "</b> pending",
+      ICONS.triggers + " Triggers <b>" + trgsEnabled + "/" + trgs.length + "</b> active" + (trgsPaused ? " · " + ICONS.pause + " paused" : ""),
+      ICONS.spend + " Spend today <b>" + usd((state.analytics?.todayCostCents || 0) / 100) + "</b>",
     ];
+
     const rows = [
-      [btn("📁 Projects", "cp:projects"), btn("🧠 Missions", "cp:missions")],
-      [btn("🖥 Machines", "cp:nodes"), btn("✅ Approvals" + (approvals ? " (" + approvals + ")" : ""), "cp:approvals")],
-      [btn("💰 Spend", "cp:spend"), btn("↻ Refresh", "cp:menu")],
-      [btn("⚡ Triggers", "cp:triggers"), btn("Playbooks", "nav:playbooks"), btn("🔔 Notify", "cp:notify")],
-      [btn("Agents", "nav:agents")],
+      [btn(ICONS.projects + " Projects", "cp:projects"), btn(ICONS.missions + " Missions", "cp:missions")],
+      [
+        btn(ICONS.machines + " Machines", "cp:nodes"),
+        btn(ICONS.approvals + " Approvals" + (approvals ? " (" + approvals + ")" : ""), "cp:approvals", approvals > 0 ? "primary" : null),
+      ],
+      [btn(ICONS.triggers + " Triggers", "cp:triggers"), btn(ICONS.playbooks + " Playbooks", "nav:playbooks")],
+      [btn(ICONS.agents + " Agents", "nav:agents"), btn(ICONS.spend + " Spend", "cp:spend")],
+      [btn(ICONS.notify + " Notify", "cp:notify"), btn(ICONS.help + " Help", "cp:help")],
+      openBtn
+        ? [openBtn({}, ICONS.open + " Swarm UI ↗"), btn(ICONS.refresh + " Refresh", "cp:menu")]
+        : [btn(ICONS.refresh + " Refresh", "cp:menu")],
     ];
-    return { text: lines.join("\n"), rows };
+
+    const card = renderRichCard({
+      icon: ICONS.home,
+      title: "Swarm Control Panel",
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: rows,
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
   // ---------- Projects ----------
-  async function projectsList() {
+  async function projectsList(pageArg = 1) {
     const ps = listProjects();
-    if (!ps.length) return { text: "<b>📁 Projects</b>\nNo projects yet.", rows: [menuRow()] };
+    if (!ps.length) {
+      const card = renderRichCard({
+        icon: ICONS.projects,
+        title: "Projects",
+        lines: ["No projects configured yet."],
+        buttons: [homeFooter("cp:projects")],
+      });
+      return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
+    }
     const all = listMissions();
-    const lines = ["<b>📁 Projects</b> · " + ps.length];
-    const rows = [];
-    for (const p of ps.slice(0, PAGE)) {
+    const { page, pages, items } = pageSlice(ps, pageArg);
+    const lines = [];
+    const projButtons = [];
+    for (const p of items) {
       const checks = await healthOf(p.id);
       const agg = aggregateEnvStatus(checks);
       const pm = missionsOfProject(p.id, all);
       const act = pm.filter((m) => ACTIVE.has(m.status)).length;
       const wait = pm.filter((m) => m.status === "waiting_human").length;
+      const dot = agg ? envHealthLabel(agg).split(" ")[0] : ICONS.projects;
       lines.push(
-        (agg ? envHealthLabel(agg).split(" ")[0] : "📁") + " <b>" + esc(p.name) + "</b>"
+        dot + " <b>" + esc(p.name) + "</b>"
         + (agg ? " · " + envHealthLabel(agg).split(" ")[1] : "")
-        + " · " + act + " active" + (wait ? " · 🟡 " + wait : "")
+        + " · " + act + " active" + (wait ? " · " + ICONS.waiting + " " + wait : "")
       );
-      rows.push([btn(short(p.name, 28), "cp:proj:" + ref(p.id))]);
+      projButtons.push(btn(ICONS.projects + " " + short(p.name, 20), "cp:proj:" + ref(p.id)));
     }
-    if (ps.length > PAGE) lines.push("… +" + (ps.length - PAGE) + " more");
-    rows.push(menuRow());
-    return { text: lines.join("\n"), rows };
+    const rows = [...grid2(projButtons)];
+    const pager = pagerRow("cp:projects", page, pages);
+    if (pager) rows.push(pager);
+    rows.push(homeFooter("cp:projects:" + page));
+    const card = renderRichCard({
+      icon: ICONS.projects,
+      title: "Projects",
+      statusLine: "<b>" + ps.length + "</b> total" + (pages > 1 ? " · page " + page + "/" + pages : ""),
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: rows,
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
   function collectPrs(pm) {
@@ -376,133 +410,194 @@ export function createProjectsPanel(deps) {
 
   async function projectCard(pid, { force = false } = {}) {
     const p = getProject(pid);
-    if (!p) return { text: "Project not found.", rows: [backRow("cp:projects", "Projects")] };
+    if (!p) {
+      return { text: ICONS.failed + " Project not found.", rows: [homeFooter(null, { label: "Projects", data: "cp:projects" })] };
+    }
     const checks = await healthOf(pid, force);
     const pm = missionsOfProject(pid);
     const act = pm.filter((m) => ACTIVE.has(m.status));
-    const lines = ["<b>📁 " + esc(p.name) + "</b>"];
-    if (p.description) lines.push("<i>" + esc(short(p.description, 160)) + "</i>");
+    const lines = [];
     const repos = (p.repos || []).map((r) => r.slug || r.path).filter(Boolean);
-    if (repos.length) lines.push("Repos: " + esc(repos.slice(0, 3).join(", ")));
+    if (repos.length) lines.push("Repos: <code>" + esc(repos.slice(0, 3).join(", ")) + "</code>");
     lines.push("", "<b>Environments</b>");
     if (!(p.environments || []).length) lines.push("— none");
     for (const env of p.environments || []) {
       const c = checks.find((x) => x.envId === env.id);
-      const label = env.healthzUrl ? envHealthLabel(c?.status) : "⚪ no healthz";
+      const label = env.healthzUrl ? envHealthLabel(c?.status) : ICONS.unknown + " no healthz";
       const extra = c?.status === "down" && c.error ? " · " + esc(short(c.error, 40)) : c?.latencyMs != null && c.status === "ok" ? " · " + c.latencyMs + "ms" : "";
-      const link = env.url ? " · <a href=\"" + esc(env.url) + "\">" + esc(short(env.url.replace(/^https?:\/\//, ""), 40)) + "</a>" : "";
+      const link = env.url ? " · <a href=\"" + esc(env.url) + "\">" + esc(short(env.url.replace(/^https?:\/\//, ""), 36)) + "</a>" : "";
       lines.push(label + " · " + esc(env.name) + extra + link);
     }
-    lines.push("", "<b>Missions</b> · " + act.length + " active · " + pm.length + " total");
-    const shown = [...act, ...pm.filter((m) => !ACTIVE.has(m.status))].slice(0, 5);
+    lines.push("", "<b>" + ICONS.missions + " Missions</b> · " + act.length + " active · " + pm.length + " total");
+    const shown = [...act, ...pm.filter((m) => !ACTIVE.has(m.status))].slice(0, 4);
     for (const m of shown) {
-      lines.push(missionIcon(m.status) + " " + esc(short(m.title, 40)) + " · " + esc(String(m.status).replace(/_/g, " ")));
+      lines.push(missionIcon(m.status) + " " + esc(short(m.title, 38)) + " · " + esc(String(m.status).replace(/_/g, " ")));
     }
-    const prs = collectPrs(pm).slice(0, 5);
-    lines.push("", "<b>Recent PRs</b>");
+    const prs = collectPrs(pm).slice(0, 4);
+    lines.push("", "<b>" + ICONS.pr + " Recent PRs</b>");
     if (!prs.length) lines.push("— none");
-    for (const x of prs) lines.push("🔀 <a href=\"" + esc(x.url) + "\">" + prLabel(x.url) + "</a> · " + esc(short(x.mission.title, 32)));
-    const rows = [];
-    for (const m of shown.slice(0, 4)) rows.push([btn(missionIcon(m.status) + " " + short(m.title, 30), "cp:msn:" + ref(m.id))]);
-    rows.push([btn("➕ New mission", "cp:newm:" + ref(pid)), btn("↻ Health", "cp:projh:" + ref(pid))]);
-    if (pm.length) rows.push([btn("🧠 All missions", "cp:mproj:" + ref(pid))]);
-    const envLinks = (p.environments || []).filter((e) => e.url).slice(0, 2).map((e) => urlBtn("↗ " + short(e.name, 16), e.url));
-    if (envLinks.length) rows.push(envLinks);
-    rows.push(backRow("cp:projects", "Projects"));
-    return { text: lines.join("\n"), rows };
+    for (const pr of prs) {
+      lines.push(ICONS.pr + " <a href=\"" + esc(pr.url) + "\">" + prLabel(pr.url) + "</a> · " + esc(short(pr.mission.title, 34)));
+    }
+    const r = ref(p.id);
+    const rows = [
+      [btn(ICONS.add + " New Mission", "cp:newm:" + r, "primary"), btn(ICONS.inspect + " Check Health", "cp:projh:" + r)],
+    ];
+    const row2 = [btn(ICONS.missions + " Missions (" + pm.length + ")", "cp:mproj:" + r)];
+    const ob = openBtn?.({ view: "projects", project: p.id }, ICONS.open + " Open Project ↗");
+    if (ob) row2.push(ob);
+    rows.push(row2);
+    rows.push(homeFooter("cp:proj:" + r, { label: "Projects", data: "cp:projects" }));
+
+    const card = renderRichCard({
+      icon: ICONS.projects,
+      title: p.name,
+      subtitle: p.description || "",
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: rows,
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
   // ---------- Missions ----------
-  function missionsList(chatId) {
+  function missionsList(chatId, pageArg = 1) {
     const f = filterOf(chatId);
-    const all = listMissions();
-    let list = all;
+    let list = listMissions();
     if (f.projectId) list = list.filter((m) => missionProjectIds(m).includes(f.projectId));
     if (f.status === "active") list = list.filter((m) => ACTIVE.has(m.status));
     else if (f.status === "waiting") list = list.filter((m) => m.status === "waiting_human");
     else if (f.status === "done") list = list.filter((m) => !ACTIVE.has(m.status));
-    list = [...list].sort((a, b) => (Number(b.status === "waiting_human") - Number(a.status === "waiting_human"))
+    list.sort((a, b) => (b.status === "waiting_human" ? 1 : 0) - (a.status === "waiting_human" ? 1 : 0)
+      || (ACTIVE.has(b.status) ? 1 : 0) - (ACTIVE.has(a.status) ? 1 : 0)
       || new Date(b.startedAt || 0) - new Date(a.startedAt || 0));
+
     const proj = f.projectId ? getProject(f.projectId) : null;
-    const lines = ["<b>🧠 Missions</b> · " + list.length + " · " + (proj ? esc(short(proj.name, 20)) : "all projects") + " · " + f.status];
-    if (!list.length) lines.push("No missions match.");
+    const { page, pages, items } = pageSlice(list, pageArg);
+    const lines = [];
     const rows = [];
-    for (const m of list.slice(0, PAGE)) {
-      const pr = missionPr(m);
-      const pn = projectNames(m);
-      lines.push(
-        missionIcon(m.status) + " <b>" + esc(short(m.title, 38)) + "</b> · " + esc(String(m.status).replace(/_/g, " "))
-        + " · C" + (m.cycle || 0) + "/" + (m.maxCycles || 8) + (pr ? " · " + prLabel(pr) : "")
-        + (pn && !proj ? "\n   📁 " + esc(short(pn, 50)) : "")
-      );
-      rows.push([btn(missionIcon(m.status) + " " + short(m.title, 30), "cp:msn:" + ref(m.id))]);
+    if (!list.length) {
+      lines.push("No missions match this filter.");
+    } else {
+      for (const m of items) {
+        const pr = missionPr(m);
+        const pn = projectNames(m);
+        lines.push(
+          missionIcon(m.status) + " <b>" + esc(short(m.title, 38)) + "</b> · " + esc(String(m.status).replace(/_/g, " "))
+          + " · C" + (m.cycle || 0) + "/" + (m.maxCycles || 8) + (pr ? " · " + prLabel(pr) : "")
+          + (pn && !proj ? "\n   " + ICONS.projects + " " + esc(short(pn, 44)) : "")
+        );
+        rows.push([btn(missionIcon(m.status) + " " + short(m.title, 32), "cp:msn:" + ref(m.id))]);
+      }
     }
-    if (list.length > PAGE) lines.push("… +" + (list.length - PAGE) + " more");
-    rows.push(STATUS_FILTERS.map(([k, lbl]) => btn((f.status === k ? "• " : "") + lbl, "cp:mf:" + k)));
+    const pager = pagerRow("cp:missions", page, pages);
+    if (pager) rows.push(pager);
+
+    // 2x2 status filter grid
+    rows.push(...grid2(STATUS_FILTERS.map(([k, lbl]) => btn(lbl, "cp:mf:" + k, f.status === k ? "primary" : null))));
+
+    // Project filter (2-column grid)
     const ps = listProjects();
     if (ps.length) {
-      const prow = [btn((!f.projectId ? "• " : "") + "All projects", "cp:mp:all")];
-      for (const p of ps.slice(0, 5)) prow.push(btn((f.projectId === p.id ? "• " : "") + short(p.name, 14), "cp:mp:" + ref(p.id)));
-      for (let i = 0; i < prow.length; i += 3) rows.push(prow.slice(i, i + 3));
+      const pBtns = [btn(ICONS.projects + " All Projects", "cp:mp:all", !f.projectId ? "primary" : null)];
+      for (const p of ps.slice(0, 5)) {
+        pBtns.push(btn(ICONS.projects + " " + short(p.name, 14), "cp:mp:" + ref(p.id), f.projectId === p.id ? "primary" : null));
+      }
+      rows.push(...grid2(pBtns));
     }
-    rows.push([btn("↻ Refresh", "cp:missions"), btn("☰ Menu", "cp:menu")]);
-    return { text: lines.join("\n"), rows };
+
+    rows.push(homeFooter("cp:missions:" + page));
+    const card = renderRichCard({
+      icon: ICONS.missions,
+      title: "Missions",
+      statusLine: "<b>" + list.length + "</b> · " + (proj ? esc(short(proj.name, 20)) : "all projects") + " · " + esc(f.status) + (pages > 1 ? " · page " + page + "/" + pages : ""),
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: rows,
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
   function missionCard(id) {
     const m = getMission(id);
-    if (!m) return { text: "Mission not found.", rows: [backRow("cp:missions", "Missions")] };
+    if (!m) {
+      return { text: ICONS.failed + " Mission not found.", rows: [homeFooter(null, { label: "Missions", data: "cp:missions" })] };
+    }
     const workers = Array.isArray(m.workers) ? m.workers : [];
     const activeW = workers.filter((w) => ["running", "pending", "starting", "stuck"].includes(w.status)).length;
     const doneW = workers.filter((w) => w.status === "succeeded").length;
     const pr = missionPr(m);
     const pn = projectNames(m);
     const waiting = m.status === "waiting_human";
+    const tokStr = Number(m.tokens || 0) > 0
+      ? " · " + fmtTokens(m.tokens) + " tok" + (Number(m.cachedTokens || 0) > 0 ? " (" + fmtTokens(m.cachedTokens) + " cached)" : "")
+      : "";
+
     const lines = [
-      missionIcon(m.status) + " <b>" + esc(short(m.title, 60)) + "</b>",
-      "Status: <b>" + esc(String(m.status).replace(/_/g, " ")) + "</b> · Cycle <b>" + (m.cycle || 0) + "/" + (m.maxCycles || 8) + "</b>",
-      "Workers: " + doneW + "/" + workers.length + " done" + (activeW ? " · " + activeW + " active" : ""),
+      ICONS.agents + " Workers: <b>" + doneW + "/" + workers.length + "</b> done" + (activeW ? " · " + activeW + " active" : ""),
     ];
-    if (pn) lines.push("📁 " + esc(pn));
-    if (m.topologyName) lines.push("Topology: " + esc(m.topologyName));
-    lines.push("💰 " + usd(m.costUsd) + (m.budgetCapUsd ? " / " + usd(m.budgetCapUsd) : ""));
-    if (pr) lines.push("🔀 <a href=\"" + esc(pr) + "\">" + prLabel(pr) + "</a>");
+    if (pn) lines.push(ICONS.projects + " " + esc(pn) + (m.topologyName ? " · " + esc(m.topologyName) : ""));
+    else if (m.topologyName) lines.push("Topology: " + esc(m.topologyName));
+    lines.push(ICONS.spend + " <b>" + usd(m.costUsd) + "</b>" + (m.budgetCapUsd ? " / " + usd(m.budgetCapUsd) : "") + tokStr);
+    if (pr) lines.push(ICONS.pr + " <a href=\"" + esc(pr) + "\">" + prLabel(pr) + "</a>");
+
+    for (const w of workers.slice(0, 5)) {
+      lines.push(statusDot(w.status) + " " + esc(short(w.title, 34)) + " <i>(" + esc(w.status || "") + (w.elapsedSec ? " · " + fmtDurSec(w.elapsedSec) : "") + ")</i>");
+    }
+    if (workers.length > 5) lines.push("… +" + (workers.length - 5) + " more workers");
+
+    let expandableQuote = "";
     if (waiting) {
-      lines.push("", "🟡 <b>" + esc(escalationKindLabel(m.escalation?.kind)) + "</b>");
-      const q = m.escalation?.question || m.escalation?.reason;
-      if (q) lines.push("<blockquote>" + esc(short(q, 400)) + "</blockquote>");
+      lines.push("", ICONS.waiting + " <b>" + esc(escalationKindLabel(m.escalation?.kind)) + "</b>");
+      expandableQuote = String(m.escalation?.question || m.escalation?.reason || "").trim();
     } else if (!ACTIVE.has(m.status) && (m.result || m.summary || m.error)) {
-      if (m.status !== "done" && m.error) lines.push("⚠️ " + esc(short(m.error, 200)));
+      if (m.status !== "done" && m.error) lines.push(ICONS.failed + " " + esc(short(m.error, 200)));
       const res = m.result || (m.status === "done" ? m.summary : m.error || m.summary);
       if (res) {
-        lines.push("", "📋 <b>Result</b>");
-        lines.push("<blockquote>" + esc(short(String(res).replace(/[#*`]+/g, "").trim(), 700)) + "</blockquote>");
+        lines.push("", ICONS.tasks + " <b>Result</b>");
+        expandableQuote = String(res).replace(/[#*`]+/g, "").trim();
       }
     }
-    for (const w of workers.slice(0, 5)) lines.push("· " + esc(short(w.title, 36)) + " <i>(" + esc(w.status || "") + ")</i>");
-    if (workers.length > 5) lines.push("… +" + (workers.length - 5) + " more");
-    lines.push("<i>Updated " + kyivTime() + "</i>");
+
     const mid = ref(m.id);
     const rows = [];
     if (waiting) {
-      rows.push([btn("✅ Approve", "ms:approve:" + m.id), btn("❌ Reject", "ms:reject:" + m.id)]);
-      rows.push([btn("💬 Nudge", "cp:nudge:" + mid), btn("⏹ Stop", "ms:stop:" + m.id)]);
+      rows.push([btn(ICONS.approve + " Approve", "ms:approve:" + m.id, "success"), btn(ICONS.reject + " Reject", "ms:reject:" + m.id, "danger")]);
+      rows.push([btn(ICONS.nudge + " Nudge", "cp:nudge:" + mid, "primary"), btn(ICONS.stop + " Stop", "ms:stop:" + m.id, "danger")]);
     } else if (m.status === "running") {
-      rows.push([btn("⏹ Stop", "ms:stop:" + m.id), btn("💬 Nudge", "cp:nudge:" + mid)]);
+      rows.push([btn(ICONS.nudge + " Nudge", "cp:nudge:" + mid, "primary"), btn(ICONS.stop + " Stop", "ms:stop:" + m.id, "danger")]);
     } else if (RESUMABLE.has(m.status)) {
-      rows.push([btn("▶ Resume", "ms:resume:" + m.id)]);
+      rows.push([btn(ICONS.resume + " Resume", "ms:resume:" + m.id, "success")]);
     }
     const nav = [];
-    if (pr) nav.push(urlBtn("Open " + prLabel(pr), pr));
-    const ob = openBtn?.({ view: "missions", mission: m.id });
+    if (pr) nav.push(urlBtn(ICONS.pr + " Open " + prLabel(pr), pr));
+    const ob = openBtn?.({ view: "missions", mission: m.id }, ICONS.open + " Open in Swarm ↗");
     if (ob) nav.push(ob);
     if (!ACTIVE.has(m.status)) {
-      const fb = openBtn?.({ view: "missions", followup: m.id }, "↪ Follow-up mission");
+      const fb = openBtn?.({ view: "missions", followup: m.id }, ICONS.followup + " Follow-up");
       if (fb) nav.push(fb);
     }
-    if (nav.length) rows.push(nav);
-    rows.push([btn("↻ Refresh", "cp:msn:" + mid), btn("‹ Missions", "cp:missions"), btn("☰ Menu", "cp:menu")]);
-    return { text: lines.join("\n"), rows, ctx: { type: "mission", missionId: m.id, label: m.title || m.id } };
+    if (nav.length) rows.push(...grid2(nav));
+    rows.push(homeFooter("cp:msn:" + mid, { label: "Missions", data: "cp:missions" }));
+
+    const card = renderRichCard({
+      icon: missionIcon(m.status),
+      title: short(m.title, 54),
+      id: m.id ? String(m.id).slice(-6) : "",
+      statusLine: "Status: <b>" + esc(String(m.status).replace(/_/g, " ")) + "</b> · Cycle <b>" + (m.cycle || 0) + "/" + (m.maxCycles || 8) + "</b>",
+      elapsedMs: m.elapsedSec != null ? Number(m.elapsedSec) * 1000 : null,
+      lines,
+      expandableQuote,
+      footer: "Updated " + kyivTime() + (ACTIVE.has(m.status) ? " · Reply to nudge Supervisor" : ""),
+      buttons: rows,
+      linkPreviewUrl: pr || "",
+    });
+    return {
+      text: card.html,
+      rows: card.rows,
+      link_preview_options: card.link_preview_options,
+      ctx: { type: "mission", missionId: m.id, label: m.title || m.id },
+    };
   }
 
   // ---------- Approvals (extensible sources) ----------
@@ -514,11 +609,8 @@ export function createProjectsPanel(deps) {
     return n;
   }
 
-  // Register an extra approval source, e.g. memory retro proposals:
-  //   { id: "retro", label: "Retro proposals", list: () => [{ id, title, detail }], actions?: (item) => rows,
-  //     onAction?: (action, itemId) => note }. Buttons built with sourceButton() route to onAction.
-  function sourceButton(sourceId, action, label, itemId) {
-    return btn(label, "cp:src:" + sourceId + ":" + action + ":" + ref(itemId));
+  function sourceButton(sourceId, action, label, itemId, style = null) {
+    return btn(label, "cp:src:" + sourceId + ":" + action + ":" + ref(itemId), style);
   }
 
   function registerApprovalSource(source) {
@@ -540,163 +632,241 @@ export function createProjectsPanel(deps) {
     const lines = [];
     const rows = [];
     let total = waiting.length + approvals.length + gates.length;
-    lines.push("<b>✅ Approvals</b>");
+
     if (waiting.length) {
-      lines.push("", "<b>Mission escalations</b> · " + waiting.length);
-      for (const m of waiting.slice(0, 6)) {
+      lines.push("<b>" + ICONS.missions + " Mission escalations</b> · " + waiting.length);
+      for (const m of waiting.slice(0, 5)) {
         const pr = missionPr(m);
-        lines.push("🟡 <b>" + esc(escalationKindLabel(m.escalation?.kind)) + "</b> · " + esc(short(m.title, 36)) + (pr ? " · " + prLabel(pr) : ""));
+        lines.push(ICONS.waiting + " <b>" + esc(escalationKindLabel(m.escalation?.kind)) + "</b> · " + esc(short(m.title, 34)) + (pr ? " · " + prLabel(pr) : ""));
         const q = m.escalation?.question;
-        if (q) lines.push("   " + esc(short(q, 160)));
-        rows.push([btn("✅ " + short(m.title, 12), "ms:approve:" + m.id), btn("❌ Reject", "ms:reject:" + m.id), btn("Open", "cp:msn:" + ref(m.id))]);
+        if (q) lines.push("   <i>" + esc(short(q, 140)) + "</i>");
+        rows.push([
+          btn(ICONS.approve + " " + short(m.title, 12), "ms:approve:" + m.id, "success"),
+          btn(ICONS.reject + " Reject", "ms:reject:" + m.id, "danger"),
+        ]);
+        rows.push([btn(ICONS.inspect + " Inspect " + short(m.title, 16), "cp:msn:" + ref(m.id))]);
       }
     }
     if (approvals.length || gates.length) {
-      lines.push("", "<b>Agent approvals &amp; playbook gates</b> · " + (approvals.length + gates.length));
+      if (lines.length) lines.push("");
+      lines.push("<b>" + ICONS.gate + " Agent approvals &amp; playbook gates</b> · " + (approvals.length + gates.length));
       approvals.slice(0, 5).forEach((ap, i) => {
         const summary = ap.payload?.summary || ap.payload?.title || ap.type || "approval";
         lines.push((i + 1) + ". " + esc(short(summary, 100)));
-        rows.push([btn("Approve " + (i + 1), "appr:approve:" + ap.id), btn("Reject " + (i + 1), "appr:reject:" + ap.id)]);
+        rows.push([
+          btn(ICONS.approve + " Approve #" + (i + 1), "appr:approve:" + ap.id, "success"),
+          btn(ICONS.reject + " Reject #" + (i + 1), "appr:reject:" + ap.id, "danger"),
+        ]);
       });
       gates.slice(0, 5).forEach((g, i) => {
         const key = g.runId && (g.stepId || g.nodeId) ? g.runId + ":" + (g.stepId || g.nodeId) : g.id;
-        const repHint = g.gateContext?.reportLinks?.[0]?.missionId ? " · report <code>" + esc(g.gateContext.reportLinks[0].reportArtifactId || ("rep_" + g.gateContext.reportLinks[0].missionId)) + "</code>" : "";
-        lines.push("⛩ " + esc(g.playbookName) + " · step " + ((g.stepIndex || 0) + 1) + "/" + (g.stepCount || "?") + " " + esc(g.stepLabel || "") + repHint);
-        rows.push([btn("Approve gate " + (i + 1), "pb:approve:" + key), btn("Reject gate " + (i + 1), "pb:reject:" + key)]);
+        const rep = g.gateContext?.reportLinks?.[0];
+        const repHint = rep?.missionId ? " · report <code>" + esc(rep.reportArtifactId || ("rep_" + rep.missionId)) + "</code>" : "";
+        lines.push(ICONS.gate + " <b>" + esc(g.playbookName) + "</b> · step " + ((g.stepIndex || 0) + 1) + "/" + (g.stepCount || "?") + " " + esc(g.stepLabel || "") + repHint);
+        rows.push([
+          btn(ICONS.approve + " Gate #" + (i + 1), "pb:approve:" + key, "success"),
+          btn(ICONS.reject + " Reject #" + (i + 1), "pb:reject:" + key, "danger"),
+        ]);
+        if (rep?.missionId && openBtn) {
+          rows.push([openBtn({ view: "missions", mission: rep.missionId, tab: "artifacts" }, ICONS.report + " Open Report ↗")]);
+        }
       });
     }
     for (const s of approvalSources) {
       let items = [];
       try { items = s.list() || []; } catch { items = []; }
       total += items.length;
-      lines.push("", "<b>" + esc(s.label || s.id) + "</b> · " + items.length);
+      if (lines.length) lines.push("");
+      lines.push("<b>" + esc(s.label || s.id) + "</b> · " + items.length);
       for (const it of items.slice(0, 5)) {
         lines.push("• " + esc(short(it.title || it.id, 80)) + (it.detail ? " — " + esc(short(it.detail, 120)) : ""));
         const r = typeof s.actions === "function" ? s.actions(it) : null;
         if (Array.isArray(r) && r.length) rows.push(r);
       }
     }
-    if (!approvalSources.some((s) => s.id === "retro")) {
-      lines.push("", "<i>Retro proposals: memory module not connected yet.</i>");
-    }
-    if (!total) lines.splice(1, 0, "Nothing pending.");
-    rows.push([btn("↻ Refresh", "cp:approvals"), btn("☰ Menu", "cp:menu")]);
-    return { text: lines.join("\n"), rows };
+    if (!total) lines.push("Nothing pending right now.");
+    rows.push(homeFooter("cp:approvals"));
+
+    const card = renderRichCard({
+      icon: ICONS.approvals,
+      title: "Approvals",
+      statusLine: "<b>" + total + "</b> pending",
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: rows,
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
-  // ---------- Nodes ----------
-  function nodesPanel() {
+  // ---------- Machines (Nodes) ----------
+  function nodesPanel(pageArg = 1) {
     const ns = listNodes();
-    if (!ns.length) return { text: "<b>🖥 Machines</b>\nNo machines.", rows: [menuRow()] };
+    if (!ns.length) {
+      const card = renderRichCard({
+        icon: ICONS.machines,
+        title: "Machines",
+        lines: ["No worker machines connected."],
+        buttons: [homeFooter("cp:nodes")],
+      });
+      return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
+    }
     const online = ns.filter((n) => n.status === "online").length;
-    const lines = ["<b>🖥 Machines</b> · " + online + "/" + ns.length + " online"];
-    const rows = [];
-    for (const n of ns.slice(0, PAGE)) {
+    const { page, pages, items } = pageSlice(ns, pageArg);
+    const lines = [];
+    const drainBtns = [];
+    for (const n of items) {
       const on = n.status === "online";
       lines.push(
-        (on ? "🟢" : "⚫") + " <b>" + esc(n.name || n.id) + "</b> · " + (on ? "online" : "offline")
-        + (n.draining ? " · ⏸ draining" : "")
+        (on ? ICONS.online : ICONS.offline) + " <b>" + esc(n.name || n.id) + "</b> · " + (on ? "online" : "offline")
+        + (n.draining ? " · " + ICONS.pause + " draining" : "")
         + "\n   CPU " + fmtCpu(n.cpuPercent) + " · RAM " + fmtRam(n.memUsedGb, n.memTotalGb)
         + " · slots " + (n.activeRuns ?? 0) + "/" + (n.maxSlots ?? "—")
       );
-      rows.push([btn((n.draining ? "▶ Undrain " : "⏸ Drain ") + short(n.name || n.id, 18), "cp:drain:" + ref(n.id) + ":" + (n.draining ? "0" : "1"))]);
+      drainBtns.push(
+        btn(
+          (n.draining ? ICONS.resume + " Undrain " : ICONS.pause + " Drain ") + short(n.name || n.id, 14),
+          "cp:drain:" + ref(n.id) + ":" + (n.draining ? "0" : "1"),
+          n.draining ? "success" : null
+        )
+      );
     }
-    rows.push([btn("↻ Refresh", "cp:nodes"), btn("☰ Menu", "cp:menu")]);
-    return { text: lines.join("\n"), rows };
+    const rows = [...grid2(drainBtns)];
+    const pager = pagerRow("cp:nodes", page, pages);
+    if (pager) rows.push(pager);
+    rows.push(homeFooter("cp:nodes:" + page));
+
+    const card = renderRichCard({
+      icon: ICONS.machines,
+      title: "Machines",
+      statusLine: "<b>" + online + "/" + ns.length + "</b> online" + (pages > 1 ? " · page " + page + "/" + pages : ""),
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: rows,
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
   // ---------- Spend ----------
   function spendPanel() {
     const state = getState() || {};
     const a = state.analytics || {};
-    const lines = ["<b>💰 Spend</b>"];
+    const lines = [];
     lines.push("Today: <b>" + usd((a.todayCostCents || 0) / 100) + "</b>");
-    if (a.spend24hCents != null) lines.push("24h: <b>" + usd(a.spend24hCents / 100) + "</b>" + (a.tokens24h ? " · " + Math.round(a.tokens24h).toLocaleString("en-US") + " tok" : ""));
+    if (a.spend24hCents != null) {
+      lines.push("24h: <b>" + usd(a.spend24hCents / 100) + "</b>" + (a.tokens24h ? " · " + fmtTokens(a.tokens24h) + " tok" : ""));
+    }
     let budget = a.dailyBudgetUsd;
     try { if (budgets?.effective) budget = budgets.effective() ?? budget; } catch {}
+    let pct = null;
     if (budget != null) {
-      const pct = budget > 0 ? Math.round(((a.todayCostCents || 0) / 100 / budget) * 100) : 0;
-      lines.push("Daily budget: " + usd(budget) + " · " + pct + "% used");
+      pct = budget > 0 ? Math.round(((a.todayCostCents || 0) / 100 / budget) * 100) : 0;
+      lines.push("Daily budget: <b>" + usd(budget) + "</b> · <code>" + progressBar(pct, 10) + "</code>");
     }
     const ps = listProjects();
     if (ps.length) {
       const all = listMissions();
-      lines.push("", "<b>Missions by project</b>");
-      for (const p of ps.slice(0, 8)) {
+      lines.push("", "<b>" + ICONS.projects + " Missions by project</b>");
+      for (const p of ps.slice(0, 6)) {
         const pm = missionsOfProject(p.id, all);
         const sum = pm.reduce((s, m) => s + Number(m.costUsd || 0), 0);
-        lines.push("📁 " + esc(short(p.name, 24)) + " · " + usd(sum) + " · " + pm.length + " missions");
+        lines.push(ICONS.projects + " " + esc(short(p.name, 24)) + " · <b>" + usd(sum) + "</b> · " + pm.length + " missions");
       }
     }
     const byAgent = Array.isArray(a.byAgent) ? a.byAgent.slice(0, 5) : [];
     if (byAgent.length) {
-      lines.push("", "<b>Top agents (24h window)</b>");
-      for (const x of byAgent) lines.push("· " + esc(x.name || x.agentId || "agent") + " · " + usd((x.costCents || 0) / 100));
+      lines.push("", "<b>" + ICONS.agents + " Top agents (24h)</b>");
+      for (const x of byAgent) lines.push("· " + esc(x.name || x.agentId || "agent") + " · <b>" + usd((x.costCents || 0) / 100) + "</b>");
     }
     const active = listMissions().filter((m) => ACTIVE.has(m.status));
     if (active.length) {
-      lines.push("", "<b>Active missions</b>");
-      for (const m of active.slice(0, 5)) lines.push("· " + esc(short(m.title, 32)) + " · " + usd(m.costUsd) + (m.budgetCapUsd ? " / " + usd(m.budgetCapUsd) : ""));
+      lines.push("", "<b>" + ICONS.missions + " Active missions</b>");
+      for (const m of active.slice(0, 5)) lines.push("· " + esc(short(m.title, 30)) + " · " + usd(m.costUsd) + (m.budgetCapUsd ? " / " + usd(m.budgetCapUsd) : ""));
     }
-    lines.push("<i>Updated " + kyivTime() + "</i>");
-    return { text: lines.join("\n"), rows: [[btn("↻ Refresh", "cp:spend"), btn("☰ Menu", "cp:menu")]] };
+    const card = renderRichCard({
+      icon: ICONS.spend,
+      title: "Spend",
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: [homeFooter("cp:spend")],
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
-
-  function listPlaybooksSafe() {
-    if (!playbooks || typeof playbooks.list !== "function") return [];
-    const res = playbooks.list();
-    return Array.isArray(res) ? res : (Array.isArray(res?.playbooks) ? res.playbooks : []);
-  }
-
-  function triggersPanel() {
-    if (!triggers) return { text: "<b>⚡ Triggers</b>\nTriggers engine unavailable.", rows: [menuRow()] };
+  // ---------- Triggers ----------
+  function triggersPanel(pageArg = 1) {
+    if (!triggers) {
+      return { text: ICONS.triggers + " <b>Triggers</b>\nTriggers engine unavailable.", rows: [homeFooter()] };
+    }
     const list = triggers.list();
     const paused = triggers.isPaused();
-    const lines = ["<b>⚡ Triggers</b> · " + list.length + (paused ? " · ⏸ <b>PAUSED</b>" : "")];
+    const { page, pages, items } = pageSlice(list, pageArg);
+    const lines = [];
     const rows = [];
     if (!list.length) {
       lines.push("No triggers configured yet.");
     } else {
-      for (const t of list.slice(0, PAGE)) {
-        const icon = t.enabled ? "🟢" : "⚪";
-        const kindTag = t.kind === "cron" ? "⏰" : t.kind === "webhook" ? "🔗" : "⚡";
+      for (const t of items) {
+        const dot = t.enabled ? ICONS.live : ICONS.offline;
+        const kindIcon = triggerKindIcon(t.kind);
         const fires = Number(t.fireCount || 0);
         const last = t.lastResult?.status ? " · last: " + esc(t.lastResult.status) : "";
-        lines.push(icon + " " + kindTag + " <b>" + esc(short(t.name, 30)) + "</b> · " + fires + " fires" + last);
+        lines.push(dot + " " + kindIcon + " <b>" + esc(short(t.name, 28)) + "</b> · " + fires + " fires" + last);
         const r = ref(t.id);
         rows.push([
-          btn((t.enabled ? "⏸ Disable " : "▶ Enable ") + short(t.name, 16), "cp:trgt:" + r),
-          btn("⚡ Fire", "cp:trgf:" + r),
+          btn((t.enabled ? ICONS.disable + " Disable " : ICONS.enable + " Enable ") + short(t.name, 14), "cp:trgt:" + r),
+          btn(ICONS.fire + " Fire", "cp:trgf:" + r, "primary"),
         ]);
       }
     }
+    const pager = pagerRow("cp:triggers", page, pages);
+    if (pager) rows.push(pager);
+
+    const ctrl = [];
     if (!triggers.envPaused()) {
-      rows.push([btn(paused ? "▶ Resume all triggers" : "⏸ Pause all triggers", "cp:trgp:" + (paused ? "0" : "1"))]);
+      ctrl.push(
+        btn(
+          paused ? ICONS.resume + " Resume All" : ICONS.pause + " Pause All",
+          "cp:trgp:" + (paused ? "0" : "1"),
+          paused ? "success" : "danger"
+        )
+      );
     }
-    rows.push([btn("↻ Refresh", "cp:triggers"), openBtn("?view=triggers", "Open Triggers")]);
-    rows.push(menuRow());
-    return { text: lines.join("\n"), rows };
+    if (openBtn) ctrl.push(openBtn({ view: "triggers" }, ICONS.open + " Open Triggers ↗"));
+    if (ctrl.length) rows.push(ctrl);
+    rows.push(homeFooter("cp:triggers:" + page));
+
+    const card = renderRichCard({
+      icon: ICONS.triggers,
+      title: "Triggers",
+      statusLine: "<b>" + list.length + "</b> configured" + (paused ? " · " + ICONS.pause + " <b>PAUSED</b>" : "") + (pages > 1 ? " · page " + page + "/" + pages : ""),
+      lines,
+      footer: "Updated " + kyivTime(),
+      buttons: rows,
+    });
+    return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
   }
 
   // ---------- Commands ----------
-  // Returns a panel or null if the command is not ours.
   async function handleCommand(cmd, arg, chatId) {
-    if (cmd === "start" || cmd === "menu") return mainMenu();
+    if (cmd === "start" || cmd === "panel" || cmd === "menu") return mainMenu();
+    if (cmd === "help") {
+      const card = buildHelpCard({ openBtn });
+      return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
+    }
     if (cmd === "projects" || cmd === "project") {
       if (arg) {
         const p = listProjects().find((x) => x.id === arg || x.name.toLowerCase() === arg.toLowerCase());
         if (p) return projectCard(p.id);
       }
-      return projectsList();
+      return projectsList(1);
     }
     if (cmd === "mission" && arg && !STATUS_FILTERS.some(([k]) => k === arg.trim().toLowerCase())) {
       if (!missions || typeof missions.create !== "function") {
-        return { text: "🔴 Missions engine unavailable.", rows: [menuRow()] };
+        return { text: ICONS.failed + " Missions engine unavailable.", rows: [homeFooter()] };
       }
       const parsed = parseMissionCommand(arg, listProjects());
       if (!parsed || parsed.error) {
-        return { text: "🔴 " + esc(parsed?.error || "Usage: /mission [@project] <goal>"), rows: [menuRow()] };
+        return { text: ICONS.failed + " " + esc(parsed?.error || "Usage: /mission [@project] <goal>"), rows: [homeFooter()] };
       }
       const created = missions.create({
         goal: parsed.goal,
@@ -708,40 +878,53 @@ export function createProjectsPanel(deps) {
     if (cmd === "missions" || cmd === "mission") {
       const f = filterOf(chatId);
       if (arg && STATUS_FILTERS.some(([k]) => k === arg.toLowerCase())) f.status = arg.toLowerCase();
-      return missionsList(chatId);
+      return missionsList(chatId, 1);
     }
     if (cmd === "pipeline") {
       if (!playbooks || typeof playbooks.start !== "function") {
-        return { text: "🔴 Playbooks engine unavailable.", rows: [menuRow()] };
+        return { text: ICONS.failed + " Playbooks engine unavailable.", rows: [homeFooter()] };
       }
       const pbs = listPlaybooksSafe();
       const parsed = parsePipelineCommand(arg, pbs);
       if (!parsed || parsed.error) {
         const names = pbs.slice(0, 8).map((p) => "• <code>" + esc(p.id) + "</code> — " + esc(p.name)).join("\n");
-        return {
-          text: "<b>/pipeline &lt;playbook&gt; &lt;task&gt;</b>\n" + (parsed?.error ? "🔴 " + esc(parsed.error) + "\n" : "") + (names ? "\nAvailable:\n" + names : ""),
-          rows: [menuRow()],
-        };
+        const card = renderRichCard({
+          icon: ICONS.playbooks,
+          title: "/pipeline <playbook> <task>",
+          lines: [
+            parsed?.error ? ICONS.failed + " " + esc(parsed.error) : null,
+            names ? "Available playbooks:\n" + names : "No playbooks configured.",
+          ],
+          buttons: [homeFooter()],
+        });
+        return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
       }
       const run = playbooks.start(parsed.playbook.id, { task: parsed.task });
-      return {
-        text: "🚀 <b>Pipeline started</b>\n" + esc(parsed.playbook.name) + "\n<i>" + esc(short(parsed.task, 160)) + "</i>",
-        rows: [[openBtn("?view=playbooks&run=" + encodeURIComponent(run.id), "Open run")], menuRow()],
-      };
+      const rows = [];
+      if (openBtn) rows.push([openBtn({ view: "playbooks", run: run.id }, ICONS.open + " Open Run ↗", "primary")]);
+      rows.push(homeFooter());
+      const card = renderRichCard({
+        icon: ICONS.playbooks,
+        title: "Pipeline started",
+        statusLine: "<b>" + esc(parsed.playbook.name) + "</b>",
+        subtitle: short(parsed.task, 200),
+        footer: "Started " + kyivTime(),
+        buttons: rows,
+      });
+      return { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options };
     }
-    if (cmd === "triggers") return triggersPanel();
-    if (cmd === "nodes" || cmd === "machines") return nodesPanel();
+    if (cmd === "triggers") return triggersPanel(1);
+    if (cmd === "nodes" || cmd === "machines") return nodesPanel(1);
     if (cmd === "spend") return spendPanel();
     if (cmd === "approvals") return approvalsPanel();
     if (cmd === "cancel") {
-      if (pending.delete(String(chatId))) return { text: "Cancelled.", rows: [menuRow()] };
+      if (pending.delete(String(chatId))) return { text: ICONS.cancel + " Cancelled.", rows: [homeFooter()] };
       return null;
     }
     return null;
   }
 
   // ---------- Callbacks ----------
-  // Returns null if not ours, else { panel?, note, ok?, alert? }.
   async function handleCallback(query) {
     const data = String(query.data || "");
     if (!data.startsWith("cp:")) return null;
@@ -751,62 +934,65 @@ export function createProjectsPanel(deps) {
     const a1 = parts[2];
     const a2 = parts[3];
     try {
-      if (op === "menu") return { panel: await mainMenu(), note: "Menu" };
-      if (op === "projects") return { panel: await projectsList(), note: "Projects" };
+      if (op === "menu") return { panel: await mainMenu(), note: "Home" };
+      if (op === "help") {
+        const card = buildHelpCard({ openBtn });
+        return { panel: { text: card.html, rows: card.rows, link_preview_options: card.link_preview_options }, note: "Help" };
+      }
+      if (op === "projects") return { panel: await projectsList(a1 || 1), note: "Projects" };
       if (op === "proj") return { panel: await projectCard(deref(a1)), note: "Project" };
       if (op === "projh") return { panel: await projectCard(deref(a1), { force: true }), note: "Health checked" };
-      if (op === "missions") return { panel: missionsList(chatId), note: "Missions" };
+      if (op === "missions") return { panel: missionsList(chatId, a1 || 1), note: "Missions" };
       if (op === "mproj") {
         const f = filterOf(chatId);
         f.projectId = deref(a1);
         f.status = "all";
-        return { panel: missionsList(chatId), note: "Missions" };
+        return { panel: missionsList(chatId, 1), note: "Missions" };
       }
       if (op === "mf") {
         if (STATUS_FILTERS.some(([k]) => k === a1)) filterOf(chatId).status = a1;
-        return { panel: missionsList(chatId), note: "Filter" };
+        return { panel: missionsList(chatId, 1), note: "Filter" };
       }
       if (op === "mp") {
         filterOf(chatId).projectId = a1 === "all" ? null : deref(a1);
-        return { panel: missionsList(chatId), note: "Filter" };
+        return { panel: missionsList(chatId, 1), note: "Filter" };
       }
       if (op === "msn") return { panel: missionCard(deref(a1)), note: "Mission" };
-      if (op === "nodes") return { panel: nodesPanel(), note: "Machines" };
+      if (op === "nodes") return { panel: nodesPanel(a1 || 1), note: "Machines" };
       if (op === "approvals") return { panel: approvalsPanel(), note: "Approvals" };
       if (op === "src") {
-        // cp:src:<sourceId>:<action>:<itemRef> — generic action on an extra approval source
         const src = approvalSources.find((x) => x.id === a1);
         if (!src || typeof src.onAction !== "function") return { panel: approvalsPanel(), note: "Source not available" };
         const note = await src.onAction(a2, deref(parts[4]));
         return { panel: approvalsPanel(), note: note || "Done" };
       }
       if (op === "spend") return { panel: spendPanel(), note: "Spend" };
-      if (op === "triggers") return { panel: triggersPanel(), note: "Triggers" };
+      if (op === "triggers") return { panel: triggersPanel(a1 || 1), note: "Triggers" };
       if (op === "trgt") {
         if (!triggers) throw new Error("triggers unavailable");
         const id = deref(a1);
         const cur = triggers.get(id);
         triggers.update(id, { enabled: !cur.enabled });
-        return { panel: triggersPanel(), note: cur.enabled ? "Disabled" : "Enabled" };
+        return { panel: triggersPanel(1), note: cur.enabled ? "Disabled" : "Enabled" };
       }
       if (op === "trgf") {
         if (!triggers) throw new Error("triggers unavailable");
         const id = deref(a1);
         const res = triggers.fireManual(id, {});
         const st = res.run?.status || "fired";
-        return { panel: triggersPanel(), note: st === "fired" ? "Triggered!" : "Result: " + st };
+        return { panel: triggersPanel(1), note: st === "fired" ? "Triggered!" : "Result: " + st };
       }
       if (op === "trgp") {
         if (!triggers) throw new Error("triggers unavailable");
         const nextPaused = a1 === "1";
         triggers.setPaused(nextPaused);
-        return { panel: triggersPanel(), note: nextPaused ? "All triggers paused" : "Triggers resumed" };
+        return { panel: triggersPanel(1), note: nextPaused ? "All triggers paused" : "Triggers resumed" };
       }
       if (op === "drain") {
         const id = deref(a1);
         if (!nodes?.setDraining) throw new Error("nodes unavailable");
         const out = nodes.setDraining(id, a2 === "1");
-        return { panel: nodesPanel(), note: out.draining ? "Draining" : "Drain off" };
+        return { panel: nodesPanel(1), note: out.draining ? "Draining" : "Drain off" };
       }
       if (op === "nudge") {
         const id = deref(a1);
@@ -816,8 +1002,8 @@ export function createProjectsPanel(deps) {
         pending.set(String(chatId), { kind: "nudge", id, messageId: query.message?.message_id || null, at: Date.now() });
         return {
           panel: {
-            text: "💬 <b>Nudge</b> · " + esc(short(m.title, 50)) + "\nSend the nudge text as your next message, or /cancel.",
-            rows: [[btn("Cancel", "cp:pcancel:" + ref(id))]],
+            text: ICONS.nudge + " <b>Nudge</b> · " + esc(short(m.title, 50)) + "\nSend the nudge text as your next message, or /cancel.",
+            rows: [[btn(ICONS.cancel + " Cancel", "cp:pcancel:" + ref(id), "danger")]],
           },
           note: "Send nudge text",
         };
@@ -829,8 +1015,8 @@ export function createProjectsPanel(deps) {
         pending.set(String(chatId), { kind: "newmission", id: pid, messageId: query.message?.message_id || null, at: Date.now() });
         return {
           panel: {
-            text: "➕ <b>New mission</b> · 📁 " + esc(p.name) + "\nSend the mission goal as your next message, or /cancel.",
-            rows: [[btn("Cancel", "cp:pcancel")]],
+            text: ICONS.add + " <b>New Mission</b> · " + ICONS.projects + " " + esc(p.name) + "\nSend the mission goal as your next message, or /cancel.",
+            rows: [[btn(ICONS.cancel + " Cancel", "cp:pcancel", "danger")]],
           },
           note: "Send mission goal",
         };
@@ -842,93 +1028,100 @@ export function createProjectsPanel(deps) {
         if (p?.kind === "newmission") return { panel: await projectCard(p.id), note: "Cancelled" };
         return { panel: await mainMenu(), note: "Cancelled" };
       }
-      return { note: "unknown action", ok: false };
+      return { note: "Unknown action — tap Home to refresh", ok: false };
     } catch (e) {
       return { note: e.message || "failed", ok: false, alert: true };
     }
   }
 
-  // Called after an existing ms:* action so the panel mission card stays a panel card.
   function isPanelMissionMessage(query) {
     const kb = query?.message?.reply_markup?.inline_keyboard || [];
     return kb.some((row) => row.some((b) => String(b.callback_data || "").startsWith("cp:")));
   }
 
   // ---------- Pending text input ----------
-  // Returns a reply panel or null when nothing is pending.
   async function handleText(chatId, text) {
     const key = String(chatId);
     const p = pending.get(key);
     if (!p) return null;
     pending.delete(key);
-    if (Date.now() - p.at > PENDING_TTL_MS) return { text: "Prompt expired. Open the panel again.", rows: [menuRow()] };
+    if (Date.now() - p.at > PENDING_TTL_MS) return { text: ICONS.waiting + " Prompt expired. Open the panel again.", rows: [homeFooter()] };
     const body = String(text || "").trim();
     if (p.kind === "nudge") {
       try {
         const m = missions.nudge(p.id, body, "telegram");
         const card = missionCard(m.id);
-        return { text: "💬 <b>Nudged</b> · " + esc(short(m.title, 50)) + "\n<blockquote>" + esc(short(body, 240)) + "</blockquote>\n\n" + card.text, rows: card.rows, ctx: card.ctx };
+        return { ...card, text: ICONS.nudge + " <b>Nudge sent</b>\n\n" + card.text };
       } catch (e) {
-        return { text: "🔴 <b>Nudge failed</b> · " + esc(e.message || "error"), rows: [[btn("Open mission", "cp:msn:" + ref(p.id))], menuRow()] };
+        return { text: ICONS.failed + " Nudge failed: " + esc(e.message || "error"), rows: [homeFooter()] };
       }
     }
     if (p.kind === "newmission") {
       try {
         const proj = getProject(p.id);
-        const payload = { goal: body.slice(0, 4000), projectIds: [p.id] };
-        if (proj?.defaultTopologyId) payload.topologyId = proj.defaultTopologyId;
-        const m = missions.create(payload);
+        const m = missions.create({
+          goal: body,
+          projectIds: [p.id],
+          topologyId: proj?.defaultTopologyId || null,
+        });
         const card = missionCard(m.id);
-        return { text: "🧠 <b>Mission started</b> · 📁 " + esc(proj?.name || p.id) + "\n\n" + card.text, rows: card.rows, ctx: card.ctx };
+        return { ...card, text: ICONS.missions + " <b>Mission started</b>\n\n" + card.text };
       } catch (e) {
-        return { text: "🔴 <b>Could not start mission</b> · " + esc(e.message || "error"), rows: [[btn("‹ Project", "cp:proj:" + ref(p.id))], menuRow()] };
+        return { text: ICONS.failed + " Could not start mission: " + esc(e.message || "error"), rows: [homeFooter()] };
       }
     }
     return null;
   }
 
-  // ---------- Environment health watch (debounced DOWN/UP pushes) ----------
-  async function checkEnvironments({ notify } = {}) {
-    if (!projects || envBusy) return [];
+  // ---------- Debounced environment DOWN/UP alerts ----------
+  async function checkEnvironments(notifyFn, { force = true } = {}) {
+    if (!projects?.list || !projects?.checkHealth || envBusy) return [];
     envBusy = true;
-    const events = [];
+    const transitions = [];
     try {
-      const stored = readJson(ENV_STATE_FILE, null);
-      const states = stored && typeof stored === "object" ? stored : {};
-      const live = new Set();
+      const store = readJson(ENV_STATE_FILE, null);
+      const saved = store && typeof store === "object" ? { ...store } : {};
+      let dirty = false;
       for (const p of listProjects()) {
-        const checks = await healthOf(p.id);
-        for (const c of checks) {
-          if (!c.healthzUrl) continue;
-          const key = p.id + ":" + c.envId;
-          live.add(key);
-          const { state, transition } = stepEnvState(states[key], c.status);
-          states[key] = state;
-          if (transition) events.push({ project: p, env: c, ...transition });
+        const envs = (p.environments || []).filter((e) => e.healthzUrl);
+        if (!envs.length) continue;
+        const checks = await healthOf(p.id, force);
+        for (const env of envs) {
+          const c = checks.find((x) => x.envId === env.id);
+          const key = p.id + ":" + env.id;
+          const { state, transition } = stepEnvState(saved[key], c?.status);
+          saved[key] = state;
+          dirty = true;
+          if (!transition) continue;
+          const down = transition.to === "down";
+          const card = renderRichCard({
+            icon: down ? ICONS.down : ICONS.live,
+            title: p.name + " · " + env.name + (down ? " is DOWN" : " recovered"),
+            lines: [
+              down
+                ? (c?.error ? esc(short(c.error, 160)) : "Health check failed")
+                : (c?.latencyMs != null ? "Responding in <b>" + c.latencyMs + "ms</b>" : "Healthy again"),
+              env.url ? "<a href=\"" + esc(env.url) + "\">" + esc(env.url) + "</a>" : null,
+            ],
+            footer: "Checked " + kyivTime(),
+            buttons: [[btn(ICONS.projects + " Open " + short(p.name, 16), "cp:proj:" + ref(p.id)), btn(ICONS.home + " Home", "cp:menu")]],
+          });
+          transitions.push({ projectId: p.id, envId: env.id, ...transition });
+          if (typeof notifyFn === "function") {
+            await notifyFn(card.html, card.rows, { category: "environments", critical: down }).catch(() => {});
+          }
         }
       }
-      for (const k of Object.keys(states)) if (!live.has(k)) delete states[k];
-      try { writeJson(ENV_STATE_FILE, states); } catch {}
+      if (dirty) try { writeJson(ENV_STATE_FILE, saved); } catch {}
     } finally {
       envBusy = false;
     }
-    if (notify) {
-      for (const ev of events) {
-        const down = ev.to === "down";
-        const text = (down ? "🔴 <b>Environment DOWN</b>" : "🟢 <b>Environment UP</b>") + " · " + esc(ev.project.name) + " · " + esc(ev.env.name)
-          + (down && ev.env.error ? "\n" + esc(short(ev.env.error, 120)) : "")
-          + (ev.env.url ? "\n<a href=\"" + esc(ev.env.url) + "\">" + esc(ev.env.url) + "</a>" : "")
-          + "\n<i>" + kyivTime() + "</i>";
-        const rows = [[btn("📁 " + short(ev.project.name, 20), "cp:proj:" + ref(ev.project.id)), btn("☰ Menu", "cp:menu")]];
-        try { await notify(text, rows, { category: "environments" }); } catch {}
-      }
-    }
-    return events;
+    return transitions;
   }
 
-  function startEnvWatch(notify, intervalMs = ENV_WATCH_INTERVAL_MS) {
-    if (envTimer || !projects) return;
-    envTimer = setInterval(() => { checkEnvironments({ notify }).catch(() => {}); }, intervalMs);
+  function startEnvWatch(notifyFn) {
+    if (envTimer) return;
+    envTimer = setInterval(() => { checkEnvironments(notifyFn).catch(() => {}); }, ENV_WATCH_INTERVAL_MS);
     envTimer.unref?.();
   }
 
@@ -941,6 +1134,7 @@ export function createProjectsPanel(deps) {
     approvalsPanel,
     nodesPanel,
     spendPanel,
+    triggersPanel,
     handleCommand,
     handleCallback,
     handleText,
@@ -949,6 +1143,5 @@ export function createProjectsPanel(deps) {
     sourceButton,
     checkEnvironments,
     startEnvWatch,
-    menuRow,
   };
 }
