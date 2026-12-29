@@ -2,6 +2,8 @@
 // server/index.js loads this module after the shell guard is installed.
 import { resolveListen } from "./security/control-plane.js";
 import express from "express";
+import { compression } from "./security/compression.js";
+import { slimState } from "./store/slim-state.js";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,6 +68,7 @@ const control = createControl({ memory, demoStore, refresh: (broadcast) => runti
 
 const app = express();
 app.disable("x-powered-by");
+app.use(compression());
 app.set("trust proxy", 1);
 const jsonParser = express.json({ limit: "256kb" });
 // Artifact uploads (multipart / base64 up to the artifact cap) read their own raw body.
@@ -115,7 +118,8 @@ app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
 app.get(/^(?!\/(api|ws|healthz)).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ noServer: true });
+// Dashboard sockets carry the slim snapshot; compress large frames (state) per message.
+const wss = new WebSocketServer({ noServer: true, perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 6 }, serverNoContextTakeover: true, clientNoContextTakeover: true } });
 const workerWss = new WebSocketServer({ noServer: true });
 memory.wss = wss;
 
@@ -137,6 +141,7 @@ function syncDescriptor(msg) {
 }
 
 function sendAll(msg) {
+  if (msg && msg.type === "state" && msg.state) msg = { ...msg, state: slimState(msg.state) };
   let out = msg;
   if (msg && msg.type !== "logs" && msg.seq == null) {
     const d = syncDescriptor(msg);
@@ -188,7 +193,7 @@ server.on("upgrade", (req, socket, head) => {
 wss.on("connection", async (ws) => {
   if (!memory.state) await runtime.refresh(false);
   try { ws.send(JSON.stringify({ type: "sync_hello", seq: syncHead() })); } catch {}
-  ws.send(JSON.stringify({ type: "state", state: memory.state }));
+  ws.send(JSON.stringify({ type: "state", state: slimState(memory.state) }));
   ws.isAlive = true;
   ws.sub = null;
   ws.on("pong", () => { ws.isAlive = true; });

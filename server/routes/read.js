@@ -2,11 +2,22 @@
 import { fetchLogs, uuid, iso, q } from "../adapters/paperclip.js";
 import { demoLogs, demoComments } from "../adapters/demo.js";
 import { getActiveAdapter } from "../adapters/registry.js";
+import { slimState, findIssue } from "../store/slim-state.js";
 
 export function mountRead(app, { memory, demoStore, runtime }) {
-  app.get("/api/state", async (_req, res) => {
+  app.get("/api/state", async (req, res) => {
     if (!memory.state) await runtime.refresh(false);
-    res.json(memory.state);
+    // ?slim=1 drops issue descriptions and run results/tails (dashboard UI).
+    const slim = req.query?.slim === "1" || req.query?.slim === "true";
+    res.json(slim ? slimState(memory.state) : memory.state);
+  });
+
+  // One issue with its full description, loaded on demand by the Inspector.
+  app.get("/api/issues/:id", async (req, res) => {
+    if (!memory.state) await runtime.refresh(false);
+    const issue = findIssue(memory.state, req.params.id);
+    if (!issue) return res.status(404).json({ error: "issue not found" });
+    res.json(issue);
   });
 
   app.get("/api/logs", async (req, res) => {

@@ -36,9 +36,8 @@ function readLocalBudget() {
 }
 
 // Company-wide daily budget (moved here from the lonely Analytics > Budgets sub-tab).
-function BudgetsSection({ sectionRef, onOpenAgents, onClose }) {
+function BudgetsSection({ sectionRef, onOpenAgents, onClose, todayCents = null }) {
   const [budgetText, setBudgetText] = useState("");
-  const [todayCents, setTodayCents] = useState(null);
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState(false);
   const timer = useRef(null);
@@ -59,7 +58,6 @@ function BudgetsSection({ sectionRef, onOpenAgents, onClose }) {
       }
       try { localStorage.removeItem("swarm.budgetUsd"); } catch {}
     }).catch((e) => setErr(e.message || "Could not load budgets"));
-    api("/api/state").then((st) => { if (!cancelled) setTodayCents(Number(st?.analytics?.todayCostCents || 0)); }).catch(() => {});
     return () => { cancelled = true; clearTimeout(timer.current); };
   }, []);
   const budgetUsd = budgetText === "" ? null : Number(budgetText);
@@ -115,6 +113,7 @@ export default function SettingsDrawer({
   notifyErr = "",
   onToggleNotify,
   onOpenAgents,
+  todayCents = null,
 }) {
   const pluginsRef = useRef(null);
   const budgetsRef = useRef(null);
@@ -236,7 +235,7 @@ export default function SettingsDrawer({
   return (
     <DrawerShell open onClose={onClose} icon={<Settings size={16} strokeWidth={1.75} />} title="Settings" subtitle="Dashboard, alerts & integrations" label="Settings" size="md" container={container} onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget?.focus?.({ preventScroll: true }); }}>
       <div className="space-y-4">
-        <BudgetsSection sectionRef={budgetsRef} onOpenAgents={onOpenAgents} onClose={onClose} />
+        <BudgetsSection sectionRef={budgetsRef} onOpenAgents={onOpenAgents} onClose={onClose} todayCents={todayCents} />
 
         <section className="glass p-3 space-y-2" aria-labelledby="settings-backup-title" data-settings-backup="1">
           <div id="settings-backup-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Backup</div>
