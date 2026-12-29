@@ -347,6 +347,8 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   let projectsRef = projects;
   function setMissions(ref) { missionsRef = ref || null; }
   function setProjects(ref) { projectsRef = ref || null; }
+  let triggersRef = null;
+  function setTriggers(ref) { triggersRef = ref || null; }
   let playbooks = null;
   let runs = null;
   let timer = null;
@@ -621,6 +623,14 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     try { memory.sendAll({ type: "playbook_run", run: decorated }); } catch {}
     if (memory.telegram && typeof memory.telegram.onPlaybookFinish === "function") {
       Promise.resolve(memory.telegram.onPlaybookFinish(decorated)).catch(() => {});
+    }
+    if (triggersRef && typeof triggersRef.onInternalEvent === "function") {
+      const evType = status === "done"
+        ? "pipeline.completed"
+        : (status === "failed" || status === "rejected" ? "pipeline.failed" : null);
+      if (evType) {
+        try { triggersRef.onInternalEvent(evType, { pipeline: decorated }); } catch {}
+      }
     }
     stopTimerIfIdle();
   }
@@ -1027,6 +1037,10 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
         adapterMode: run.mode,
         pipelineRunId: run.id,
         pipelineStepId: s.id,
+        triggerId: run.triggerId || null,
+        triggerRunId: run.triggerRunId || null,
+        triggerChainDepth: run.triggerChainDepth || 0,
+        triggerChainIds: run.triggerChainIds || [],
         inputSources,
       });
       s.missionId = created.id;
@@ -1589,6 +1603,10 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
       gates: [],
       error: null,
       tgMessageId: null,
+      triggerId: body.triggerId ? String(body.triggerId).slice(0, 80) : null,
+      triggerRunId: body.triggerRunId ? String(body.triggerRunId).slice(0, 80) : null,
+      triggerChainDepth: Number(body.triggerChainDepth || 0) || 0,
+      triggerChainIds: Array.isArray(body.triggerChainIds) ? body.triggerChainIds.map((x) => String(x).slice(0, 80)).slice(0, 20) : [],
       startedAt: nowIso(),
       finishedAt: null,
     };
@@ -1836,5 +1854,5 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return run.tgMessageId;
   }
 
-  return { setMissions, setProjects, list, get, create, update, remove, restoreDefaults, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
+  return { setMissions, setProjects, setTriggers, list, get, create, update, remove, restoreDefaults, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }

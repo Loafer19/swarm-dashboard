@@ -859,6 +859,8 @@ function viewPr(url, cwd) {
 export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null }) {
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
+  let triggersRef = null;
+  function setTriggers(t) { triggersRef = t; }
   let missions = null;
   let archiveCache = null;
   allMissionsProvider = () => load().concat(loadArchive());
@@ -1816,6 +1818,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       try { memoryScopes?.recordMissionCompleted?.(m.id); } catch {}
       try { memoryRetro?.generateForMission?.(m); } catch {}
     }
+    if (triggersRef && typeof triggersRef.onInternalEvent === "function") {
+      const evType = status === "done"
+        ? "mission.completed"
+        : (status === "failed" || status === "budget_stopped" || status === "error" ? "mission.failed" : null);
+      if (evType) {
+        try { triggersRef.onInternalEvent(evType, { mission: present(m) }); } catch {}
+      }
+    }
     if (memory.telegram && typeof memory.telegram.onMissionFinish === "function") {
       Promise.resolve(memory.telegram.onMissionFinish(present(m))).catch(() => {});
     }
@@ -2541,6 +2551,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     m._pendingCompleteSummary = ("PR ready: " + prLabel).slice(0, 500);
     escalateToHuman(m, "PR ready — approve? " + prLabel + ". Approve to complete the mission, or Nudge to continue.", "Mission PR is ready for approval");
     if (m.escalation) m.escalation.kind = "pr_ready";
+    if (triggersRef && typeof triggersRef.onInternalEvent === "function") {
+      try { triggersRef.onInternalEvent("mission.pr_ready", { mission: present(m) }); } catch {}
+    }
     return true;
   }
 
@@ -3507,6 +3520,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       parentMissionId: payload.parentMissionId ? String(payload.parentMissionId).slice(0, 80) : null,
       pipelineRunId: payload.pipelineRunId ? String(payload.pipelineRunId).slice(0, 80) : null,
       pipelineStepId: payload.pipelineStepId ? String(payload.pipelineStepId).slice(0, 80) : null,
+      triggerId: payload.triggerId ? String(payload.triggerId).slice(0, 80) : null,
+      triggerRunId: payload.triggerRunId ? String(payload.triggerRunId).slice(0, 80) : null,
+      triggerChainDepth: Number(payload.triggerChainDepth || 0) || 0,
+      triggerChainIds: Array.isArray(payload.triggerChainIds) ? payload.triggerChainIds.map((x) => String(x).slice(0, 80)).slice(0, 20) : [],
       followUp: Boolean(payload.parentMissionId) && (payload.followUp === true || Array.isArray(payload.inputArtifactIds) || Array.isArray(payload.inputItems)),
       inputs: null,
       domain: payload.domain ? String(payload.domain).trim().slice(0, 60) : null,
@@ -3991,6 +4008,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   return {
     boot,
     setProjects,
+    setTriggers,
     list,
     listSummary,
     toSummary,

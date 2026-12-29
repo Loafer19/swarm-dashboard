@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints, Zap } from "lucide-react";
 import ProjectsView from "./views/ProjectsView.jsx";
 import MemoryView from "./views/MemoryView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
 import AgentsPanel from "./features/AgentsPanel.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
 import PlaybooksView from "./views/PlaybooksView.jsx";
+import TriggersView from "./views/TriggersView.jsx";
 import MissionsPanel from "./features/MissionsPanel.jsx";
 import Inspector from "./features/Inspector.jsx";
 import NewTaskModal from "./features/NewTaskModal.jsx";
@@ -144,6 +145,7 @@ const BASE_MODES = [
   { id: "missions", label: "Missions", icon: Cpu },
   { id: "memory", label: "Memory", icon: Database },
   { id: "playbooks", label: "Playbooks", icon: Workflow },
+  { id: "triggers", label: "Triggers", icon: Zap },
   { id: "nodes", label: "Machines", icon: Server },
   { id: "analytics", label: "Analytics", icon: ChartColumn },
 ];
@@ -185,6 +187,7 @@ function readDeepLink() {
     let sub = subParam || null;
     let tab = "dag";
     if (missionId || viewParam === "missions") mode = "missions";
+    else if (viewParam === "triggers") mode = "triggers";
     else if (runId || editId) mode = "playbooks";
     else if (projectId) { mode = "projects"; sub = "overview"; }
     else if (viewParam === "machines") { mode = "nodes"; }
@@ -237,7 +240,9 @@ export default function App() {
   const [nodesSub, setNodesSub] = useState(initialNav.nodesSub);
   const [analyticsSub, setAnalyticsSub] = useState(initialNav.analyticsSub);
   const [playbooksSub, setPlaybooksSub] = useState(initialLink.tab === "topology" ? "topology" : "dag");
-  const [playbookEdit, setPlaybookEdit] = useState(initialLink.editId || null);
+  const [playbookEdit, setPlaybookEdit] = useState(initialLink.mode === "playbooks" ? (initialLink.editId || null) : null);
+  const [triggerEdit, setTriggerEdit] = useState(initialLink.mode === "triggers" ? (initialLink.editId || null) : null);
+  const [playbookRunFocus, setPlaybookRunFocus] = useState(initialLink.runId || null);
   const [selectedProjectId, setSelectedProjectId] = useState(initialNav.projectId || null);
   const [storeProjects, setStoreProjects] = useState([]);
   const [missionFocus, setMissionFocus] = useState(() => initialLink.missionId || null);
@@ -338,12 +343,15 @@ export default function App() {
       if (mode === "playbooks" && playbookEdit) {
         sp.set("edit", playbookEdit);
       }
+      if (mode === "triggers" && triggerEdit) {
+        sp.set("edit", triggerEdit);
+      }
       const nextSearch = "?" + sp.toString();
       if (window.location.search !== nextSearch) {
         window.history.pushState(null, "", window.location.pathname + nextSearch);
       }
     } catch {}
-  }, [mode, projectsSub, nodesSub, analyticsSub, selectedProjectId, project, missionFocus, missionTab, playbookEdit]);
+  }, [mode, projectsSub, nodesSub, analyticsSub, selectedProjectId, project, missionFocus, missionTab, playbookEdit, triggerEdit]);
 
   // Browser Back / Forward support
   useEffect(() => {
@@ -359,7 +367,9 @@ export default function App() {
       setProject(link.projectId || "all");
       setMissionFocus(link.missionId || null);
       setMissionTab(link.missionTab || "overview");
-      setPlaybookEdit(link.editId || null);
+      setPlaybookEdit(link.mode === "playbooks" ? (link.editId || null) : null);
+      setTriggerEdit(link.mode === "triggers" ? (link.editId || null) : null);
+      setPlaybookRunFocus(link.runId || null);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -964,7 +974,8 @@ export default function App() {
           </div>
         ) : mode === "memory" ? <MemoryView initialLayer={memoryLayer} container={mainRef.current} />
         : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
-          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={initialLink.runId} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
+          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={playbookRunFocus} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
+          : mode === "triggers" ? <TriggersView editId={triggerEdit} onEditChange={setTriggerEdit} onOpenMission={(mid) => { setMissionFocus(mid); setMissionTab("overview"); setMode("missions"); }} onOpenPipelineRun={(rid) => { setPlaybookRunFocus(rid); setPlaybookEdit(null); setMode("playbooks"); }} />
           : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />
           : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
