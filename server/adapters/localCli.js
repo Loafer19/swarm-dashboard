@@ -864,7 +864,60 @@ export function createLocalCliAdapter({ memory } = {}) {
     }
   }
 
-  async function prepareWorkspace(agent, runId) {
+  async function refExists(repoPath, ref) {
+  try {
+    const sha = String((await git(repoPath, ["rev-parse", "--verify", "--quiet", ref + "^{commit}"])).stdout || "").trim();
+    return Boolean(sha);
+  } catch {
+    return false;
+  }
+}
+
+// Pick the commit a new worktree starts from. Fetch the base branch first and prefer the
+// fresh origin/<base> so workers never analyze a stale local checkout (the hub clone's local
+// main can lag behind origin). Only remote-tracking refs are updated: no checkout, reset or
+// branch move touches the user's working tree. Offline or no remote: fall back to the local ref.
+async function resolveFreshBase(repoPath, base) {
+  const isSha = /^[0-9a-f]{7,40}$/i.test(base);
+  let branch = base;
+  if (base === "HEAD") {
+    branch = "";
+    try {
+      const sym = String((await git(repoPath, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])).stdout || "").trim();
+      branch = sym.replace(/^refs\/remotes\/origin\//, "");
+    } catch { /* origin/HEAD not set */ }
+    if (!branch) {
+      try { branch = String((await git(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout || "").trim(); } catch { branch = ""; }
+      if (branch === "HEAD") branch = "";
+    }
+    if (!branch) {
+      for (const c of ["main", "master"]) {
+        if (await refExists(repoPath, "origin/" + c) || await refExists(repoPath, c)) { branch = c; break; }
+      }
+    }
+  }
+  const remoteBranch = branch.startsWith("origin/") ? branch.slice("origin/".length) : branch;
+  const fetchable = remoteBranch && !isSha && /^[A-Za-z0-9._\/-]+$/.test(remoteBranch);
+  let fetched = false;
+  try {
+    if (fetchable) await git(repoPath, ["fetch", "--quiet", "origin", "+refs/heads/" + remoteBranch + ":refs/remotes/origin/" + remoteBranch]);
+    else await git(repoPath, ["fetch", "--quiet", "--prune", "origin"]);
+    fetched = true;
+  } catch {
+    // Explicit refspec fails for tags or when the branch only exists locally; try a plain fetch.
+    try {
+      if (fetchable) { await git(repoPath, ["fetch", "--quiet", "origin", remoteBranch]); fetched = true; }
+    } catch { /* offline or local-only ref */ }
+  }
+  if (fetched && remoteBranch && !isSha && await refExists(repoPath, "origin/" + remoteBranch)) {
+    return { ref: "origin/" + remoteBranch, fetched: true };
+  }
+  if (base !== "HEAD" && await refExists(repoPath, base)) return { ref: base, fetched };
+  if (branch && branch !== base && await refExists(repoPath, branch)) return { ref: branch, fetched };
+  return { ref: "HEAD", fetched };
+}
+
+async function prepareWorkspace(agent, runId) {
     const repoPath = path.resolve(String(agent.repoPath || ""));
     if (!fs.existsSync(repoPath)) fail(400, "repo path does not exist: " + agent.repoPath);
     let isDir = false;
@@ -878,21 +931,17 @@ export function createLocalCliAdapter({ memory } = {}) {
     const worktreePath = path.join(repoPath, ".swarm-worktrees", String(runId).replace(/[^a-z0-9_-]/gi, ""));
     fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
     const base = safeRef(agent.baseBranch) || "HEAD";
-    if (base !== "HEAD") {
-      const remoteRef = base.startsWith("origin/") ? base.slice("origin/".length) : base;
-      try { await git(repoPath, ["fetch", "origin", remoteRef]); } catch { /* offline or local-only ref */ }
-    } else {
-      try { await git(repoPath, ["fetch", "--prune", "origin"]); } catch { /* best-effort */ }
-    }
-    try {
-      await git(repoPath, ["worktree", "add", "-b", branch, worktreePath, base]);
+  const fresh = await resolveFreshBase(repoPath, base);
+  const startPoint = fresh.ref;
+  try {
+    await git(repoPath, ["worktree", "add", "-b", branch, worktreePath, startPoint]);
     } catch (e) {
       if (!fs.existsSync(worktreePath)) {
         try { await git(repoPath, ["worktree", "add", worktreePath, branch]); }
         catch (e2) { fail(500, "git worktree failed: " + String(e2.message || e.message || e).slice(0, 300)); }
       }
     }
-    return { cwd: worktreePath, worktreePath, branch, note: null };
+    return { cwd: worktreePath, worktreePath, branch, note: "base " + startPoint + (fresh.fetched ? "" : " (fetch failed, local ref)") };
   }
 
   function settle(run, status, error, code) {

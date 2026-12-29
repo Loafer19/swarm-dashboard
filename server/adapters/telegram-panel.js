@@ -382,8 +382,13 @@ export function createProjectsPanel(deps) {
       lines.push("", "🟡 <b>" + esc(escalationKindLabel(m.escalation?.kind)) + "</b>");
       const q = m.escalation?.question || m.escalation?.reason;
       if (q) lines.push("<blockquote>" + esc(short(q, 400)) + "</blockquote>");
-    } else if (!ACTIVE.has(m.status) && (m.summary || m.error)) {
-      lines.push("<blockquote>" + esc(short(m.error || m.summary, 300)) + "</blockquote>");
+    } else if (!ACTIVE.has(m.status) && (m.result || m.summary || m.error)) {
+      if (m.status !== "done" && m.error) lines.push("⚠️ " + esc(short(m.error, 200)));
+      const res = m.result || (m.status === "done" ? m.summary : m.error || m.summary);
+      if (res) {
+        lines.push("", "📋 <b>Result</b>");
+        lines.push("<blockquote>" + esc(short(String(res).replace(/[#*`]+/g, "").trim(), 700)) + "</blockquote>");
+      }
     }
     for (const w of workers.slice(0, 5)) lines.push("· " + esc(short(w.title, 36)) + " <i>(" + esc(w.status || "") + ")</i>");
     if (workers.length > 5) lines.push("… +" + (workers.length - 5) + " more");

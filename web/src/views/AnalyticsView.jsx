@@ -366,10 +366,10 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
   const metric = metricChoice || autoMetric;
   const fresh24 = analytics.freshTokens24h ?? breakdown.fresh24;
   const cached24 = analytics.cachedTokens24h ?? breakdown.cached24;
+  const tokenSplit = Number(fresh24 || 0) + Number(cached24 || 0);
+  const freshPct = tokenSplit > 0 ? Math.round((Number(fresh24 || 0) / tokenSplit) * 1000) / 10 : 0;
+  const cacheHitPct = tokenSplit > 0 ? Math.round((Number(cached24 || 0) / tokenSplit) * 100) : 0;
   const kpis = [
-    ["Tokens 24h", fmtNum(analytics.tokens24h), "fresh + cached"],
-    ["Fresh 24h", fmtNum(fresh24), "input + output, not cached"],
-    ["Cached 24h", fmtNum(cached24), "prompt cache reads"],
     spendShown
       ? ["Spend 24h", fmtCost(analytics.spend24hCents), "today " + fmtCost(analytics.todayCostCents)]
       : ["Runs 24h", fmtNum(analytics.runs24h ?? breakdown.runs24), "CLI subscription · no per-token cost"],
@@ -382,38 +382,25 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
   // Overview and Usage & Spend are merged into one Overview.
   const showOverview = subView === "overview" || subView === "usage";
   const showUsage = false;
-  const showBudgets = subView === "budgets";
 
   return (
     <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-analytics-subview={subView}>
-      {showBudgets && (
-        <section className={"glass p-4 space-y-3 border " + tone} data-analytics-budgets="1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Global Daily Budget</div>
-              <p className="text-xs text-white/45 mt-0.5">Company-wide daily spend cap. Per-agent caps live on each agent card in Machines › Agents.</p>
-            </div>
-            {onOpenAgents && (
-              <Button variant="secondary" size="sm" onClick={onOpenAgents}>
-                Edit per-agent caps <ArrowRight size={12} strokeWidth={1.75} />
-              </Button>
-            )}
+      {(showOverview || showUsage) && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" data-analytics-kpis="1">
+        <div className="glass px-3 py-3 sm:col-span-2" data-kpi-tokens="1">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="mono text-[10px] uppercase tracking-widest text-white/40">Tokens 24h</div>
+            {tokenSplit > 0 && <div className="mono text-[10px] text-white/50">{cacheHitPct}% cache hit</div>}
           </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="w-[200px]">
-              <div className="mono text-[10px] text-white/50 mb-1">Daily budget (USD)</div>
-              <Input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder="unset" aria-label="Global daily budget USD" className="mono" />
-            </label>
-            <div className="mono text-xs text-white/70 pb-1.5">
-              Today: <strong>{fmtCost(today)}</strong>
-              {budgetValid ? (" / $" + Number(budgetUsd).toFixed(2) + " (" + pct.toFixed(0) + "%)") : " · no global cap"}
-            </div>
+          <div className="mono text-xl font-bold mt-1">{fmtNum(analytics.tokens24h)}</div>
+          <div className="mt-2 h-1.5 rounded-full bg-white/10 overflow-hidden flex" role="img" aria-label={"Fresh " + fmtNum(fresh24) + ", cached " + fmtNum(cached24)}>
+            <div className="h-full kpi-fresh" style={{ width: freshPct + "%" }} />
+            <div className="h-full kpi-cached" style={{ width: (tokenSplit > 0 ? 100 - freshPct : 0) + "%" }} />
           </div>
-          {budgetErr && <div className="mono text-[11px] text-red-300">{budgetErr}</div>}
-        </section>
-      )}
-
-      {(showOverview || showUsage) && <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 mono text-[10px] text-white/55">
+            <span className="inline-flex items-center gap-1"><i className="kpi-dot kpi-fresh" />Fresh <strong className="text-white/85">{fmtNum(fresh24)}</strong> <span className="text-white/35">input + output</span></span>
+            <span className="inline-flex items-center gap-1"><i className="kpi-dot kpi-cached" />Cached <strong className="text-white/85">{fmtNum(cached24)}</strong> <span className="text-white/35">prompt cache reads</span></span>
+          </div>
+        </div>
         {kpis.map(([label, val, hint]) => (
           <div key={label} className="glass px-3 py-3">
             <div className="mono text-[10px] uppercase tracking-widest text-white/40">{label}</div>
@@ -527,11 +514,7 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
         </div>
       )}
 
-      {(showOverview || showUsage) && <div className="grid lg:grid-cols-2 gap-3">
-        <section className="glass p-3 sm:p-4 min-w-0">
-          <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per agent · 24h</div>
-          <ShareTable showSpend={spendShown} rows={agentRows24.map((r) => ({ ...r, key: r.agentId }))} total={agentTotal} nameOf={(r) => r.name || state.agents.find((a) => a.id === r.agentId)?.name || r.agentId} />
-        </section>
+      {(showOverview || showUsage) && <div className="grid gap-3">
         <section className="glass p-3 sm:p-4 min-w-0">
           <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Per model · 24h</div>
           <ShareTable showSpend={spendShown} rows={modelRows24.map((r) => ({ ...r, key: r.model }))} total={modelTotal} nameOf={(r) => (!r.model || r.model === "(unknown)") ? ("CLI default" + (breakdown.defaultCli ? " · " + breakdown.defaultCli : "")) : r.model} />
