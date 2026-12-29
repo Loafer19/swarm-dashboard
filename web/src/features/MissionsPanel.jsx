@@ -5,6 +5,7 @@ import {
 import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, promoteMemory, runMissionGate } from "../api.js";
 import LiveRunPanel from "./LiveRunPanel.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
+import { ArtifactList, fmtBytes } from "../ui/ArtifactList.jsx";
 import { Markdown } from "../ui/Markdown.jsx";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
@@ -98,6 +99,27 @@ function workerVisualStatus(s) {
   return "pending";
 }
 
+// Items a follow-up can pick from the parent report: markdown headings and list items.
+export function parseReportItems(text) {
+  const out = [];
+  const seen = new Set();
+  let inCode = false;
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    if (/^\s*```/.test(raw)) { inCode = !inCode; continue; }
+    if (inCode) continue;
+    let m = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(raw);
+    let kind = "heading";
+    if (!m) { m = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(raw); kind = "item"; }
+    if (!m) continue;
+    const t = m[1].replace(/\*\*|__|`/g, "").trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push({ text: t.slice(0, 300), kind });
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
 function NewMissionModal({
   agents,
   initialTopologyId = "",
@@ -105,12 +127,14 @@ function NewMissionModal({
   initialRepoPath = "",
   initialProjectScopeId = "",
   initialMission = null,
+  followUpParent = null,
+  initialBaseRef = "",
   supervisorApiConfigured = false,
   onClose,
   onCreated,
 }) {
   const [presetId, setPresetId] = useState("");
-  const [title, setTitle] = useState(() => initialMission?.title ? (initialMission.title + " (copy)").slice(0, 100) : "");
+  const [title, setTitle] = useState(() => followUpParent?.title ? ("Follow-up: " + followUpParent.title).slice(0, 100) : (initialMission?.title ? (initialMission.title + " (copy)").slice(0, 100) : ""));
   const [goal, setGoal] = useState(() => initialMission?.goal || "");
   const [goalDirty, setGoalDirty] = useState(() => Boolean(initialMission?.goal));
   const [supervisorAgentId, setSupervisorAgentId] = useState(initialMission?.supervisorAgentId || agents[0]?.id || "");
@@ -129,12 +153,33 @@ function NewMissionModal({
   const [repos, setRepos] = useState([]);
   const [repoChoice, setRepoChoice] = useState(initialRepoPath || initialMission?.repoPath || "");
   const [customRepoPath, setCustomRepoPath] = useState("");
-  const [branchChoice, setBranchChoice] = useState(initialMission?.baseRef || "");
+  const [branchChoice, setBranchChoice] = useState(initialBaseRef || initialMission?.baseRef || "");
   const [customBranch, setCustomBranch] = useState("");
   const [targetNode, setTargetNode] = useState(() => initialMission?.targetNode || "auto");
   const [workerNodes, setWorkerNodes] = useState([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
+  const followUp = Boolean(followUpParent);
+  const [parentArtifacts, setParentArtifacts] = useState([]);
+  const [pickedArtifacts, setPickedArtifacts] = useState([]);
+  const [reportItems, setReportItems] = useState([]);
+  const [pickedItems, setPickedItems] = useState([]);
+
+  useEffect(() => {
+    if (!followUpParent) return;
+    let cancelled = false;
+    api("/api/missions/" + encodeURIComponent(followUpParent.id) + "/artifacts")
+      .then((r) => {
+        if (cancelled) return;
+        const list = r.artifacts || [];
+        setParentArtifacts(list);
+        const rep = list.find((a) => a.virtual && a.type === "report");
+        setPickedArtifacts(rep ? [rep.id] : []);
+      })
+      .catch(() => {});
+    if (followUpParent.result) setReportItems(parseReportItems(followUpParent.result));
+    return () => { cancelled = true; };
+  }, [followUpParent?.id]);
 
   useEffect(() => { if (initialTopologyId) setTopologyId(initialTopologyId); }, [initialTopologyId]);
 
@@ -187,7 +232,10 @@ function NewMissionModal({
         setBranchChoice("");
       }
 
-      if (primary?.defaultTopologyId && !initialTopologyId && !initialMission?.topologyId) {
+      if (followUpParent) {
+        const fs = topoList.find((t) => t.id === "topo-fs") || topoList.find((t) => /full-?stack/i.test(t.name || ""));
+        if (fs) setTopologyId(fs.id);
+      } else if (primary?.defaultTopologyId && !initialTopologyId && !initialMission?.topologyId) {
         setTopologyId(primary.defaultTopologyId);
       }
       if (primary?.memoryScopeId && !initialProjectScopeId && !initialMission?.projectScopeId) {
@@ -324,6 +372,12 @@ function NewMissionModal({
           repoPath: resolvedRepoPath || undefined,
           baseRef: resolvedBaseRef || undefined,
           targetNode: targetNode || "auto",
+          ...(followUpParent ? {
+            parentMissionId: followUpParent.id,
+            followUp: true,
+            inputArtifactIds: pickedArtifacts,
+            inputItems: pickedItems,
+          } : {}),
         }),
       });
       onCreated(res.mission);
@@ -349,8 +403,8 @@ function NewMissionModal({
       <form onSubmit={submit} className="msn-modal-form" data-new-mission-form="1">
         <div className="msn-modal-head">
           <div className="min-w-0">
-            <div className="mono text-[10px] tracking-[0.2em] text-accent">NEW SUPERVISOR MISSION</div>
-            <div className="text-[15px] font-semibold">Launch an active orchestrator loop</div>
+            <div className="mono text-[10px] tracking-[0.2em] text-accent">{followUp ? "FOLLOW-UP MISSION" : "NEW SUPERVISOR MISSION"}</div>
+            <div className="text-[15px] font-semibold">{followUp ? "Continue from: " + followUpParent.title : "Launch an active orchestrator loop"}</div>
           </div>
           <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
         </div>
@@ -403,11 +457,57 @@ function NewMissionModal({
               rows={4}
               value={goal}
               onChange={(e) => { setGoal(e.target.value); setGoalDirty(true); }}
-              placeholder="Describe the outcome. The Supervisor will split work across parallel workers, steer stuck branches, run Coder↔Reviewer loops, and escalate before completion."
               required
               autoFocus
+              placeholder={followUp ? "What should this follow-up do with the parent results? e.g. Implement fixes for the selected items." : "Describe the outcome. The Supervisor will split work across parallel workers, steer stuck branches, run Coder↔Reviewer loops, and escalate before completion."}
             />
+            {followUp && (
+              <span className="mono text-[10px] text-white/45 normal-case tracking-normal" data-followup-goal-hint="1">
+                Describe the follow-up work. The parent artifacts below are passed by reference; agents fetch them on demand.
+              </span>
+            )}
           </label>
+
+          {followUp && (
+            <div className="pb-field space-y-2" data-followup-inputs="1">
+              <span>Inputs from parent mission</span>
+              <div className="space-y-1" data-followup-artifacts="1">
+                {parentArtifacts.length === 0 && <div className="mono text-[10px] text-white/40">No artifacts on the parent mission.</div>}
+                {parentArtifacts.map((a) => (
+                  <label key={a.id} className="flex items-center gap-2 text-xs text-white/85 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pickedArtifacts.includes(a.id)}
+                      onChange={(e) => setPickedArtifacts((prev) => e.target.checked ? [...prev, a.id] : prev.filter((x) => x !== a.id))}
+                      data-followup-artifact={a.id}
+                    />
+                    <span className={"mono text-[9px] uppercase px-1 rounded border " + (a.type === "report" ? "border-accent/40 text-accent" : "border-white/15 text-white/50")}>{a.type === "report" ? "Report" : "File"}</span>
+                    <span className="truncate">{a.title || a.name}</span>
+                    <span className="mono text-[10px] text-white/40 shrink-0">{fmtBytes(a.size)}</span>
+                  </label>
+                ))}
+              </div>
+              {reportItems.length > 0 && (
+                <details className="mt-1" open data-followup-items="1">
+                  <summary className="mono text-[10px] text-white/55 cursor-pointer">Report items to include ({pickedItems.length}/{reportItems.length})</summary>
+                  <div className="mt-1 space-y-1 max-h-48 overflow-auto scroll-thin">
+                    {reportItems.map((it) => (
+                      <label key={it.text} className={"flex items-start gap-2 text-xs text-white/80 cursor-pointer " + (it.kind === "heading" ? "font-semibold" : "pl-3")}>
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={pickedItems.includes(it.text)}
+                          onChange={(e) => setPickedItems((prev) => e.target.checked ? [...prev, it.text] : prev.filter((x) => x !== it.text))}
+                          data-followup-item="1"
+                        />
+                        <span>{it.text}</span>
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <label className="pb-field">
@@ -553,6 +653,43 @@ function NewMissionModal({
   );
 }
 
+function MissionLineage({ mission, onOpenMission }) {
+  const parent = mission.parentMissionId ? (mission.parentMission || { id: mission.parentMissionId }) : null;
+  const children = Array.isArray(mission.childMissions) ? mission.childMissions : [];
+  const inputs = mission.inputs;
+  if (!parent && !children.length) return null;
+  return (
+    <div className="glass px-3 py-2 space-y-1.5 text-xs" data-mission-lineage="1">
+      {parent && (
+        <div className="flex items-center gap-1.5 flex-wrap" data-lineage-parent="1">
+          <ArrowLeft size={12} className="text-white/45" />
+          <span className="text-white/55">{mission.followUp ? "Follow-up of" : "Sub-mission of"}</span>
+          <button type="button" className="text-accent hover:underline truncate" onClick={() => onOpenMission(parent.id)} disabled={parent.status === "deleted"}>
+            {parent.title || parent.id}
+          </button>
+          {inputs?.artifacts?.length > 0 && (
+            <span className="mono text-[10px] text-white/45" data-lineage-inputs="1">
+              · inputs: {inputs.artifacts.map((a) => (a.type === "report" ? "Report" : a.name || a.title)).join(", ")}
+              {inputs.items?.length ? " · " + inputs.items.length + " selected item" + (inputs.items.length === 1 ? "" : "s") : ""}
+            </span>
+          )}
+        </div>
+      )}
+      {children.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap" data-lineage-children="1">
+          <ArrowRight size={12} className="text-white/45" />
+          <span className="text-white/55">{children.some((c) => c.followUp) ? "Follow-up missions:" : "Child missions:"}</span>
+          {children.map((c) => (
+            <button key={c.id} type="button" className="msn-result-worker mono" onClick={() => onOpenMission(c.id)} data-lineage-child={c.id}>
+              {c.title} <span className="text-white/40">· {c.status}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const FINISHED_UI = new Set(["done", "failed", "stopped", "cancelled", "budget_stopped", "error"]);
 
 function plainExcerpt(text, max = 220) {
@@ -560,7 +697,7 @@ function plainExcerpt(text, max = 220) {
 }
 
 // Prominent final report for finished missions.
-function MissionResultPanel({ mission, onSelectWorker }) {
+function MissionResultPanel({ mission, onSelectWorker, onFollowUp }) {
   const [expanded, setExpanded] = useState(false);
   if (!FINISHED_UI.has(mission.status)) return null;
   const result = mission.result || "";
@@ -587,6 +724,11 @@ function MissionResultPanel({ mission, onSelectWorker }) {
             </a>
           )}
           {result && <CopyButton value={result} label="Copy result" alwaysVisible />}
+          {onFollowUp && (
+            <Button variant="secondary" size="sm" onClick={() => onFollowUp(mission)} data-action="followup-mission-result">
+              <ArrowRight size={13} strokeWidth={1.75} /> Follow-up mission
+            </Button>
+          )}
         </div>
       </div>
       {failed && mission.error && (
@@ -1419,6 +1561,15 @@ function TelemetryPanel({ mission }) {
 
 
 function MissionArtifactsPanel({ mission, state }) {
+  const [artifacts, setArtifacts] = useState([]);
+  const fileArtifactCount = (mission.workers || []).length;
+  useEffect(() => {
+    let cancelled = false;
+    api("/api/missions/" + encodeURIComponent(mission.id) + "/artifacts")
+      .then((r) => { if (!cancelled) setArtifacts(r.artifacts || []); })
+      .catch(() => { if (!cancelled) setArtifacts([]); });
+    return () => { cancelled = true; };
+  }, [mission.id, mission.status, mission.finishedAt, fileArtifactCount]);
   const pullStates = usePullStates([mission.prUrl, ...(mission.workers || []).map((w) => w.prUrl)].filter(Boolean));
   const prs = useMemo(() => {
     const out = [];
@@ -1490,6 +1641,10 @@ function MissionArtifactsPanel({ mission, state }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 p-1" data-mission-artifacts="1">
       <div className="lg:col-span-7 space-y-3 min-w-0">
+        <div className="glass p-3 space-y-1" data-mission-artifact-files="1">
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Reports &amp; Files ({artifacts.length})</div>
+          <ArtifactList artifacts={artifacts} empty="No reports or files yet. Finished missions add their report here; workers upload files via the artifacts API." />
+        </div>
         <div className="glass p-3 space-y-2">
           <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Pull Requests ({prs.length})</div>
           {prs.length === 0 ? (
@@ -1588,6 +1743,7 @@ export default function MissionsPanel({
   onTabChange = null,
   onActiveCountChange = null,
   launchRequest = null,
+  initialFollowUpId = "",
   onOpenProject = null,
 }) {
   const [missions, setMissions] = useState([]);
@@ -1597,6 +1753,7 @@ export default function MissionsPanel({
   const [workerGroup, setWorkerGroup] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
   const [cloneSource, setCloneSource] = useState(null);
+  const [followUpSource, setFollowUpSource] = useState(null);
   const [missionFilter, setMissionFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [groupRuns, setGroupRuns] = useState(true);
@@ -1633,8 +1790,25 @@ export default function MissionsPanel({
     setPresetTopologyId(launchRequest.topologyId || "");
     setPresetLaunch(launchRequest);
     setCloneSource(null);
+    setFollowUpSource(null);
     setNewOpen(true);
   }, [launchRequest]);
+
+  // Deep link from Telegram: ?view=missions&followup=<missionId> opens New Mission as a follow-up.
+  const followUpHandled = useRef(null);
+  if (followUpHandled.current === null) {
+    followUpHandled.current = initialFollowUpId || "";
+    followUpHandled.current = { id: followUpHandled.current, done: false };
+  }
+  useEffect(() => {
+    const fid = followUpHandled.current.id;
+    if (followUpHandled.current.done) return;
+    if (!fid || !missions.length) return;
+    const m = missions.find((x) => x.id === fid);
+    if (!m) return;
+    followUpHandled.current.done = true;
+    openFollowUp(m);
+  }, [missions]);
 
   useEffect(() => {
     setSelectedId(initialMissionId || null);
@@ -1748,6 +1922,14 @@ export default function MissionsPanel({
     setCloneSource(m);
     setNewOpen(true);
     pushToast({ ok: true, text: "Cloned mission settings" });
+  };
+
+  const openFollowUp = (m) => {
+    setPresetTopologyId("");
+    setPresetLaunch(null);
+    setCloneSource(null);
+    setFollowUpSource(m);
+    setNewOpen(true);
   };
 
   const openNewMission = () => {
@@ -2077,6 +2259,13 @@ export default function MissionsPanel({
                   </Button>
                 </Hint>
                 <PolicyPill policy={shown.autonomyPolicy} />
+                {FINISHED_UI.has(shown.status) && (
+                  <Hint content="Start a follow-up mission that takes this mission's report and artifacts as inputs" side="top">
+                    <Button variant="secondary" size="sm" onClick={() => openFollowUp(shown)} data-action="followup-mission">
+                      <ArrowRight size={14} strokeWidth={1.75} /> Follow-up
+                    </Button>
+                  </Hint>
+                )}
                 <Hint content="Clone mission goal & settings into New Mission" side="top">
                   <Button variant="ghost" size="sm" onClick={() => openClone(shown)} data-action="clone-mission">
                     <Copy size={14} strokeWidth={1.75} /> Clone
@@ -2190,7 +2379,8 @@ export default function MissionsPanel({
             <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
               {feedTab === "overview" ? (
                 <div className="space-y-3">
-                  <MissionResultPanel mission={shown} onSelectWorker={(w) => setSelectedWorker(w)} />
+                  <MissionLineage mission={shown} onOpenMission={selectMission} />
+                  <MissionResultPanel mission={shown} onSelectWorker={(w) => setSelectedWorker(w)} onFollowUp={openFollowUp} />
                   <MissionTopologyMap
                     key={shown.id}
                     mission={shown}
@@ -2293,12 +2483,14 @@ export default function MissionsPanel({
         <NewMissionModal
           agents={agents}
           initialTopologyId={presetTopologyId}
-          initialProjectIds={presetLaunch?.projectIds || (projectFilter && projectFilter !== "all" ? [projectFilter] : [])}
-          initialRepoPath={presetLaunch?.repoPath || ""}
+          initialProjectIds={followUpSource?.projectIds?.length ? followUpSource.projectIds : (presetLaunch?.projectIds || (projectFilter && projectFilter !== "all" ? [projectFilter] : []))}
+          initialRepoPath={followUpSource?.repoPath || presetLaunch?.repoPath || ""}
           initialProjectScopeId={presetLaunch?.projectScopeId || ""}
           initialMission={cloneSource}
+          followUpParent={followUpSource}
+          initialBaseRef={followUpSource?.baseRef || ""}
           supervisorApiConfigured={supervisorApiConfigured}
-          onClose={() => { setNewOpen(false); setCloneSource(null); setPresetLaunch(null); }}
+          onClose={() => { setNewOpen(false); setCloneSource(null); setPresetLaunch(null); setFollowUpSource(null); }}
           onCreated={(m) => {
             setMissions((prev) => [m, ...prev.filter((x) => x.id !== m.id)]);
             selectMission(m.id);

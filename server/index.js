@@ -47,7 +47,12 @@ const control = createControl({ memory, demoStore, refresh: (broadcast) => runti
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
-app.use(express.json({ limit: "256kb" }));
+const jsonParser = express.json({ limit: "256kb" });
+// Artifact uploads (multipart / base64 up to the artifact cap) read their own raw body.
+app.use((req, res, next) => {
+  if (req.method === "POST" && /^\/api\/missions\/[^/]+\/artifacts\/?$/.test(req.path)) return next();
+  return jsonParser(req, res, next);
+});
 mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects });
 
 const dist = path.join(__dirname, "..", "web", "dist");

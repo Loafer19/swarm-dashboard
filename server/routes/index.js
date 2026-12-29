@@ -13,11 +13,25 @@ import { mountPlugins } from "./plugins.js";
 import { mountLocal } from "./local.js";
 import { mountWorkers } from "./workers.js";
 import { mountProjects } from "./projects.js";
+import { mountArtifacts } from "./artifacts.js";
+import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects }) {
   mountAuth(app, memory);
   mountTelegramWebhook(app, memory);
-  app.use("/api", (req, res, next) => (authed(req) ? next() : res.status(401).json({ error: "auth_required" })));
+  app.use("/api", (req, res, next) => {
+    if (authed(req)) return next();
+    // Mission workers hold a scoped read-only memory token instead of the dashboard session.
+    const presented = presentedMemoryToken(req);
+    if (presented) {
+      const grant = verifyMemoryReadToken(presented);
+      if (!grant) return res.status(401).json({ error: "invalid_memory_token" });
+      if (!runTokenAllows(req)) return res.status(403).json({ error: "run_token_forbidden" });
+      req.memoryGrant = grant;
+      return next();
+    }
+    return res.status(401).json({ error: "auth_required" });
+  });
   mountRead(app, { memory, demoStore, runtime });
   mountLocal(app);
   mountWorkers(app);
@@ -31,6 +45,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (missions) mountMissions(app, missions);
   if (memoryScopes) mountMemoryScopes(app, memoryScopes, { retro: memoryRetro, missions });
   if (topologies) mountTopologies(app, topologies);
+  if (missions) mountArtifacts(app, missions);
   if (projects) mountProjects(app, projects);
   app.use("/api", (_req, res) => res.status(404).json({ error: "not_found" }));
 }

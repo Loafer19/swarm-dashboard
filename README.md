@@ -164,6 +164,25 @@ Commands, in the configured chat only:
 
 `<id>` is a run id, an issue id, an identifier (`ATL-12`), or a unique prefix.
 
+## Mission artifacts & follow-up missions
+
+A finished mission's result is exposed as a **Report** artifact (`rep_<missionId>`). Workers and the supervisor can also save files (xlsx, csv, pdf, md, png, json, …) as mission artifacts through the API only. Reports and files show up in the mission **Artifacts** tab and the project **Artifacts** tab, with preview for Markdown, CSV and images and a download for everything.
+
+Agent-facing API. Mission runs get a scoped run token in their prompt (`Authorization: Bearer swm1.…`). The token is tied to one mission and only allows: memory search/entry reads for scopes visible to that mission, reading that mission's artifacts and the input artifacts of a follow-up, and uploading artifacts to that mission. It cannot write memory or call any other API. `DASHBOARD_PASSWORD` is never given to agents. Set `SWARM_PUBLIC_URL` so remote worker machines can reach the hub.
+
+| Call | Purpose |
+|---|---|
+| `GET /api/memory-scopes/search?q=…` | memory search (run token or session) |
+| `GET /api/memory-scopes/entries/:entryId` | read one memory entry |
+| `POST /api/missions/:id/artifacts` | upload a file: multipart (`file`, optional `name`, `title`, `summary`, `type=file\|report`), JSON `{ name, contentBase64 \| content, title, summary, type }`, or a raw body with `?name=` |
+| `GET /api/missions/:id/artifacts` | list reports + files of a mission |
+| `GET /api/artifacts/:id` | metadata + `text` for text artifacts (md/csv/txt/json) |
+| `GET /api/artifacts/:id/download` | download (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`; images may use `?inline=1`) |
+
+Limits: `SWARM_ARTIFACT_MAX_BYTES` (default 25 MB) per file, `SWARM_ARTIFACT_MISSION_MAX_BYTES` (default 200 MB) per mission. File names are sanitized; files are stored in `SWARM_DATA_DIR/artifacts/<missionId>/` with metadata (name, mime, size, sha256, createdBy, createdAt) in `artifacts/index.json`.
+
+**Follow-up mission**: on a finished mission use **Follow-up** (header, Result block, or the Telegram mission card link). New Mission opens with the same projects, repo and base branch, the Full-Stack PR Squad topology, an empty goal, and checkboxes for the parent's report, its files and items parsed from the report. `POST /api/missions` accepts `parentMissionId`, `followUp: true`, `inputArtifactIds` and `inputItems`. Parent artifacts are passed **by reference**: the supervisor and workers get a short list (id, type, title, size, summary), the selected items, and an excerpt of the report of at most 1k chars, plus curl instructions to fetch full content with the run token. The mission page shows "Follow-up of …" and the parent lists its follow-ups.
+
 ## Data
 
 Per-agent caps, missions, playbooks, topologies, memory scopes, and Telegram settings live in `SWARM_DATA_DIR` (`budgets.json`, `missions.json`, `topologies.json`, `memory-scopes.json`, `telegram.json`). That directory is gitignored. Docker Compose mounts a named volume at `/data`. The image entrypoint creates the directory and starts the server as the unprivileged `node` user. If the configured directory is not writable, the process falls back to `/tmp/swarm-dashboard`.
