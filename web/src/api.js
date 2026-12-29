@@ -1,8 +1,33 @@
+let snapshotObserver = null;
+
+// sync.js registers here to avoid a circular import.
+export function setSnapshotObserver(observer) {
+  snapshotObserver = observer;
+}
+
+const SNAPSHOT_PATH = /^\/api\/(?:state|issues|missions|playbooks|playbook-runs|projects|workers|topologies|memory-scopes|memory|budgets|artifacts|tasks|history|pipelines?)(?:\/|$)/;
+
+function isSnapshotRequest(path, opts) {
+  if (typeof path !== "string" || String(opts.method || "GET").toUpperCase() !== "GET") return false;
+  const p = path.split("?")[0];
+  return SNAPSHOT_PATH.test(p) && !/^\/api\/projects\/[^/]+\/health$/.test(p) && !p.endsWith("/download");
+}
+
 export async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
-  return data;
+  const observer = isSnapshotRequest(path, opts) ? snapshotObserver : null;
+  const token = observer ? observer.begin() : null;
+  try {
+    const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+    if (observer) {
+      const header = r.headers?.get("X-Sync-Seq");
+      observer.loaded(header != null ? header : data?.syncSeq);
+    }
+    return data;
+  } finally {
+    if (observer) observer.end(token);
+  }
 }
 
 export const localStatus = () => api("/api/local/status");

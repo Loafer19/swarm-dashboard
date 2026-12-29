@@ -170,6 +170,11 @@ function withTx(db, fn) {
   }
 }
 
+// Runs a synchronous snapshot read (and any lazy writes it needs) atomically.
+export function databaseTransaction(fn) {
+  return withTx(openDatabase(), fn);
+}
+
 function metaGet(db, key) {
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
   return row ? row.value : null;
