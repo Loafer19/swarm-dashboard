@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import { detectClis, discoverRepos, hostFacts, hostMetrics } from "./node-inventory.js";
 import { readJson, writeJson } from "./data-dir.js";
+import { openDatabase } from "./db.js";
 
 export const HEARTBEAT_TIMEOUT_MS = 30000;
 export const DISCONNECT_GRACE_MS = 20000;
@@ -62,7 +63,19 @@ function normalizeLoadAvg(value) {
   return nums.map((n) => Math.round(n * 100) / 100);
 }
 
+// Drains are read lazily, after the sqlite backend is installed. This module is
+// statically imported by app.js before openDatabase() runs, so a module-scope
+// read would load the stale JSON file instead of the database.
+let drainsLoaded = false;
+
+function ensureDrainsLoaded() {
+  if (drainsLoaded) return;
+  loadDrains();
+}
+
 function loadDrains() {
+  openDatabase();
+  drainsLoaded = true;
   const raw = readJson(DRAIN_FILE, []);
   const ids = Array.isArray(raw) ? raw : (Array.isArray(raw?.ids) ? raw.ids : []);
   drainSet.clear();
@@ -82,6 +95,7 @@ function saveDrains() {
 export function skipDraining(nodeId) {
   const id = nodeId === "local" ? "local" : sanitizeNodeId(nodeId);
   if (!id || id === "auto") return false;
+  ensureDrainsLoaded();
   return drainSet.has(id);
 }
 
@@ -98,6 +112,7 @@ export function setNodeDraining(rawId, draining) {
     e.status = 404;
     throw e;
   }
+  ensureDrainsLoaded();
   if (draining) drainSet.add(id);
   else drainSet.delete(id);
   saveDrains();
@@ -623,6 +638,7 @@ export function removeNode(rawId) {
   clearDisconnectTimer(node);
   nodes.delete(id);
   inflight.delete(id);
+  ensureDrainsLoaded();
   if (drainSet.delete(id)) saveDrains();
   return { id };
 }
@@ -715,7 +731,6 @@ export async function inventoryForList() {
   else refreshHubInventory().catch(() => {});
 }
 
-loadDrains();
 
 const sweepTimer = setInterval(() => sweepHeartbeats(), SWEEP_MS);
 sweepTimer.unref?.();

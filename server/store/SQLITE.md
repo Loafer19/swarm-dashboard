@@ -4,7 +4,7 @@ Swarm stores operational state in `SWARM_DATA_DIR/swarm.sqlite` using Node's bui
 
 ## Import
 
-On first startup the server reads every `.json` and `.jsonl` file under `SWARM_DATA_DIR` once.
+On first startup the server reads the known Swarm store files under `SWARM_DATA_DIR` once (`missions.json`, `missions-archive.jsonl`, `memory-events.jsonl`, `projects.json`, `playbooks.json`, `playbook-runs.json`, `artifacts/index.json`, memory, local adapter, worker drains, topologies, budgets, plugins, adapter mode, and Telegram state). Payload and cache trees such as artifact bodies under `artifacts/`, `local-logs/`, `supervisor-scratch/`, and cloned repos are never imported, so they never reach `meta` or `GET /api/backup`, and a broken payload file never blocks startup.
 
 The import marker is the `meta` row whose key is `import_complete`. The value is the UTC timestamp of the successful import.
 
