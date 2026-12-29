@@ -572,9 +572,14 @@ export default function NodesPanel({ state }) {
               <p className="nodes-muted">
                 {error
                   ? error
-                  : "The hub's built-in Local machine appears here when the control plane responds. Click Connect machine to add an Omarchy or Linux machine."}
+                  : "Machines run your agents: the hub itself, plus remote machines you connect over Tailscale."}
               </p>
             </div>
+            {!error && (
+              <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)} data-action="connect-machine-empty">
+                <Plus size={13} strokeWidth={1.75} /> Connect machine
+              </Button>
+            )}
           </Panel>
         ) : (
           <div className="nodes-grid" role="list">

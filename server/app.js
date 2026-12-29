@@ -96,6 +96,8 @@ const MUTATION_ENTITIES = [
   [/^\/api\/playbooks/, "playbook"],
   [/^\/api\/playbook-runs/, "playbook_run"],
   [/^\/api\/pipelines?/, "pipeline"],
+  [/^\/api\/onboarding/, "onboarding"],
+  [/^\/api\/telegram\/(?!webhook)/, "telegram"],
 ];
 app.use("/api", (req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
@@ -128,6 +130,17 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 6 }, serverNoContextTakeover: true, clientNoContextTakeover: true } });
 const workerWss = new WebSocketServer({ noServer: true });
 memory.wss = wss;
+
+// Journal a state change that has no broadcast of its own and notify clients.
+function journalChange(entity) {
+  try {
+    const ev = appendSyncEvent({ type: "changed", entity, entityId: null, data: null });
+    const s = JSON.stringify({ ...ev, type: "sync", eventType: ev.type });
+    for (const c of wss.clients) if (c.readyState === 1) c.send(s);
+  } catch (e) {
+    console.warn("sync log: " + (e?.message || e));
+  }
+}
 
 // Map a broadcast to the sync-log entity it describes. Log lines are streamed
 // only (they are not state snapshots), so they are not journaled.
@@ -225,6 +238,7 @@ setInterval(() => {
 setInterval(() => runtime.refresh(true), POLL_MS);
 
 memory.telegram = createTelegram({
+  onManagedChange: () => journalChange("telegram"),
   getState: () => memory.state,
   exec: (action, arg) => control.executeExternal(action, arg),
   playbooks,
