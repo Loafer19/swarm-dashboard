@@ -18,6 +18,7 @@ import { createMemory } from "./store/memory.js";
 import { createRuntime } from "./store/runtime.js";
 import { createControl } from "./routes/control.js";
 import { mountRoutes } from "./routes/index.js";
+import { snapshotTransaction } from "./routes/snapshot-sync.js";
 import { createPlaybooks } from "./store/playbooks.js";
 import { createMissions } from "./store/missions.js";
 import { createMemoryScopes } from "./store/memory-scopes.js";
@@ -192,8 +193,9 @@ server.on("upgrade", (req, socket, head) => {
 
 wss.on("connection", async (ws) => {
   if (!memory.state) await runtime.refresh(false);
-  try { ws.send(JSON.stringify({ type: "sync_hello", seq: syncHead() })); } catch {}
-  ws.send(JSON.stringify({ type: "state", state: slimState(memory.state) }));
+  const initial = snapshotTransaction(() => ({ seq: syncHead(), state: slimState(memory.state) }));
+  try { ws.send(JSON.stringify({ type: "sync_hello", seq: initial.seq })); } catch {}
+  ws.send(JSON.stringify({ type: "state", state: initial.state, syncSeq: initial.seq }));
   ws.isAlive = true;
   ws.sub = null;
   ws.on("pong", () => { ws.isAlive = true; });

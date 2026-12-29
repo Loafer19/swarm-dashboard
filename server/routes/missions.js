@@ -21,7 +21,9 @@ function assertBuildCmd(req, body) {
 
 const wrap = (fn) => async (req, res) => {
   try {
-    res.json(await fn(req));
+    const result = fn(req);
+    // Synchronous reads respond in the same turn, so X-Sync-Seq matches the data.
+    res.json(result && typeof result.then === "function" ? await result : result);
   } catch (e) {
     res.status(e.status || 500).json({ error: String(e.message || e) });
   }

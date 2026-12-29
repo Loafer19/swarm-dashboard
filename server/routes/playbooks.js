@@ -12,6 +12,7 @@ export function mountPlaybooks(app, engine) {
   app.get("/api/playbooks/:id", wrap((req) => ({ playbook: engine.get(req.params.id) })));
   app.put("/api/playbooks/:id", wrap((req) => ({ ok: true, playbook: engine.update(req.params.id, req.body || {}) })));
   app.delete("/api/playbooks/:id", wrap((req) => ({ ok: true, ...engine.remove(req.params.id) })));
+  app.post("/api/playbooks/restore-defaults", wrap(() => ({ ok: true, ...engine.restoreDefaults() })));
   app.post("/api/playbooks/:id/duplicate", wrap((req) => ({ ok: true, playbook: engine.duplicate(req.params.id) }), 201));
   app.post("/api/playbooks/:id/run", wrap((req) => ({ ok: true, run: engine.start(req.params.id, req.body || {}) }), 201));
   app.get("/api/playbook-runs", wrap((req) => engine.listRuns(Math.min(200, Number(req.query.limit) || 50))));

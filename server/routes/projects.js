@@ -1,7 +1,9 @@
 // REST routes for Projects CRUD and server-side environment health checks.
 const wrap = (fn) => async (req, res) => {
   try {
-    res.json(await fn(req));
+    const result = fn(req);
+    // Synchronous reads respond in the same turn, so X-Sync-Seq matches the data.
+    res.json(result && typeof result.then === "function" ? await result : result);
   } catch (e) {
     const body = { error: String(e.message || e) };
     if (e.code) body.code = e.code;

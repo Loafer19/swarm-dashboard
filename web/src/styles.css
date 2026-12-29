@@ -4531,3 +4531,19 @@ button.kpi-tile:hover {
 .kpi-fresh { background: #ff5500; }
 .kpi-cached { background: #38bdf8; }
 .kpi-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+
+/* ---------- Playbooks library: presets vs my playbooks, search, hidden presets ---------- */
+.pb-chain-item { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
+.pb-chain-item .pb-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pb-library-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pb-search { display: flex; align-items: center; gap: 6px; flex: 1 1 240px; min-width: 0; max-width: 380px; height: var(--control-h, 32px); padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-1, transparent); color: var(--text-muted); }
+.pb-search:focus-within { border-color: var(--accent); }
+.pb-search input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--text); font-size: 12px; }
+.pb-search-clear { display: inline-flex; color: var(--text-muted); }
+.pb-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pb-section-title { font-size: 13px; font-weight: 650; color: var(--text); display: flex; align-items: baseline; gap: 6px; }
+.pb-list-empty { grid-column: 1 / -1; padding: 14px; border: 1px dashed var(--border); border-radius: var(--radius-sm); }
+@media (max-width: 700px) {
+  .pb-search { max-width: none; flex-basis: 100%; }
+  .pb-section-head { flex-wrap: wrap; }
+}

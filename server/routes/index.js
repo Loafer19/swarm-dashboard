@@ -15,6 +15,7 @@ import { mountWorkers } from "./workers.js";
 import { mountProjects } from "./projects.js";
 import { mountArtifacts } from "./artifacts.js";
 import { mountBackup } from "./backup.js";
+import { attachSnapshotSeq } from "./snapshot-sync.js";
 import { readSyncSince, syncHead } from "../store/sync-log.js";
 import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
@@ -59,5 +60,6 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
       res.status(500).json({ error: String(e.message || e) });
     }
   });
+  attachSnapshotSeq(app);
   app.use("/api", (_req, res) => res.status(404).json({ error: "not_found" }));
 }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, Cpu, ExternalLink, FileText, RefreshCw, RotateCcw, Clock, Coins, Copy, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
+  ArrowDown, ArrowRight, ArrowUp, Check, Cpu, ExternalLink, FileText, RefreshCw, RotateCcw, Clock, Coins, Copy, GitBranch, Hand, Pencil, Play, Plus, ShieldCheck, Search, Split, Square, Timer, Trash2, Waypoints, Workflow, X,
 } from "lucide-react";
 import { api, clearFinishedPlaybookRuns, deletePlaybookRun, listProjects, listTopologies } from "../api.js";
 import { pushToast } from "../toast.js";
@@ -9,7 +9,6 @@ import StepActivity from "../features/StepActivity.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
 import PlaybookEditor from "./PlaybookEditor.jsx";
-import { MissionModeHint } from "../features/TopologyExplain.jsx";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
@@ -192,40 +191,50 @@ function StatusPill({ status }) {
   return <Badge variant={m.variant} dot pulse={status === "running"}>{m.label}</Badge>;
 }
 
+// Flattens the layered DAG into a chain of chips. Each chip carries the arrow that
+// leads INTO it inside one non-wrapping unit, so a line break never leaves a
+// dangling "→" at the end of a row.
 function DagSummary({ steps, numbered = false, fanoutPills = false }) {
   const layers = layerGroups(steps);
   const order = new Map((steps || []).map((s, i) => [nodeKey(s, i), i + 1]));
+  const items = [];
+  layers.forEach((layer, i) => {
+    layer.forEach((s, j) => {
+      const gated = Boolean(s.gate || s.requireApproval);
+      const fan = Boolean(s.fanout?.enabled);
+      const maxW = fan ? fanoutCap(s) : 0;
+      const arrowBefore = items.length > 0 && j === 0;
+      items.push({
+        key: s._id,
+        arrowBefore,
+        node: (
+          <span className={"pb-pill" + (gated ? " pb-pill-gate" : "") + (fan ? " pb-pill-fan" : "")} title={gated ? "Manual approve gate" : fan ? "Dynamic fan-out · up to ×" + maxW + " workers" : undefined}>
+            {gated && <Hand size={10} strokeWidth={2} />}
+            {fan && !fanoutPills && <Split size={10} strokeWidth={2} />}
+            {numbered && order.get(s._id) ? order.get(s._id) + ". " : ""}{s.label}
+          </span>
+        ),
+      });
+      if (fan && fanoutPills) {
+        items.push({
+          key: s._id + "__fan",
+          arrowBefore: true,
+          node: (
+            <span className="pb-pill pb-pill-fanout mono" data-fanout-pill={maxW} title={"Planner spawns a dynamic pool of up to " + maxW + " parallel workers"}>
+              <Split size={10} strokeWidth={2} /> up to ×{maxW}
+            </span>
+          ),
+        });
+      }
+    });
+  });
   return (
     <div className={"pb-pills" + (fanoutPills ? " pb-pills-recipe" : "")}>
-      {layers.map((layer, i) => (
-        <React.Fragment key={i}>
-          {i > 0 && !(fanoutPills && layers[i - 1].some((s) => s.fanout?.enabled)) && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
-          <span className="pb-layer">
-            {layer.map((s) => {
-              const gated = Boolean(s.gate || s.requireApproval);
-              const fan = Boolean(s.fanout?.enabled);
-              const maxW = fan ? fanoutCap(s) : 0;
-              return (
-                <React.Fragment key={s._id}>
-                  <span className={"pb-pill" + (gated ? " pb-pill-gate" : "") + (fan ? " pb-pill-fan" : "")} title={gated ? "Manual approve gate" : fan ? "Dynamic fan-out · up to ×" + maxW + " workers" : undefined}>
-                    {gated && <Hand size={10} strokeWidth={2} />}
-                    {fan && !fanoutPills && <Split size={10} strokeWidth={2} />}
-                    {numbered && order.get(s._id) ? order.get(s._id) + ". " : ""}{s.label}
-                  </span>
-                  {fan && fanoutPills && (
-                    <>
-                      <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />
-                      <span className="pb-pill pb-pill-fanout mono" data-fanout-pill={maxW} title={"Planner spawns a dynamic pool of up to " + maxW + " parallel workers"}>
-                        <Split size={10} strokeWidth={2} /> up to ×{maxW}
-                      </span>
-                      {(i < layers.length - 1 || s !== layer[layer.length - 1]) && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
-                    </>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </span>
-        </React.Fragment>
+      {items.map((it) => (
+        <span className="pb-chain-item" key={it.key}>
+          {it.arrowBefore && <ArrowRight size={12} strokeWidth={1.75} className="pb-pill-arrow" />}
+          {it.node}
+        </span>
       ))}
     </div>
   );
@@ -367,7 +376,7 @@ function DagGraph({ steps, selectedId, onSelect, onAction, busy, variant = "full
   );
 }
 
-function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
+function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete, runCount = 0 }) {
   return (
     <Panel className="pb-card" data-playbook={pb.id}>
       <div className="pb-card-head">
@@ -375,7 +384,7 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
           <Hint content={pb.name} side="top">
             <div className="pb-card-title truncate">{pb.name}</div>
           </Hint>
-          <div className="pb-card-kind mono">{pb.builtin ? "preset" : "custom"} · {pb.steps.length} steps</div>
+          <div className="pb-card-kind mono">{pb.steps.length} {pb.steps.length === 1 ? "step" : "steps"}{runCount ? " · " + runCount + (runCount === 1 ? " run" : " runs") : ""}</div>
         </div>
         <Workflow size={16} strokeWidth={1.75} className="pb-card-icon shrink-0" />
       </div>
@@ -394,17 +403,15 @@ function RecipeCard({ pb, onRun, onEdit, onDuplicate, onDelete }) {
             <Button variant="ghost" onClick={() => onEdit(pb)} aria-label={"Edit " + pb.name}><Pencil size={14} strokeWidth={1.75} /></Button>
           </Hint>
           <Hint content="Duplicate playbook" side="top">
-            <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name}><Copy size={14} strokeWidth={1.75} /></Button>
+            <Button variant="ghost" onClick={() => onDuplicate(pb)} aria-label={"Duplicate " + pb.name} data-action="duplicate-playbook"><Copy size={14} strokeWidth={1.75} /></Button>
           </Hint>
-          {!pb.builtin && (
-            <ConfirmDeleteButton
-              iconOnly
-              tooltip="Delete playbook"
-              ariaLabel={"Delete " + pb.name}
-              dataAction="delete-playbook"
-              onConfirm={() => onDelete(pb)}
-            />
-          )}
+          <ConfirmDeleteButton
+            iconOnly
+            tooltip="Delete playbook"
+            ariaLabel={"Delete " + pb.name}
+            dataAction="delete-playbook"
+            onConfirm={() => onDelete(pb)}
+          />
         </div>
       </div>
     </Panel>
@@ -675,6 +682,9 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const tab = tabProp || tabState;
   const setTab = (v) => { setTabState(v); onTabChange?.(v); };
   const [playbooks, setPlaybooks] = useState([]);
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [query, setQuery] = useState("");
   const [runs, setRuns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [topologies, setTopologies] = useState([]);
@@ -808,6 +818,19 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
 
+  const restoreDefaults = async () => {
+    setRestoring(true);
+    try {
+      const res = await api("/api/playbooks/restore-defaults", { method: "POST", body: "{}" });
+      if (Array.isArray(res.playbooks)) setPlaybooks(res.playbooks);
+      else await reload();
+      const n = (res.restored || []).length;
+      pushToast({ ok: true, text: n ? "Restored " + n + (n === 1 ? " default playbook" : " default playbooks") : "All default playbooks already exist" });
+      setConfirmRestore(false);
+    } catch (e) { pushToast({ ok: false, text: e.message }); }
+    finally { setRestoring(false); }
+  };
+
   const removeRun = async (run) => {
     try {
       await deletePlaybookRun(run.id);
@@ -834,6 +857,15 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
     } catch (e) { pushToast({ ok: false, text: e.message }); }
   };
 
+  const runCounts = useMemo(() => {
+    const m = new Map();
+    for (const r of runs) m.set(r.playbookId, (m.get(r.playbookId) || 0) + 1);
+    return m;
+  }, [runs]);
+  const q = query.trim().toLowerCase();
+  const matchesQuery = (pb) => !q || [pb.name, pb.description, ...(pb.steps || []).map((s) => s.label)].some((t) => String(t || "").toLowerCase().includes(q));
+  const visiblePlaybooks = playbooks.filter(matchesQuery);
+
   const finishedRunsCount = useMemo(() => countFinished(runs), [runs]);
   const filteredRuns = useMemo(() => runs.filter((r) => matchesHistoryFilter(r.status, runFilter)), [runs, runFilter]);
 
@@ -848,7 +880,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             <div className="mono text-[11px] text-white/55 mt-1">
               {tab === "topology"
                 ? "Design agent graphs, memory links, and which scopes a mission can read or write"
-                : "DAG pipelines with parallel branches, dynamic fan-out, budget caps, and approve gates"}
+                : "Fixed pipelines with parallel steps, budget caps, and approve gates"}
               {mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip") : ""}
             </div>
           </div>
@@ -856,24 +888,47 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
           )}
         </div>
-        {tab === "dag" && <MissionModeHint />}
         {tab === "topology" ? (
           <TopologyStudio onLaunchMission={(topologyId) => onLaunchMission?.(topologyId)} />
         ) : (<>
 
-        <div className="pb-grid">
-          {initialLoading && !playbooks.length && (
-            <div className="pb-loading mono text-[11px] text-white/50" data-playbooks-loading="1" role="status" aria-live="polite">
-              <RefreshCw size={14} strokeWidth={1.75} className="msn-loading-spin" /> Loading playbooks…
-            </div>
-          )}
-          {playbooks.map((pb) => (
-            <RecipeCard key={pb.id} pb={pb} onRun={setLaunch} onEdit={(p) => setActiveEditId(p.id)} onDuplicate={duplicate} onDelete={remove} />
-          ))}
-          {!playbooks.length && (loaded.current || loadError) && (loadError
-            ? <LoadError title="playbooks" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
-            : <div className="mono text-[11px] text-white/50">No playbooks yet.</div>)}
+        <div className="pb-library-toolbar" data-playbook-toolbar="1">
+          <label className="pb-search">
+            <Search size={14} strokeWidth={1.75} />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search playbooks or steps…" aria-label="Search playbooks" data-field="playbook-search" />
+            {query && <button type="button" className="pb-search-clear" onClick={() => setQuery("")} aria-label="Clear search"><X size={12} strokeWidth={2} /></button>}
+          </label>
         </div>
+
+        <section className="pb-section" data-playbook-section="all">
+          <div className="pb-section-head">
+            <div className="pb-section-title">All playbooks <span className="mono text-white/50">{visiblePlaybooks.length}{q ? " / " + playbooks.length : ""}</span></div>
+          </div>
+          <div className="pb-grid">
+            {initialLoading && !playbooks.length && (
+              <div className="pb-loading mono text-[11px] text-white/50" data-playbooks-loading="1" role="status" aria-live="polite">
+                <RefreshCw size={14} strokeWidth={1.75} className="msn-loading-spin" /> Loading playbooks…
+              </div>
+            )}
+            {visiblePlaybooks.map((pb) => (
+              <RecipeCard key={pb.id} pb={pb} runCount={runCounts.get(pb.id) || 0} onRun={setLaunch} onEdit={(p) => setActiveEditId(p.id)} onDuplicate={duplicate} onDelete={remove} />
+            ))}
+            {!visiblePlaybooks.length && !initialLoading && !loadError && (
+              <div className="pb-list-empty mono text-[11px] text-white/50">
+                {q ? "No playbooks match this search." : "No playbooks yet. Create one with New Playbook or restore the defaults."}
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end">
+            <Button variant="ghost" size="sm" onClick={() => setConfirmRestore(true)} disabled={initialLoading} data-action="restore-default-playbooks">
+              <RotateCcw size={13} strokeWidth={1.75} /> Restore defaults
+            </Button>
+          </div>
+        </section>
+
+        {!playbooks.length && (loaded.current || loadError) && (loadError
+          ? <LoadError title="playbooks" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
+          : null)}
 
         <div className="pb-bottom">
           {liveRun ? <RunPanel run={liveRun} metric={metric} setMetric={setMetric} onAction={onAction} busy={busy} agents={agents} runs={state?.runs || []} pinned={pinned} setPinned={setPinned}   onEditPlaybook={liveRun?.playbookId && playbooks.some((p) => p.id === liveRun.playbookId) ? () => setActiveEditId(liveRun.playbookId) : null}
@@ -892,7 +947,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
             </Panel>
           )}
 
-          <Panel className="pb-history history-panel" data-run-history="dag">
+          {(runs.length > 0 || initialLoading) && <Panel className="pb-history history-panel" data-run-history="dag">
             <HistoryToolbar
               title="Run History"
               count={filteredRuns.length}
@@ -960,11 +1015,23 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
                 </div>
               )}
             </div>
-          </Panel>
+          </Panel>}
         </div>
         </>)}
       </div>
 
+      {confirmRestore && (
+        <Modal open onOpenChange={(o) => { if (!o && !restoring) setConfirmRestore(false); }} label="Restore default playbooks" className="pb-launch">
+          <div className="p-4 space-y-3">
+            <div className="text-[15px] font-semibold">Restore default playbooks?</div>
+            <p className="text-[13px] text-white/65">Missing default playbooks will be re-created. Existing playbooks, including your edits, will stay unchanged.</p>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={() => setConfirmRestore(false)} disabled={restoring}>Cancel</Button>
+              <Button variant="primary" onClick={restoreDefaults} disabled={restoring} data-action="confirm-restore-defaults"><RotateCcw size={14} strokeWidth={1.75} /> Restore defaults</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {launch && <LaunchModal pb={launch} projects={projects} onClose={() => setLaunch(null)} onStart={start} />}
       {activeEditId && (activeEditId === "new" || !initialLoading) && (() => {
         const initial = activeEditId === "new" ? null : (playbooks.find((p) => p.id === activeEditId) || null);

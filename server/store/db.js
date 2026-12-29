@@ -170,6 +170,11 @@ function withTx(db, fn) {
   }
 }
 
+// Runs a synchronous snapshot read (and any lazy writes it needs) atomically.
+export function databaseTransaction(fn) {
+  return withTx(openDatabase(), fn);
+}
+
 function metaGet(db, key) {
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
   return row ? row.value : null;
@@ -338,7 +343,6 @@ function writePlaybooks(db, value) {
   });
   const envelope = {};
   if (value.version != null) envelope.version = value.version;
-  if (Array.isArray(value.removedBuiltins)) envelope.removedBuiltins = value.removedBuiltins;
   metaSet(db, envelopeKey("playbooks.json"), jsonText(envelope, "playbooks.json"));
   markPresent(db, "playbooks.json", "rows");
 }
@@ -351,7 +355,6 @@ function readPlaybooks(db, fallback) {
     version: envelope.version != null ? envelope.version : 1,
     playbooks: selectData(db, "SELECT data FROM playbooks ORDER BY position ASC, id ASC"),
   };
-  if (Array.isArray(envelope.removedBuiltins)) out.removedBuiltins = envelope.removedBuiltins;
   return out;
 }
 
