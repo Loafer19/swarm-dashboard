@@ -669,6 +669,7 @@ export default function ProjectsView({
   onOpenGlobalMemory,
   createRequest = null,
   container = null,
+  gettingStarted = null,
 }) {
   const [projects, setProjects] = useState([]);
   const [missions, setMissions] = useState([]);
@@ -806,6 +807,8 @@ export default function ProjectsView({
         {!loading && loadError && (
           <LoadError title="projects" message={loadError} onRetry={() => { setLoading(true); loadAll(); }} />
         )}
+
+        {gettingStarted}
 
         {!loading && !loadError && projects.length === 0 && (
           <div className="glass p-8 text-center space-y-2">

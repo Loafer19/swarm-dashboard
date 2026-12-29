@@ -914,9 +914,16 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
               <RecipeCard key={pb.id} pb={pb} runCount={runCounts.get(pb.id) || 0} onRun={setLaunch} onEdit={(p) => setActiveEditId(p.id)} onDuplicate={duplicate} onDelete={remove} />
             ))}
             {!visiblePlaybooks.length && !initialLoading && !loadError && (
-              <div className="pb-list-empty mono text-[11px] text-white/50">
-                {q ? "No playbooks match this search." : "No playbooks yet. Create one with New Playbook or restore the defaults."}
-              </div>
+              q ? (
+                <div className="pb-list-empty mono text-[11px] text-white/50">No playbooks match this search.</div>
+              ) : (
+                <Panel className="pb-empty sw-empty" data-playbooks-empty="1">
+                  <Workflow size={16} strokeWidth={1.75} className="text-accent" />
+                  <div className="text-[14px] font-semibold">No playbooks yet</div>
+                  <p>A playbook is a fixed chain of steps that runs the same way every time.</p>
+                  <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook-empty"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
+                </Panel>
+              )
             )}
           </div>
           <div className="flex justify-end">

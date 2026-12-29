@@ -162,10 +162,14 @@ export default function SettingsDrawer({
 }) {
   const pluginsRef = useRef(null);
   const budgetsRef = useRef(null);
+  const telegramRef = useRef(null);
+  const backupRef = useRef(null);
   const [pluginErr, setPluginErr] = useState("");
   useEffect(() => {
     if (focus === "plugins") setTimeout(() => pluginsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
     if (focus === "budgets") setTimeout(() => budgetsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
+    if (focus === "telegram") setTimeout(() => telegramRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
+    if (focus === "backup") setTimeout(() => backupRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
   }, [focus]);
 
   const onPlugin = async (id, on) => {
@@ -283,7 +287,7 @@ export default function SettingsDrawer({
         <BudgetsSection sectionRef={budgetsRef} onOpenAgents={onOpenAgents} onClose={onClose} todayCents={todayCents} />
         <TriggersKillSwitchSection />
 
-        <section className="glass p-3 space-y-2" aria-labelledby="settings-backup-title" data-settings-backup="1">
+        <section ref={backupRef} className="glass p-3 space-y-2" aria-labelledby="settings-backup-title" data-settings-backup="1">
           <div id="settings-backup-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Backup</div>
           <p className="text-[11px] text-white/45">Download a JSON snapshot of Swarm data. Artifact files stay on disk; the snapshot stores their metadata and paths.</p>
           <div className="flex flex-wrap items-center gap-2">
@@ -337,7 +341,7 @@ export default function SettingsDrawer({
           </section>
         )}
 
-        <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-1">Telegram bridge</div>
+        <div ref={telegramRef} id="settings-telegram" className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-1">Telegram bridge</div>
         <div className="glass p-3 space-y-1 mono text-[11px]">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full" style={{ background: status?.configured ? "#3ddc97" : "#8b90a0" }} />

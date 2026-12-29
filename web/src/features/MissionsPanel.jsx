@@ -2114,7 +2114,7 @@ export default function MissionsPanel({
           <Cpu size={16} strokeWidth={1.75} className="text-accent" />
           <div className="text-[14px] font-semibold">No Supervisor Missions yet</div>
           <p className="text-[12px] text-white/55 max-w-md text-center">
-            Give a high-level goal and budget cap. The Supervisor spawns parallel workers, steers stuck agents, runs review iterations, and escalates to you in Inbox &amp; Telegram before finishing.
+            A mission is a goal the Supervisor splits across parallel workers and brings back to you for approval.
           </p>
           <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission-empty">
             <Plus size={14} strokeWidth={1.75} /> Launch First Mission

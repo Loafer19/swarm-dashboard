@@ -1,4 +1,5 @@
 // Two-way Telegram bridge. Optional: the dashboard works with no token configured.
+import crypto from "node:crypto";
 import { readJson, writeJson } from "../store/data-dir.js";
 import { createProjectsPanel } from "./telegram-panel.js";
 import { webhookAuthError } from "../runtime/telegram-webhook.js";
@@ -281,7 +282,26 @@ export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, 
   return { html, text: html, rows };
 }
 
-export function createTelegram({ getState, exec, playbooks, missions, projects = null, triggers = null, nodes = null, budgets = null }) {
+// Overridable so smoke tests can point the bridge at a mock Bot API.
+function telegramApiBase() {
+  return String(process.env.TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/$/, "");
+}
+
+const MANAGED_STATE_FILE = "telegram-managed.json";
+const MANAGER_UPDATES = ["message", "callback_query", "managed_bot"];
+
+function loadManagedState() {
+  const raw = readJson(MANAGED_STATE_FILE, null);
+  return raw && typeof raw === "object" ? raw : {};
+}
+
+function saveManagedState(patch) {
+  const next = { ...loadManagedState(), ...patch };
+  writeJson(MANAGED_STATE_FILE, next);
+  return next;
+}
+
+export function createTelegram({ onManagedChange = null, getState, exec, playbooks, missions, projects = null, triggers = null, nodes = null, budgets = null }) {
   const stats = { lastSentAt: null, lastError: null, polling: process.env.TELEGRAM_POLLING === "1" };
   let primed = false;
   let polling = false;
@@ -374,6 +394,175 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     return publicStatus();
   }
 
+
+  // ---------- Managed bots (Bot API 9.6) ----------
+  // The hub's configured bot is the manager bot. A bot created through the
+  // t.me/newbot/<manager>/<suggested> link is reported to the manager as an
+  // update.managed_bot (ManagedBotUpdated) and, in the manager's chat with the
+  // creator, as message.managed_bot_created (ManagedBotCreated).
+  function managerToken() {
+    const env = String(process.env.TELEGRAM_MANAGER_BOT || "").trim();
+    if (/^\d+:[\w-]+$/.test(env)) return env;
+    return effective().token;
+  }
+
+  function managerUsernameOverride() {
+    const env = String(process.env.TELEGRAM_MANAGER_BOT || "").trim().replace(/^@/, "");
+    return env && !env.includes(":") ? env : "";
+  }
+
+  async function callAs(token, method, payload) {
+    const res = await fetch(telegramApiBase() + "/bot" + token + "/" + method, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = { ok: false, description: text.slice(0, 200) }; }
+    if (!res.ok || data.ok === false) {
+      const e = new Error(safeTelegramError(data.description || ("Telegram " + res.status)));
+      e.status = res.status || 502;
+      throw e;
+    }
+    return data;
+  }
+
+  function managedFromUpdate(update) {
+    if (!update) return null;
+    if (update.managed_bot?.bot) return { bot: update.managed_bot.bot, user: update.managed_bot.user || null };
+    const m = update.message;
+    if (m?.managed_bot_created?.bot) return { bot: m.managed_bot_created.bot, user: m.from || (m.chat?.type === "private" ? { id: m.chat.id } : null) };
+    return null;
+  }
+
+  function suggestedUsername() {
+    const base = (managerUsernameOverride() || "swarm").toLowerCase().replace(/[^a-z0-9_]/g, "").replace(/_?bot$/, "") || "swarm";
+    return (base + "_hub_bot").slice(0, 32);
+  }
+
+  async function managedLink() {
+    const token = managerToken();
+    const cfg = effective();
+    const state = loadManagedState();
+    const out = {
+      connected: Boolean(cfg.token && cfg.chatId),
+      botConfigured: Boolean(cfg.token),
+      managerConfigured: Boolean(token),
+      managerUsername: null,
+      canManageBots: null,
+      link: null,
+      reason: null,
+      publicUrl: (process.env.SWARM_PUBLIC_URL || "").replace(/\/$/, ""),
+      lastCreated: state.lastCreated || null,
+      lastError: state.lastError || null,
+    };
+    if (!token) {
+      out.reason = "no_manager";
+      return out;
+    }
+    let me;
+    try {
+      me = (await callAs(token, "getMe", {})).result || {};
+    } catch (e) {
+      out.reason = "manager_unreachable";
+      out.lastError = safeTelegramError(e);
+      return out;
+    }
+    out.managerUsername = managerUsernameOverride() || me.username || null;
+    out.canManageBots = me.can_manage_bots === true;
+    if (!out.canManageBots) {
+      out.reason = "management_mode_off";
+      return out;
+    }
+    if (!out.managerUsername) {
+      out.reason = "no_manager";
+      return out;
+    }
+    out.link = "https://t.me/newbot/" + encodeURIComponent(out.managerUsername) + "/" + suggestedUsername() + "?name=" + encodeURIComponent("Swarm");
+    // Make sure the manager webhook delivers managed_bot updates. Only touch it
+    // when a public URL is known and the webhook secret is configured.
+    if (out.publicUrl && cfg.secret && token === cfg.token) {
+      try {
+        const info = (await callAs(token, "getWebhookInfo", {})).result || {};
+        const allowed = Array.isArray(info.allowed_updates) ? info.allowed_updates : null;
+        const want = out.publicUrl + "/api/telegram/webhook";
+        if (info.url !== want || (allowed && !allowed.includes("managed_bot"))) {
+          await callAs(token, "setWebhook", {
+            url: want,
+            secret_token: cfg.secret,
+            allowed_updates: allowed ? [...new Set([...allowed, ...MANAGER_UPDATES])] : MANAGER_UPDATES,
+          });
+        }
+      } catch (e) {
+        out.lastError = safeTelegramError(e);
+      }
+    }
+    saveManagedState({ requestedAt: new Date().toISOString() });
+    return out;
+  }
+
+  async function handleManagedBot({ bot, user }) {
+    const mgr = managerToken();
+    if (!mgr || !bot?.id) return;
+    const cfg = effective();
+    const creatorId = user?.id != null ? String(user.id) : null;
+    const state = loadManagedState();
+    // The same creation can arrive twice (managed_bot update + service message).
+    if (state.lastCreated && String(state.lastCreated.botId) === String(bot.id) && state.lastCreated.done) return;
+    // Only the configured owner chat may swap the hub bot.
+    if (cfg.chatId && creatorId && String(cfg.chatId) !== creatorId) {
+      saveManagedState({ lastError: "managed bot created by a different Telegram user; ignored", lastCreated: { botId: bot.id, username: bot.username || null, at: new Date().toISOString(), done: true, adopted: false, ignored: true } });
+      journalManaged();
+      return;
+    }
+    let token;
+    try {
+      token = (await callAs(mgr, "getManagedBotToken", { user_id: bot.id })).result;
+    } catch (e) {
+      saveManagedState({ lastError: "getManagedBotToken: " + safeTelegramError(e) });
+      journalManaged();
+      return;
+    }
+    if (typeof token !== "string" || !token) {
+      saveManagedState({ lastError: "getManagedBotToken returned no token" });
+      return;
+    }
+    // Single-owner hub: the managed bot becomes the hub's notification bot only
+    // when the hub has no chat linked yet. If the panel is already connected,
+    // the manager bot stays the panel bot and the new bot is just recorded.
+    const adopt = !cfg.chatId;
+    const record = { botId: bot.id, username: bot.username || null, creatorId, at: new Date().toISOString(), done: true, adopted: adopt };
+    let testSent = false;
+    try {
+      if (adopt) {
+        const secret = crypto.randomBytes(24).toString("hex");
+        const pub = (process.env.SWARM_PUBLIC_URL || "").replace(/\/$/, "");
+        if (pub) {
+          await callAs(token, "setWebhook", { url: pub + "/api/telegram/webhook", secret_token: secret, allowed_updates: MANAGER_UPDATES });
+        }
+        const stored = loadStored();
+        writeJson(CONFIG_FILE, { ...stored, token, secret: pub ? secret : stored.secret, chatId: creatorId || stored.chatId || "", enabled: true });
+        if (creatorId) {
+          await callAs(token, "sendMessage", { chat_id: creatorId, text: "Swarm connected ✅" });
+          testSent = true;
+        }
+        registerCommands().catch(() => {});
+      } else if (creatorId) {
+        await callAs(mgr, "sendMessage", { chat_id: creatorId, text: "Swarm connected ✅" });
+        testSent = true;
+      }
+      saveManagedState({ lastCreated: { ...record, testSent }, lastError: null });
+    } catch (e) {
+      saveManagedState({ lastCreated: { ...record, testSent }, lastError: safeTelegramError(e) });
+    }
+    journalManaged();
+  }
+
+  function journalManaged() {
+    try { if (typeof onManagedChange === "function") onManagedChange(); } catch { /* ignore */ }
+  }
+
   // ---------- context LRU for Reply-to-Steer ----------
   function loadContext() {
     if (contextCache) return contextCache;
@@ -415,7 +604,7 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
       e.status = 503;
       throw e;
     }
-    const res = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
+    const res = await fetch(telegramApiBase() + "/bot" + token + "/" + method, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload || {}),
@@ -2042,6 +2231,11 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
         seenUpdates.delete(first);
       }
     }
+    const managed = managedFromUpdate(update);
+    if (managed) {
+      await handleManagedBot(managed);
+      return;
+    }
     const cfg = effective();
     if (!cfg.enabled || !cfg.token || !cfg.chatId) return;
     if (update.callback_query) {
@@ -2102,7 +2296,8 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
 
   async function handleWebhook(req) {
     const cfg = effective();
-    if (!cfg.token || !cfg.chatId) {
+    const managedIncoming = Boolean(req.body && (req.body.managed_bot || req.body.message?.managed_bot_created));
+    if (!cfg.token || (!cfg.chatId && !managedIncoming)) {
       const e = new Error("Telegram is not configured");
       e.status = 503;
       throw e;
@@ -2134,7 +2329,7 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
         continue;
       }
       try {
-        const data = await call("getUpdates", { offset, timeout: 20, allowed_updates: ["message", "callback_query"] }, { allowEmpty: true });
+        const data = await call("getUpdates", { offset, timeout: 20, allowed_updates: MANAGER_UPDATES }, { allowEmpty: true });
         const updates = data.result || [];
         for (const update of updates) {
           offset = update.update_id + 1;
@@ -2189,6 +2384,7 @@ export function createTelegram({ getState, exec, playbooks, missions, projects =
     sourceButton: projectsPanel.sourceButton,
     checkEnvironments: projectsPanel.checkEnvironments,
     handleUpdate,
+    managedLink,
   };
 }
 

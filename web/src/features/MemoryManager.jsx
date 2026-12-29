@@ -568,9 +568,17 @@ export default function MemoryManager({
           {/* Entries List */}
           <div className="space-y-2" data-memory-entries="list">
             {filteredEntries.length === 0 ? (
-              <div className="p-6 text-center text-xs text-white/45 mem-entry-card rounded">
-                No memory entries match the current filters.
-              </div>
+              visibleScopes.reduce((n, sc) => n + (sc.items || []).length, 0) === 0 ? (
+                <div className="sw-empty mem-entry-card rounded" data-memory-empty="1">
+                  <div className="text-[14px] font-semibold">No memory yet</div>
+                  <p>Memory keeps facts and decisions that agents reuse across missions and runs.</p>
+                  <Button variant="primary" size="sm" onClick={() => setAddOpen(true)} data-action="add-memory-empty"><Plus size={12} /> Add entry</Button>
+                </div>
+              ) : (
+                <div className="p-6 text-center text-xs text-white/45 mem-entry-card rounded">
+                  No memory entries match the current filters.
+                </div>
+              )
             ) : (
               filteredEntries.map(({ scope, item }) => (
                 <div

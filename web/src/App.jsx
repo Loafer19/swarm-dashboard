@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints, Zap } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Rocket, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints, Zap } from "lucide-react";
 import ProjectsView from "./views/ProjectsView.jsx";
 import MemoryView from "./views/MemoryView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
@@ -12,6 +12,7 @@ import Inspector from "./features/Inspector.jsx";
 import NewTaskModal from "./features/NewTaskModal.jsx";
 import CommandPalette from "./features/CommandPalette.jsx";
 import ShortcutsModal from "./features/ShortcutsModal.jsx";
+import OnboardingModal, { GettingStartedCard, onboardingDismissed, setOnboardingDismissed } from "./features/OnboardingModal.jsx";
 import AttentionInbox from "./features/AttentionInbox.jsx";
 import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
@@ -258,6 +259,8 @@ export default function App() {
   const [selected, setSelected] = useState(() => initialLink.selected); // { kind: 'agent'|'issue'|'run', id }
   const [palette, setPalette] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [helpMenuOpen, setHelpMenuOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxFilter, setInboxFilter] = useState("all");
@@ -289,6 +292,13 @@ export default function App() {
   useEffect(() => { if (!paletteEnabled) setPalette(false); }, [paletteEnabled]);
 
   useEffect(() => { api("/api/session").then(setSession).catch(() => setSession({ authRequired: false, authed: true })); }, []);
+  // First visit: open the onboarding guide unless it was completed on the server or dismissed in this browser.
+  useEffect(() => {
+    if (!session?.authed || onboardingDismissed()) return;
+    let alive = true;
+    api("/api/onboarding").then((d) => { if (alive && d && !d.completed) setOnboardingOpen(true); }).catch(() => {});
+    return () => { alive = false; };
+  }, [session?.authed]);
   useEffect(() => {
     if (!session?.authed) return;
     let alive = true;
@@ -396,7 +406,7 @@ export default function App() {
   useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
 
-  overlayRef.current = { palette, shortcutsOpen, taskOpen, settingsOpen, inboxOpen, selected, playbookEdit };
+  overlayRef.current = { onboardingOpen, palette, shortcutsOpen, taskOpen, settingsOpen, inboxOpen, selected, playbookEdit };
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -407,6 +417,7 @@ export default function App() {
       }
       if (e.key === "Escape" && !e.defaultPrevented) {
         const o = overlayRef.current;
+        if (o.onboardingOpen) { setOnboardingOpen(false); setOnboardingDismissed(); return; }
         if (o.shortcutsOpen) { setShortcutsOpen(false); return; }
         if (o.palette) { setPalette(false); return; }
         if (o.taskOpen) { setTaskOpen(false); return; }
@@ -783,11 +794,26 @@ export default function App() {
             {paletteEnabled && <Hint content="Command palette (Ctrl+K or ⌘K)">
               <button type="button" onClick={() => setPalette(true)} className="inline-flex h-control px-2 glass mono text-[11px] text-white/70 hover:text-white" aria-label="Command palette"><Command size={14} strokeWidth={1.75} />K</button>
             </Hint>}
-            <div className="hidden sm:inline-flex items-center gap-1.5">
-              <ThemeSwitcher />
-              <Hint content="Keyboard shortcuts (?)">
-                <button type="button" onClick={() => setShortcutsOpen((v) => !v)} className={"inline-flex h-control h-control-icon glass hover:text-white " + (shortcutsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Keyboard shortcuts" aria-expanded={shortcutsOpen}><HelpCircle size={16} strokeWidth={1.75} /></button>
-              </Hint>
+            <div className="inline-flex items-center gap-1.5">
+              <span className="hidden sm:inline-flex"><ThemeSwitcher /></span>
+              <MenuPopover
+                open={helpMenuOpen}
+                onOpenChange={setHelpMenuOpen}
+                trigger={
+                  <button type="button" className={"inline-flex h-control h-control-icon glass hover:text-white " + (shortcutsOpen || helpMenuOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Help" aria-expanded={helpMenuOpen} data-action="help-menu"><HelpCircle size={16} strokeWidth={1.75} /></button>
+                }
+              >
+                <div role="menu" className="create-menu" data-help-menu="1">
+                  <button type="button" role="menuitem" className="create-menu-item" data-help-item="getting-started" onClick={() => { setHelpMenuOpen(false); setOnboardingOpen(true); }}>
+                    <Rocket size={14} className="text-white/70 shrink-0" />
+                    <div className="min-w-0"><div className="text-[12px] font-semibold">Getting started</div><div className="mono text-[10px] text-white/45">How Swarm works, in 4 steps</div></div>
+                  </button>
+                  <button type="button" role="menuitem" className="create-menu-item" data-help-item="shortcuts" onClick={() => { setHelpMenuOpen(false); setShortcutsOpen(true); }}>
+                    <HelpCircle size={14} className="text-white/70 shrink-0" />
+                    <div className="min-w-0"><div className="text-[12px] font-semibold">Keyboard shortcuts</div><div className="mono text-[10px] text-white/45">Press ?</div></div>
+                  </button>
+                </div>
+              </MenuPopover>
             </div>
             <Hint content="Settings & alerts">
               <button type="button" onClick={() => openSettings()} className={"inline-flex h-control h-control-icon glass hover:text-white " + (settingsOpen ? "text-orange-300 border-accent/40" : "text-white/70")} aria-label="Settings" aria-expanded={settingsOpen}><Settings size={16} strokeWidth={1.75} /></button>
@@ -953,6 +979,19 @@ export default function App() {
             onProjectsChanged={setStoreProjects}
             createRequest={projectCreateRequest}
             container={mainRef.current}
+            gettingStarted={(
+              <GettingStartedCard
+                onOpen={() => setOnboardingOpen(true)}
+                onGo={(c) => {
+                  if (c.view === "projects") setProjectCreateRequest({ nonce: Date.now() });
+                  else if (c.view === "missions") launchNewMission();
+                  else if (c.view === "triggers") { setMode("triggers"); setTriggerEdit("new"); }
+                  else if (c.view === "nodes") setMode("nodes");
+                  else if (c.view === "telegram") openSettings("telegram");
+                  else if (c.view === "settings") openSettings("backup");
+                }}
+              />
+            )}
           />
         ) : mode === "missions" ? (
           <div className="pb-view scroll-thin" data-view="missions">
@@ -1030,6 +1069,27 @@ export default function App() {
         />
       )}
       {taskOpen && state && <NewTaskModal state={state} onClose={() => setTaskOpen(false)} />}
+      {onboardingOpen && (
+        <OnboardingModal
+          onClose={() => setOnboardingOpen(false)}
+          onPick={(kind) => {
+            setOnboardingOpen(false);
+            if (kind === "mission") launchNewMission();
+            else if (kind === "playbook") { setMode("playbooks"); setPlaybookEdit("new"); }
+            else if (kind === "trigger") { setMode("triggers"); setTriggerEdit("new"); }
+          }}
+          onPasteToken={() => { setOnboardingOpen(false); openSettings("telegram"); }}
+          onChecklistGo={(c) => {
+            setOnboardingOpen(false);
+            if (c.view === "projects") { setMode("projects"); setProjectsSub("all"); }
+            else if (c.view === "missions") setMode("missions");
+            else if (c.view === "triggers") setMode("triggers");
+            else if (c.view === "nodes") setMode("nodes");
+            else if (c.view === "telegram") openSettings("telegram");
+            else if (c.view === "settings") openSettings("backup");
+          }}
+        />
+      )}
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} modes={modes} />}
       <Toasts />
     </div>
