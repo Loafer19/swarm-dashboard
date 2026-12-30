@@ -91,7 +91,19 @@ const BOTFATHER_STEPS = "Open @BotFather → Mini App → your bot → Bot Setti
 
 function ScreenTelegram({ status, managed, busy, onCreate, onPaste, onRefresh }) {
   const connected = Boolean(status?.configured && status?.enabled !== false);
-  const created = managed?.lastCreated && !managed.lastCreated.ignored ? managed.lastCreated : null;
+  const created = managed?.lastCreated && !managed.lastCreated.ignored && !managed.lastCreated.pending ? managed.lastCreated : null;
+  const pending = !connected ? managed?.pendingAdoption || null : null;
+  const [confirming, setConfirming] = useState(false);
+  async function confirmAdopt() {
+    if (!pending) return;
+    setConfirming(true);
+    try {
+      await api("/api/telegram/managed-adopt", { method: "POST", body: JSON.stringify({ botId: pending.botId }) });
+      await onRefresh();
+    } finally {
+      setConfirming(false);
+    }
+  }
   const fallback = managed && !managed.link;
   const [waiting, setWaiting] = useState(false);
   useEffect(() => {
@@ -114,6 +126,15 @@ function ScreenTelegram({ status, managed, busy, onCreate, onPaste, onRefresh })
       <div className="ob-tg-steps" aria-hidden="true">
         <span><i>1</i> Tap the button</span><b>→</b><span><i>2</i> Confirm in Telegram</span><b>→</b><span><i>3</i> Swarm links the bot</span>
       </div>
+
+      {pending && (
+        <div className="ob-note" data-ob-managed-pending="1">
+          <span>Bot @{pending.username || pending.botId} created by chat {pending.creatorId || "unknown"}. Confirm to link this hub.</span>
+          <Button variant="primary" size="sm" onClick={confirmAdopt} disabled={confirming} data-ob-confirm-adopt="1">
+            {confirming ? "Linking…" : "Confirm link"}
+          </Button>
+        </div>
+      )}
 
       {created && (
         <div className="ob-note is-ok" data-ob-managed-created="1">

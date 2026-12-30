@@ -169,6 +169,19 @@ try {
     const update = { update_id: 10, managed_bot: { user: { id: 555, first_name: "Ruslan" }, bot: { id: 222222, is_bot: true, username: "swarm_hub_bot" } } };
     hook = await fetch(base + "/api/telegram/webhook", { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": WEBHOOK_SECRET }, body: JSON.stringify(update) });
     assert.equal(hook.status, 200, await hook.text());
+    // Empty chatId must NOT auto-adopt before operator confirmation in the dashboard.
+    r = await req("/api/telegram/status");
+    assert.equal(r.body.configured, false, "unconfirmed managed_bot must not auto-adopt");
+    assert.equal(mock.calls.filter((c) => c.method === "getManagedBotToken").length, 0, "token not fetched before confirmation");
+    r = await req("/api/telegram/managed-link");
+    assert.equal(r.body.pendingAdoption?.botId, 222222, "pending adoption recorded");
+    // Unauthenticated confirm is rejected.
+    const unauthAdopt = await fetch(base + "/api/telegram/managed-adopt", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ botId: 222222 }) });
+    assert.equal(unauthAdopt.status, 401, "managed-adopt requires dashboard auth");
+    // Operator confirms adoption in the dashboard.
+    r = await req("/api/telegram/managed-adopt", { method: "POST", body: JSON.stringify({ botId: 222222 }) });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.adopted, true);
     // Duplicate service message for the same bot must not re-run adoption.
     hook = await fetch(base + "/api/telegram/webhook", { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": WEBHOOK_SECRET }, body: JSON.stringify({ update_id: 11, message: { message_id: 1, chat: { id: 555, type: "private" }, from: { id: 555 }, managed_bot_created: { bot: { id: 222222, is_bot: true, username: "swarm_hub_bot" } } } }) });
 
