@@ -481,7 +481,9 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     try {
       if (missionsRef && typeof missionsRef.list === "function") {
         const ms = missionsRef.list({ includeArchived: false });
-        if (ms.some((m) => m.triggerId === triggerId && ACTIVE_MISSION.has(m.status))) return true;
+        if (ms.some((m) => m.triggerId === triggerId && ACTIVE_MISSION.has(m.status)
+          // A read-only review parked for a human must not block later reviews.
+          && !(m.reviewOnly === true && m.status === "waiting_human"))) return true;
       }
     } catch {}
     try {
