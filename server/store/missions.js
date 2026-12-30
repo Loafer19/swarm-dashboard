@@ -18,7 +18,7 @@ import {
 import { resolveChecks, isDefaultResolution, expectedChecks } from "./memory-checks.js";
 import { extractFileHints } from "./memory-context.js";
 import { reviewerVerdict } from "./quality-metrics.js";
-import { extractReview, compactReview } from "./review-report.js";
+import { extractReview, compactReview, isReportOnlyAudit, auditReportOf } from "./review-report.js";
 import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
 import { resolveArtifact, reportArtifactId, missionArtifacts } from "../routes/artifacts.js";
 import { buildSupervisorMemoryContext, buildWorkerMemoryContext, resolveActorScopes, supportsMemoryTools } from "./memory-context.js";
@@ -668,7 +668,9 @@ function decorateMission(m) {
     model: w.model || null,
     branch: w.branch || null,
     worktreePath: w.worktreePath || null,
-    prUrl: w.prUrl || extractPrUrl(w.output) || null,
+    prUrl: isReportOnlyAudit(m) ? null : w.prUrl || (isReportingWorker(w)
+      ? reportingFallbackPr(m, w)
+      : extractPrUrl(w.output)) || null,
     diffSummary: w.diffSummary && typeof w.diffSummary === "object" ? {
       changedFiles: Array.isArray(w.diffSummary.changedFiles) ? w.diffSummary.changedFiles.slice(0, 50) : [],
       insertions: Number(w.diffSummary.insertions || 0),
@@ -728,7 +730,7 @@ function decorateMission(m) {
     tokens: Math.round(Number(m.tokens || 0)),
     cachedTokens: Math.round(Number(m.cachedTokens || 0)),
     totalTokens: Math.round(Number(m.tokens || 0) + Number(m.cachedTokens || 0)),
-    prUrl: m.prUrl || workers.map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || extractPrUrl(m.summary, m.lastSupervisorOutput) || null,
+    prUrl: displayedPr(m, workers),
     fileLockConflicts: Array.isArray(m.fileLockConflicts) ? m.fileLockConflicts.slice(-40) : [],
     resumedCount: m.resumedCount || 0,
     resumedAt: m.resumedAt || null,
@@ -902,8 +904,34 @@ function workerResultLine(w) {
   return oneLine(lines[lines.length - 1], 140);
 }
 
+function displayedPr(m, workers = m.workers || []) {
+  if (isReportOnlyAudit(m)) return null;
+  const known = m.prUrl || workers.map((w) => w.prUrl).filter(Boolean).slice(-1)[0];
+  if (known) return known;
+  const fallback = extractPrUrl(m.summary, m.lastSupervisorOutput);
+  if (fallback && workers.length && workers.every(isReportingWorker)) {
+    const declared = (String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0].match(new RegExp(PR_URL_RE.source, "gi")) || []);
+    return declared.some((u) => u.toLowerCase() === fallback.toLowerCase()) ? fallback : null;
+  }
+  return fallback || null;
+}
+
+function isReportingWorker(w) {
+  return w.role === "reviewer" || w.role === "researcher";
+}
+
+function reportingFallbackPr(m, w) {
+  const url = extractPrUrl(w.output);
+  if (!url) return null;
+  const declared = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0].match(new RegExp(PR_URL_RE.source, "gi")) || [];
+  const allowed = [...declared, m.prUrl, ...(m.workers || []).filter((x) => !isReportingWorker(x)).map((x) => x.prUrl)]
+    .filter(Boolean).map((u) => String(u).toLowerCase());
+  const found = String(w.output || "").match(new RegExp(PR_URL_RE.source, "gi")) || [];
+  return found.find((u) => allowed.includes(u.toLowerCase())) || null;
+}
+
 function missionPrUrl(m) {
-  return m.prUrl || (m.workers || []).map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || extractPrUrl(m.summary, m.lastSupervisorOutput) || null;
+  return displayedPr(m);
 }
 
 function isActiveWorker(w) {
@@ -1046,6 +1074,63 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return view;
   }
 
+  function missionRepos(m) {
+    const repos = [];
+    try {
+      for (const p of projectsRef?.list?.() || []) {
+        if ((m.projectIds || []).includes(p.id)) {
+          for (const r of p.repos || []) if (r?.slug) repos.push(String(r.slug).toLowerCase());
+        }
+      }
+    } catch {}
+    return repos;
+  }
+
+  function prRepo(url) {
+    return String(url || "").split("/").slice(3, 5).join("/").toLowerCase();
+  }
+
+  function declaredPrUrls(m) {
+    const goal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0];
+    return (goal.match(new RegExp(PR_URL_RE.source, "gi")) || []).map((u) => u.toLowerCase());
+  }
+
+  // Only attach PRs that belong to this mission; a link merely mentioned in a report is not enough.
+  function detectedWorkerPr(m, w, ...texts) {
+    if (isReportOnlyAudit(m)) return null;
+    const repos = missionRepos(m);
+    const declared = declaredPrUrls(m);
+    const reporting = w.role === "reviewer" || w.role === "researcher";
+    const known = [m.prUrl, ...(m.workers || [])
+      .filter((x) => x.role !== "reviewer" && x.role !== "researcher").map((x) => x.prUrl)]
+      .filter(Boolean).map((u) => String(u).toLowerCase());
+    for (const t of texts) {
+      if (!t) continue;
+      for (const url of String(t).match(new RegExp(PR_URL_RE.source, "gi")) || []) {
+        const lower = url.toLowerCase();
+        if (repos.length && !repos.includes(prRepo(url)) && !declared.includes(lower)) continue;
+        if (reporting) {
+          if (declared.length) { if (declared.includes(lower)) return url; continue; }
+          if (known.includes(lower) || m.reviewOnly === true) return url;
+          continue;
+        }
+        return url;
+      }
+    }
+    return null;
+  }
+
+  function filterDisplayedPrs(m, view) {
+    const audit = isReportOnlyAudit(m);
+    const repos = audit ? [] : missionRepos(m);
+    if (!audit && !repos.length) return view;
+    const declared = declaredPrUrls(m);
+    const ok = (u) => !u || (!audit && (repos.includes(prRepo(u)) || declared.includes(String(u).toLowerCase())));
+    for (const w of view.workers || []) if (!ok(w.prUrl)) w.prUrl = null;
+    if (!ok(view.prUrl)) view.prUrl = (view.workers || []).map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || null;
+    return view;
+  }
+
   function present(m, previews) {
     const view = decorateMission(m);
     const topo = lookupTopology(m.topologyId);
@@ -1082,7 +1167,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       view.memoryBadges = [...badges.values()];
     }
     const ids = (m.workers || []).map((w) => w.runId);
-    return overlayPreviews(view, previews || liveRunPreviews(ids));
+    return filterDisplayedPrs(m, overlayPreviews(view, previews || liveRunPreviews(ids)));
   }
 
   function supervisorActor(m) {
@@ -2031,6 +2116,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     m.finishedAt = nowIso();
     if (error) m.error = String(error).slice(0, 500);
     if (summary) m.summary = String(summary).slice(0, 600);
+    const audit = status === "done" && isReportOnlyAudit(m) ? auditReportOf(m) : null;
+    if (audit) m.result = audit.report;
     // Persist the final report once, so later truncation of lastSupervisorOutput cannot lose it.
     if (!m.result) {
       const derived = completeResultFromOutput(m.lastSupervisorOutput);
@@ -2461,8 +2548,31 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       && policyOf(m) !== "co_pilot" && !m.requireHumanApproval;
   }
 
+  // Report-only audits publish the workers' full reports directly, like automatic reviews.
+  function settleAudit(m) {
+    if (!isReportOnlyAudit(m) || m.status !== "running") return false;
+    if (policyOf(m) === "co_pilot" || m.requireHumanApproval) return false;
+    if (m.auditNudged || (m.pendingNudges || []).length || (m.childMissionIds || []).length) return false;
+    const workers = m.workers || [];
+    if (!workers.length || workers.some((w) => !DONE_WORKER.has(w.status))) return false;
+    const audit = auditReportOf(m);
+    if (!audit) return false;
+    if (m.requireIntegrationGate !== false && workers.some((w) => w.diffSummary?.changedFiles?.length)) return false;
+    const lines = audit.report.split("\n");
+    const countsAt = lines.findIndex((l) => /^#{1,6}\s*Counts\s*$/i.test(l.trim()));
+    const counts = countsAt >= 0 ? lines.slice(countsAt + 1).find((l) => l.trim()) : "";
+    const summary = oneLine("Audit report ready. " + String(counts || resultExcerpt(audit.report, 260)).split("**").join(""), 290);
+    m._needsDecision = false;
+    m._pendingCompleteResult = null;
+    m.result = audit.report;
+    recordDecision(m, { action: "complete", targetWorkerId: audit.workerId, summary, reason: "Report-only audit finished" });
+    finishMission(m, "done", { summary });
+    return true;
+  }
+
   // Read-only review triggers publish the reviewer's report directly.
   function settleReview(m, force = false, reason = "") {
+    if (settleAudit(m)) return true;
     if (!isAutoReview(m) || !ACTIVE_MISSION.has(m.status)) return false;
     const workers = m.workers || [];
     if (workers.some(isActiveWorker)) return false;
@@ -2781,7 +2891,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     // Trim order (lowest priority first): worker detail tails inside STATE JSON, then older
     // blackboard/memory lines, then STATE JSON. Goal, ledger, PR and gate state are pinned.
     const inputLines = renderInputsBlock(m, supervisorActor(m)).split("\n").filter((l, i, arr) => !(arr.length === 1 && l === ""));
-    return fitSections([
+    const fitted = fitSections([
       { lines: head, priority: 100, minLines: head.length },
       { lines: ["GOAL:", ...goalLines], priority: 100, minLines: goalLines.length + 1 },
       ...(inputLines.length ? [{ lines: inputLines, priority: 97, keep: "head", minLines: Math.min(inputLines.length, 4) }] : []),
@@ -2790,6 +2900,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       { lines: stateLines, priority: 70, keep: "head", minLines: stateLines.length },
       { lines: memoryLines, priority: 60, keep: "head", minLines: Math.min(memoryLines.length, 6) },
     ], SUPERVISOR_PROMPT_CAP, "\n\n");
+    const audit = isReportOnlyAudit(m) ? auditReportOf(m) : null;
+    if (audit) return fitted + "\n\nFULL AUDIT REPORT (the server stores this full report as the mission result on completion):\n" + audit.report;
+    return fitted;
   }
 
   function supervisorSystemPrompt() {
@@ -3269,6 +3382,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (!runId && !item?.issueId) return "";
       try {
         if (m.adapterMode === "local") {
+          // Keep the adapter's complete final answer for an audit instead of combining it with truncated log copies.
+          if (isReportOnlyAudit(m) && item && (m.workers || []).includes(item)
+              && typeof run?.result === "string" && run.result.trim()) return run.result.trim();
           const direct = runResultText(run);
           let comments = "";
           const issueId = run?.issueId || item?.issueId;
@@ -3337,7 +3453,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           if (detectFileLockConflicts(m, w, r.diffSummary.changedFiles).length) changed = true;
         }
       }
-      const foundPr = extractPrUrl(r.prUrl, r.result, r.stdoutTail, r.stderrTail, w.output);
+      const foundPr = detectedWorkerPr(m, w, r.prUrl, r.result, r.stdoutTail, r.stderrTail, w.output);
       if (foundPr && foundPr !== w.prUrl) { w.prUrl = foundPr; m.prUrl = foundPr; changed = true; }
       if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function" && RUN_ACTIVE.has(r.status)) {
         const nowMs = Date.now();
@@ -3354,9 +3470,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
               }
             }
             if (live?.branch && live.branch !== w.branch) { w.branch = live.branch; changed = true; }
-            if (live?.prUrl && live.prUrl !== w.prUrl) {
-              w.prUrl = live.prUrl;
-              if (!m.prUrl) m.prUrl = live.prUrl;
+            const livePr = live?.prUrl ? detectedWorkerPr(m, w, live.prUrl) : null;
+            if (livePr && livePr !== w.prUrl) {
+              w.prUrl = livePr;
+              if (!m.prUrl) m.prUrl = livePr;
               changed = true;
             }
           } catch { /* a live diff is optional while the run is still going */ }
@@ -3410,7 +3527,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
               }
             }
             if (diffRes?.branch) w.branch = diffRes.branch;
-            if (diffRes?.prUrl) { w.prUrl = diffRes.prUrl; m.prUrl = diffRes.prUrl; }
+            const diffPr = diffRes?.prUrl ? detectedWorkerPr(m, w, diffRes.prUrl) : null;
+            if (diffPr) { w.prUrl = diffPr; m.prUrl = diffPr; }
             w._diffReadAtDone = true;
           } catch {}
         }
@@ -3435,7 +3553,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             });
           }
         }
-        const donePr = extractPrUrl(w.output, r.result);
+        const donePr = detectedWorkerPr(m, w, w.output, r.result);
         if (donePr) { w.prUrl = donePr; m.prUrl = donePr; }
         if (!w._diffReadAtDone && m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function") {
           try {
@@ -3447,7 +3565,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
               }
             }
             if (diffRes?.branch) w.branch = diffRes.branch;
-            if (diffRes?.prUrl) { w.prUrl = diffRes.prUrl; m.prUrl = diffRes.prUrl; }
+            const diffPr = diffRes?.prUrl ? detectedWorkerPr(m, w, diffRes.prUrl) : null;
+            if (diffPr) { w.prUrl = diffPr; m.prUrl = diffPr; }
           } catch {}
         }
         if (isReviewWorker(w) && checkSuggestions?.recordReview) {
@@ -3792,7 +3911,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     } else {
       view.projects = [];
     }
-    return summarize(view);
+    return summarize(filterDisplayedPrs(m, view));
   }
 
   function listSummary(opts = {}) {
@@ -4177,6 +4296,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!ACTIVE_MISSION.has(m.status)) { const e = new Error("mission is not active"); e.status = 409; throw e; }
     m.pendingNudges = m.pendingNudges || [];
     m.pendingNudges.push({ message: text.slice(0, 1000), via, at: nowIso() });
+    // Keep supervisor control after a human intervention, even after the nudge is delivered.
+    if (isReportOnlyAudit(m)) m.auditNudged = true;
     recordDecision(m, {
       action: "nudge",
       summary: "Human nudge (" + via + "): " + text.slice(0, 140),

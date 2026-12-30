@@ -1497,7 +1497,13 @@ async function prepareWorkspace(agent, runId) {
     if (!title) fail(400, "title required");
     if (title.length > 300) fail(400, "title too long");
     // Structural cap: drops whole lines from the least important sections with an "N omitted" marker.
-    const description = capDescription(payload.description || "");
+    let description = capDescription(payload.description || "");
+    const auditMarker = "FULL AUDIT REPORT (the server stores this full report as the mission result on completion):";
+    const rawDescription = String(payload.description || "");
+    const auditAt = payload.source === "mission_supervisor" ? rawDescription.indexOf(auditMarker) : -1;
+    if (auditAt >= 0 && rawDescription !== description) {
+      description = capDescription(rawDescription.slice(0, auditAt).trimEnd()) + String.fromCharCode(10, 10) + rawDescription.slice(auditAt);
+    }
     const priority = payload.priority || "medium";
     const status = payload.status || "todo";
     if (!PRIOS.includes(priority)) fail(400, "bad priority");
