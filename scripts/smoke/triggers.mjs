@@ -222,6 +222,104 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 }
 
 // 5. Full HTTP server E2E: CRUD, webhook HMAC/401/413/429, global pause, sync_events
+
+// 4b. Overlap skip/queue sees triggerId on presented missions, stop drains the queue,
+// queued deliveries survive a restart, list-valued webhook filters, reviewOnly flag.
+{
+  const { createMissions } = await import("../../server/store/missions.js");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-triggers-overlap-"));
+  process.env.SWARM_DATA_DIR = tmp;
+  openDatabase();
+  const missions = createMissions({ memory: { state: { agents: [], runs: [] }, sendAll() {} } });
+  const eng = createTriggers({ missions, playbooks: null });
+  missions.setTriggers(eng);
+  const mk = (name, concurrency) => eng.create({
+    name, kind: "webhook", concurrency,
+    webhook: { filter: { pathEquals: [{ path: "action", value: "opened, ready_for_review, reopened" }] } },
+    target: { type: "mission", missionTemplate: { goal: "Review PR {{payload.number}}", reviewOnly: true } },
+  });
+  const hook = (t, payload) => {
+    const body = Buffer.from(JSON.stringify(payload));
+    const sig = "sha256=" + crypto.createHmac("sha256", t.webhook.secret).update(body).digest("hex");
+    return eng.handleWebhook(t.id, { rawBody: body, headers: { "x-swarm-signature": sig } });
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const q = mk("Queue overlap", "queue");
+  assert.deepEqual(q.webhook.filter.pathEquals[0].value, "opened, ready_for_review, reopened");
+  assert.equal(q.target.missionTemplate.reviewOnly, true);
+  const a = hook(q, { action: "opened", number: 1 });
+  assert.equal(a.status, "fired");
+  const presented = missions.list().find((m) => m.id === a.run.missionId);
+  assert.equal(presented.triggerId, q.id, "presented mission exposes triggerId");
+  assert.equal(presented.reviewOnly, true, "presented mission exposes reviewOnly");
+  assert.equal(missions.get(a.run.missionId).reviewOnly, true);
+  const b = hook(q, { action: "ready_for_review", number: 2 });
+  assert.equal(b.status, "queued", "second delivery is queued while the first mission runs");
+  const c = hook(q, { action: "reopened", number: 3 });
+  assert.equal(c.status, "queued");
+  assert.equal(hook(q, { action: "closed", number: 4 }).status, "ignored");
+  assert.equal(eng.get(q.id).queueLength, 2);
+
+  // Restart: a fresh engine reads the persisted queue.
+  const eng2 = createTriggers({ missions, playbooks: null });
+  missions.setTriggers(eng2);
+  assert.equal(eng2.get(q.id).queueLength, 2, "queue survives restart");
+
+  // Stopping the active mission drains the queue (one item per finished mission).
+  missions.stop(a.run.missionId, "smoke");
+  await sleep(200);
+  let runs = eng2.listRuns(q.id, 20);
+  const firedAfterStop = runs.filter((r) => r.status === "fired");
+  assert.equal(firedAfterStop.length, 2, "stop drained exactly one queued delivery");
+  assert.equal(eng2.get(q.id).queueLength, 1);
+  const second = firedAfterStop.find((r) => r.missionId !== a.run.missionId);
+  const m2 = missions.get(second.missionId);
+  assert.ok(m2.goal.includes("2"), "FIFO: PR 2 starts before PR 3");
+  missions.stop(second.missionId, "smoke");
+  await sleep(200);
+  runs = eng2.listRuns(q.id, 20);
+  assert.equal(runs.filter((r) => r.status === "fired").length, 3, "second stop drained PR 3");
+  assert.equal(eng2.get(q.id).queueLength, 0);
+  const goals = missions.list().filter((m) => m.triggerId === q.id).map((m) => m.goal).sort();
+  assert.deepEqual(goals, ["Review PR 1", "Review PR 2", "Review PR 3"], "no lost or doubled deliveries");
+
+  // Skip mode
+  const s = mk("Skip overlap", "skip");
+  const s1 = hook(s, { action: "opened", number: 10 });
+  assert.equal(s1.status, "fired");
+  const s2 = hook(s, { action: "opened", number: 11 });
+  assert.equal(s2.status, "skipped");
+  assert.equal(s2.reason, "concurrency_skip");
+
+  // reviewOnly flag: stored on the trigger template and copied to the mission it creates.
+  const ro = eng2.create({
+    name: "Review only", kind: "webhook", concurrency: "allow",
+    target: { type: "mission", missionTemplate: { goal: "Review PR {{payload.number}}", reviewOnly: true } },
+  });
+  assert.equal(ro.target.missionTemplate.reviewOnly, true);
+  const roRun = hook(ro, { action: "opened", number: 20 });
+  assert.equal(missions.get(roRun.run.missionId).reviewOnly, true, "trigger reviewOnly reaches the mission");
+  const plain = eng2.create({ name: "Plain", kind: "webhook", target: { type: "mission", missionTemplate: { goal: "Do {{payload.number}}" } } });
+  assert.equal(plain.target.missionTemplate.reviewOnly, false);
+  const plainRun = hook(plain, { action: "opened", number: 21 });
+  assert.equal(missions.get(plainRun.run.missionId).reviewOnly, false);
+  const kept = eng2.update(ro.id, { name: "Review only renamed" });
+  assert.equal(kept.target.missionTemplate.reviewOnly, true, "update without the flag keeps reviewOnly");
+
+  // Array form of a list value round-trips and matches.
+  const arr = eng.create({
+    name: "Array filter", kind: "webhook", concurrency: "allow",
+    webhook: { filter: { pathEquals: [{ path: "action", values: ["opened", "reopened"] }] } },
+    target: { type: "mission", missionTemplate: { goal: "Review {{payload.number}}" } },
+  });
+  assert.deepEqual(arr.webhook.filter.pathEquals[0].value, ["opened", "reopened"]);
+  assert.equal(hook(arr, { action: "reopened", number: 1 }).status, "fired");
+  assert.equal(hook(arr, { action: "closed", number: 1 }).status, "ignored");
+  assert.equal(matchWebhookFilter({ pathEquals: [{ path: "draft", value: "false" }] }, { draft: false }).matched, true);
+  console.log("triggers overlap/queue/filter smoke: ok");
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -364,6 +462,14 @@ try {
   const pauseRes = await req("PUT", "/api/triggers/settings", { paused: true });
   assert.equal(pauseRes.status, 200);
   assert.equal(pauseRes.body.paused, true);
+
+  // Removed /healthz answers a plain 404 instead of the SPA with 200.
+  for (const p of ["/healthz", "/healthz/"]) {
+    const hz = await fetch(baseUrl + p);
+    assert.equal(hz.status, 404, p + " is 404");
+    assert.ok(!(hz.headers.get("content-type") || "").includes("text/html"), p + " is not HTML");
+  }
+  assert.equal((await fetch(baseUrl + "/api/health")).status, 200);
 
   console.log("triggers smoke: ok");
 } finally {

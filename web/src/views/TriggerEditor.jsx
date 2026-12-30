@@ -99,6 +99,7 @@ function blankTrigger() {
         maxWorkers: 5,
         autonomyPolicy: "guardrailed",
         requireIntegrationGate: true,
+        reviewOnly: false,
       },
       playbookId: "",
       taskText: "",
@@ -269,6 +270,7 @@ export default function TriggerEditor({
         cooldownSec: Number(form.cooldownSec) || 0,
         cron: form.kind === "cron" ? form.cron : undefined,
         webhook: form.kind === "webhook" ? {
+          githubComments: form.webhook.githubComments === true,
           rateLimitPerMin: Number(form.webhook.rateLimitPerMin) || 30,
           filter: form.webhook.filter,
         } : undefined,
@@ -703,7 +705,7 @@ export default function TriggerEditor({
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-white/70">Payload JSON filters</label>
+                    <label className="text-xs text-white/70" title="Separate several accepted values with commas; the field matches any of them.">Payload JSON filters (comma = any of)</label>
                     <Button
                       type="button"
                       variant="ghost"
@@ -738,13 +740,13 @@ export default function TriggerEditor({
                       </div>
                       <div className="col-span-5">
                         <Input
-                          value={rule.value}
+                          value={Array.isArray(rule.value) ? rule.value.join(", ") : rule.value}
                           onChange={(e) => patch((p) => {
                             const next = [...p.webhook.filter.pathEquals];
                             next[idx] = { ...next[idx], value: e.target.value };
                             return { ...p, webhook: { ...p.webhook, filter: { ...p.webhook.filter, pathEquals: next } } };
                           })}
-                          placeholder="opened"
+                          placeholder="opened, reopened"
                           className="mono text-xs"
                         />
                       </div>
@@ -770,6 +772,21 @@ export default function TriggerEditor({
                     </div>
                   ))}
                 </div>
+                {form.target.type === "mission" && (!form.webhook.filter.headerEvent?.trim() || form.webhook.filter.headerEvent.split(",").some((e) => e.trim().toLowerCase() === "pull_request")) && (
+                  <div className="flex items-start justify-between gap-3" data-github-comments-option="1">
+                    <span className="min-w-0">
+                      <span className="block text-xs text-white/70">GitHub PR review comments</span>
+                      <span className="block text-xs text-white/70 mt-1">
+                        The server posts one Ukrainian comment on the pull request and updates it with the result. The repository must match the selected project.
+                      </span>
+                    </span>
+                    <Toggle
+                      id="trigger-github-comments"
+                      checked={form.webhook.githubComments === true}
+                      onCheckedChange={(v) => patch((p) => ({ ...p, webhook: { ...p.webhook, githubComments: v } }))}
+                    />
+                  </div>
+                )}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-white/70">Example curl</label>
@@ -1057,6 +1074,20 @@ export default function TriggerEditor({
                         target: { ...p.target, missionTemplate: { ...p.target.missionTemplate, requireIntegrationGate: v } },
                       }))}
                       ariaLabel="Require integration gate"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="min-w-0">
+                      <span className="block text-xs text-white/70">Review-only mission</span>
+                      <span className="block text-xs text-white/70 mt-1">An existing PR in the goal is the subject, not a deliverable: no "PR ready" approval and no automatic completion.</span>
+                    </span>
+                    <Toggle
+                      checked={form.target.missionTemplate.reviewOnly === true}
+                      onCheckedChange={(v) => patch((p) => ({
+                        ...p,
+                        target: { ...p.target, missionTemplate: { ...p.target.missionTemplate, reviewOnly: v } },
+                      }))}
+                      ariaLabel="Review-only mission"
                     />
                   </div>
                 </div>

@@ -66,6 +66,7 @@ projects.setMissions(missions);
 playbooks.setMissions?.(missions);
 playbooks.setProjects?.(projects);
 memoryScopes.setMissions(missions);
+memory.listCommentNodes = listNodes;
 const triggers = createTriggers({ memory, missions, playbooks, projects });
 missions.setTriggers?.(triggers);
 playbooks.setTriggers?.(triggers);
@@ -123,6 +124,8 @@ app.use("/api", (req, res, next) => {
 });
 
 mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers });
+// The removed /healthz must not fall through to the SPA (which would answer 200 with HTML).
+app.all(/^\/healthz\/?$/i, (_req, res) => res.status(404).type("text/plain").send("Not found"));
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
 app.get(/^(?!\/(api|ws)).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));

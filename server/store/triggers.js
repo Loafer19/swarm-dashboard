@@ -2,6 +2,7 @@
 // Persisted in SQLite (triggers + trigger_runs + meta.triggers_paused).
 import crypto from "node:crypto";
 import { openDatabase, databaseTransaction } from "./db.js";
+import { createPrReviewComments } from "./pr-review-comments.js";
 import {
   DEFAULT_TZ,
   isValidTimeZone,
@@ -98,6 +99,17 @@ function extractLabels(payload) {
   return out;
 }
 
+// A pathEquals rule accepts one value, a comma-separated list ("opened, reopened") or an array
+// (value: [...] or values: [...]). The payload value must equal any of them (case-insensitive).
+// pull_request actions that start a review; closed/labeled/edited deliveries never touch the comment.
+const COMMENT_ACTIONS = new Set(["opened", "synchronize", "reopened", "ready_for_review"]);
+
+export function expectedValues(rule) {
+  const raw = Array.isArray(rule?.values) ? rule.values : Array.isArray(rule?.value) ? rule.value : String(rule?.value ?? "").split(",");
+  const out = raw.map((v) => String(v ?? "").trim().toLowerCase()).filter(Boolean);
+  return out.length ? out : [""];
+}
+
 export function matchWebhookFilter(filter, payload, headers = {}) {
   if (!filter || typeof filter !== "object") return { matched: true };
   if (filter.headerEvent && String(filter.headerEvent).trim()) {
@@ -116,9 +128,9 @@ export function matchWebhookFilter(filter, payload, headers = {}) {
     for (const rule of filter.pathEquals) {
       const p = String(rule?.path || "").trim();
       if (!p) continue;
-      const expected = String(rule?.value ?? "").trim();
+      const expected = expectedValues(rule);
       const actual = getPath(payload, p);
-      if (actual === undefined || String(actual).toLowerCase() !== expected.toLowerCase()) {
+      if (actual === undefined || !expected.includes(String(actual).trim().toLowerCase())) {
         return { matched: false, reason: "path_mismatch:" + p };
       }
     }
@@ -131,6 +143,13 @@ export function matchWebhookFilter(filter, payload, headers = {}) {
     }
   }
   return { matched: true };
+}
+
+function normalizeRuleValue(r) {
+  const list = Array.isArray(r.values) ? r.values : Array.isArray(r.value) ? r.value : null;
+  if (!list) return String(r.value ?? "").trim().slice(0, 200);
+  const vals = [...new Set(list.map((v) => String(v ?? "").trim()).filter(Boolean))].slice(0, 20);
+  return vals.length === 1 ? vals[0].slice(0, 200) : vals.map((v) => v.slice(0, 200));
 }
 
 function normalizeTriggerInput(input = {}, existing = null) {
@@ -165,9 +184,10 @@ function normalizeTriggerInput(input = {}, existing = null) {
       ? rf.pathEquals
           .filter((r) => r && String(r.path || "").trim())
           .slice(0, 20)
-          .map((r) => ({ path: String(r.path).trim().slice(0, 120), value: String(r.value ?? "").trim().slice(0, 200) }))
+          .map((r) => ({ path: String(r.path).trim().slice(0, 120), value: normalizeRuleValue(r) }))
       : [];
     webhook = {
+      githubComments: (raw.githubComments ?? existing?.webhook?.githubComments) === true,
       secret,
       rateLimitPerMin,
       filter: {
@@ -218,6 +238,7 @@ function normalizeTriggerInput(input = {}, existing = null) {
         maxWorkers: Math.round(clamp(mt.maxWorkers ?? 5, 1, 12, 5)),
         autonomyPolicy: policy,
         requireIntegrationGate: mt.requireIntegrationGate !== false,
+        reviewOnly: (mt.reviewOnly ?? existing?.target?.missionTemplate?.reviewOnly) === true,
       },
     };
   } else {
@@ -244,11 +265,45 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
   let playbooksRef = playbooks;
   let projectsRef = projects;
   let timer = null;
+  let prComments = null;
 
   // Per-trigger in-memory sliding window for webhook rate limiting (triggerId -> number[] timestamps)
   const rateWindows = new Map();
   // Per-trigger FIFO queue for concurrency === "queue"
   const queues = new Map();
+  const QUEUE_META_KEY = "trigger_queues";
+  let queuesLoaded = false;
+
+  // The queue is mirrored to SQLite meta so queued webhook deliveries survive a restart.
+  function loadQueues() {
+    if (queuesLoaded) return;
+    queuesLoaded = true;
+    try {
+      const row = db().prepare("SELECT value FROM meta WHERE key = ?").get(QUEUE_META_KEY);
+      const saved = row?.value ? JSON.parse(row.value) : null;
+      if (saved && typeof saved === "object") {
+        for (const [id, items] of Object.entries(saved)) {
+          if (Array.isArray(items) && items.length && !queues.has(id)) queues.set(id, items.slice(0, MAX_QUEUE_PER_TRIGGER));
+        }
+      }
+    } catch {}
+  }
+
+  function saveQueues() {
+    try {
+      const obj = {};
+      for (const [id, items] of queues) if (items.length) obj[id] = items;
+      db().prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run(QUEUE_META_KEY, JSON.stringify(obj));
+    } catch {}
+  }
+
+  function drainAllQueues() {
+    loadQueues();
+    for (const id of [...queues.keys()]) {
+      try { drainQueue(id); } catch {}
+    }
+  }
 
   function db() { return openDatabase(); }
 
@@ -332,6 +387,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
         out.nextRunAt = null;
       }
     }
+    loadQueues();
     out.queueLength = (queues.get(t.id) || []).length;
     return out;
   }
@@ -394,6 +450,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       db().prepare("DELETE FROM triggers WHERE id = ?").run(String(id));
     });
     queues.delete(String(id));
+    saveQueues();
     rateWindows.delete(String(id));
     try { memory.sendAll?.({ type: "trigger_deleted", id: String(id) }); } catch {}
     return { removed: true, id: String(id) };
@@ -420,6 +477,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
   }
 
   function hasActiveRunForTrigger(triggerId) {
+    loadQueues();
     try {
       if (missionsRef && typeof missionsRef.list === "function") {
         const ms = missionsRef.list({ includeArchived: false });
@@ -467,7 +525,15 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     return run;
   }
 
-  function executeTrigger(trigger, {
+  function executeTrigger(trigger, options = {}) {
+    const run = executeTriggerInner(trigger, options);
+    if (prComments && options.githubComment && trigger.webhook?.githubComments === true) {
+      prComments.record(trigger, run, options.payload, options.delivery || "");
+    }
+    return run;
+  }
+
+  function executeTriggerInner(trigger, {
     fireKind = trigger.kind,
     payload = null,
     event = null,
@@ -475,6 +541,8 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     chainIds = [],
     sourceEvent = null,
     ignoreGuards = false,
+    githubComment = false,
+    delivery = "",
   } = {}) {
     const ts = nowIso();
     const baseRun = {
@@ -511,8 +579,9 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
           if (q.length >= MAX_QUEUE_PER_TRIGGER) {
             return recordResult(trigger, { ...baseRun, status: "skipped", reason: "queue_full" });
           }
-          q.push({ fireKind, payload, event, chainDepth, chainIds, sourceEvent });
+          q.push({ fireKind, payload, event, chainDepth, chainIds, sourceEvent, githubComment, delivery });
           queues.set(trigger.id, q);
+          saveQueues();
           return recordResult(trigger, { ...baseRun, status: "queued", reason: "concurrency_queue" });
         }
         return recordResult(trigger, { ...baseRun, status: "skipped", reason: "concurrency_skip" });
@@ -549,6 +618,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
           maxWorkers: mt.maxWorkers,
           autonomyPolicy: mt.autonomyPolicy,
           requireIntegrationGate: mt.requireIntegrationGate !== false,
+          reviewOnly: mt.reviewOnly === true,
           ...triggerMeta,
         });
         return recordResult(trigger, { ...baseRun, status: "fired", missionId: created.id });
@@ -626,12 +696,16 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       fireKind: "webhook",
       payload,
       sourceEvent: String(eventHeader).slice(0, 80),
+      githubComment: t.webhook?.githubComments === true && String(headers["x-github-event"] || "").toLowerCase() === "pull_request"
+        && COMMENT_ACTIONS.has(String(payload?.action || "").toLowerCase()),
+      delivery: String(headers["x-github-delivery"] || "").slice(0, 120),
     });
     return { ok: true, status: run.status, reason: run.reason, run };
   }
 
   function drainQueue(triggerId) {
     if (!triggerId) return;
+    loadQueues();
     const q = queues.get(triggerId);
     if (!q || !q.length) return;
     if (isPaused()) return;
@@ -640,7 +714,15 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     if (hasActiveRunForTrigger(triggerId)) return;
     const next = q.shift();
     if (!q.length) queues.delete(triggerId);
+    // Persist before starting so a crash mid-start cannot replay the same delivery.
+    saveQueues();
     executeTrigger(t, next);
+  }
+
+  function onMissionSettled(mission) {
+    const triggerId = mission?.triggerId || null;
+    if (!triggerId) return;
+    setTimeout(() => drainQueue(triggerId), 50).unref?.();
   }
 
   function onInternalEvent(eventType, info = {}) {
@@ -774,15 +856,27 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     return fired;
   }
 
+  prComments = createPrReviewComments({
+    db,
+    projects: { get: (id) => projectsRef?.get(id) },
+    missions: { get: (id) => missionsRef.get(id) },
+    getTriggers: readAllRaw,
+    getNodes: () => memory.listCommentNodes?.() || [],
+  });
+
   function boot() {
     if (timer) return;
+    prComments.start();
     // Initial check shortly after boot (respects lastScheduledSlot so restarts don't double-fire).
     setTimeout(() => { try { tickCron(); } catch {} }, 1500).unref?.();
-    timer = setInterval(() => { try { tickCron(); } catch {} }, Math.max(2000, tickMs));
+    // Resume queues persisted before a restart, and sweep queues whose mission ended while down.
+    setTimeout(() => { try { drainAllQueues(); } catch {} }, 2500).unref?.();
+    timer = setInterval(() => { try { tickCron(); drainAllQueues(); } catch {} }, Math.max(2000, tickMs));
     timer.unref?.();
   }
 
   function stop() {
+    prComments?.stop();
     if (timer) { clearInterval(timer); timer = null; }
   }
 
@@ -797,6 +891,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     fireManual,
     handleWebhook,
     onInternalEvent,
+    onMissionSettled,
     tickCron,
     boot,
     stop,

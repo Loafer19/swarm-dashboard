@@ -707,6 +707,12 @@ function decorateMission(m) {
     parentMissionId: m.parentMissionId || null,
     pipelineRunId: m.pipelineRunId || null,
     pipelineStepId: m.pipelineStepId || null,
+    // Trigger bookkeeping: overlap checks, queue draining and event loop guards read these.
+    triggerId: m.triggerId || null,
+    triggerRunId: m.triggerRunId || null,
+    triggerChainDepth: Number(m.triggerChainDepth || 0) || 0,
+    triggerChainIds: Array.isArray(m.triggerChainIds) ? [...m.triggerChainIds] : [],
+    reviewOnly: m.reviewOnly === true,
     followUp: Boolean(m.followUp),
     inputs: m.inputs ? { ...m.inputs } : null,
     parentMission: (() => {
@@ -1932,6 +1938,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (evType) {
         try { triggersRef.onInternalEvent(evType, { mission: present(m) }); } catch {}
       }
+      // Stopped/cancelled missions emit no trigger event, but they still free the trigger's queue.
+      if (!evType && FINISHED_MISSION.has(status) && typeof triggersRef.onMissionSettled === "function") {
+        try { triggersRef.onMissionSettled(present(m)); } catch {}
+      }
     }
     if (memory.telegram && typeof memory.telegram.onMissionFinish === "function") {
       Promise.resolve(memory.telegram.onMissionFinish(present(m))).catch(() => {});
@@ -2603,6 +2613,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // Mission has a PR and nothing is running: verify the PR, run the integration gate, then finish
   // (full_auto) or ask the owner. Returns true when it completed or escalated the mission.
   async function maybeCompleteFromPr(m) {
+    // Review-only missions (e.g. PR review triggers) inspect an existing PR; it is not their deliverable.
+    if (m.reviewOnly === true) return false;
     const url = missionPrUrl(m);
     if (!url || m.cycle < 1) return false;
     const workers = m.workers || [];
@@ -3672,6 +3684,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       triggerRunId: payload.triggerRunId ? String(payload.triggerRunId).slice(0, 80) : null,
       triggerChainDepth: Number(payload.triggerChainDepth || 0) || 0,
       triggerChainIds: Array.isArray(payload.triggerChainIds) ? payload.triggerChainIds.map((x) => String(x).slice(0, 80)).slice(0, 20) : [],
+      reviewOnly: payload.reviewOnly === true,
       followUp: Boolean(payload.parentMissionId) && (payload.followUp === true || Array.isArray(payload.inputArtifactIds) || Array.isArray(payload.inputItems)),
       inputs: null,
       domain: payload.domain ? String(payload.domain).trim().slice(0, 60) : null,
