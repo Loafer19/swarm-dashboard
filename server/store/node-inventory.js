@@ -1,6 +1,7 @@
 // Host facts, CLI detection, and git repo discovery shared by the hub registry
 // and the standalone swarm-worker daemon. Empty results are valid.
 import { execFile } from "node:child_process";
+import { buildAgentEnv } from "./agent-env.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -109,7 +110,7 @@ function candidateBins(name) {
 
 function execFileAsync(file, args, opts = {}) {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: 2500, maxBuffer: 512 * 1024, ...opts }, (err, stdout, stderr) => {
+    execFile(file, args, { timeout: 2500, maxBuffer: 512 * 1024, env: buildAgentEnv({ baseEnv: process.env }), ...opts }, (err, stdout, stderr) => {
       if (err) {
         const e = new Error(String(stderr || err.message || file + " failed").trim().slice(0, 300));
         reject(e);
@@ -171,7 +172,7 @@ function gitText(cwd, args) {
       cwd,
       timeout: 4000,
       maxBuffer: 256 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      env: { ...buildAgentEnv({ baseEnv: process.env }), GIT_TERMINAL_PROMPT: "0" },
     }, (err, stdout, stderr) => {
       if (err) reject(new Error(String(stderr || err.message || "git failed").trim().slice(0, 200)));
       else resolve(String(stdout || ""));

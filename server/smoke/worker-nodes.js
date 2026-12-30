@@ -254,10 +254,17 @@ async function main() {
     sockets.push(claimed.socket);
     assert(claimed.msg.type === "register.ok" && claimed.msg.id !== "local", "reserved local id was accepted");
 
-    const viaQuery = await openWorker({
+    await expectRejected(() => openWorker({
       port,
       token: TOKEN,
       query: true,
+      node: { id: "query-nope", name: "Query Nope" },
+    }));
+
+    const viaQuery = await openWorker({
+      port,
+      token: TOKEN,
+      query: false,
       node: { id: "slot-a", name: "Slot A", maxSlots: 2, activeRuns: 0, tags: ["bench"] },
     });
     sockets.push(viaQuery.socket);

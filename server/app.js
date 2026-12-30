@@ -1,6 +1,6 @@
 // HTTP server, WebSocket fan-out, and the poll loop.
 // server/index.js loads this module after the shell guard is installed.
-import { resolveListen } from "./security/control-plane.js";
+import { resolveListen, resolveTrustProxy } from "./security/control-plane.js";
 import express from "express";
 import { compression } from "./security/compression.js";
 import { slimState } from "./store/slim-state.js";
@@ -84,7 +84,7 @@ const control = createControl({ memory, demoStore, refresh: (broadcast) => runti
 const app = express();
 app.disable("x-powered-by");
 app.use(compression());
-app.set("trust proxy", 1);
+app.set("trust proxy", resolveTrustProxy());
 const jsonParser = express.json({ limit: "256kb" });
 // Artifact uploads (multipart / base64 up to the artifact cap) read their own raw body.
 app.use((req, res, next) => {

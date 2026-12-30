@@ -31,6 +31,14 @@ export function mountTelegramApi(app, memory) {
       res.status(e.status || 500).json({ error: safeTelegramError(e) });
     }
   });
+  app.post("/api/telegram/managed-adopt", async (req, res) => {
+    try {
+      if (!memory.telegram?.adoptManagedBot) return res.status(503).json({ error: "telegram unavailable" });
+      res.json(await memory.telegram.adoptManagedBot(req.body || {}));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: safeTelegramError(e) });
+    }
+  });
   app.post("/api/telegram/test", async (_req, res) => {
     try {
       if (!memory.telegram) return res.status(503).json({ error: "telegram unavailable" });

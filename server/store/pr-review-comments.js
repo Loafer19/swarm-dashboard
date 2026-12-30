@@ -1,5 +1,6 @@
 // Optional server-side GitHub comments for PR review triggers.
 import { spawn } from "node:child_process";
+import { buildAgentEnv } from "./agent-env.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -253,7 +254,7 @@ export function renderComment(rec, mission, state, ctx = {}) {
 export function runGh(args, input = undefined) {
   return new Promise((resolve, reject) => {
     const child = spawn("gh", args, {
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+      env: { ...buildAgentEnv({ baseEnv: process.env }), GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "", err = "";

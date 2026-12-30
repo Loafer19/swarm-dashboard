@@ -7,12 +7,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { buildAgentEnv } from "./agent-env.js";
+import { redactPublic } from "./pr-review-comments.js";
 
 const nowIso = () => new Date().toISOString();
 
 function execGit(cwd, args, timeoutMs = 30000) {
   return new Promise((resolve) => {
-    execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...buildAgentEnv({ baseEnv: process.env }), GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) => {
       resolve({
         ok: !err,
         code: err && typeof err.code === "number" ? err.code : (err ? 1 : 0),
@@ -25,7 +27,7 @@ function execGit(cwd, args, timeoutMs = 30000) {
 
 function execShell(cwd, command, timeoutMs = 120000) {
   return new Promise((resolve) => {
-    execFile("sh", ["-lc", command], { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile("sh", ["-lc", command], { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: buildAgentEnv({ baseEnv: process.env }) }, (err, stdout, stderr) => {
       resolve({
         ok: !err,
         code: err && typeof err.code === "number" ? err.code : (err ? 1 : 0),
@@ -101,7 +103,7 @@ async function runWorktreeCheck({ repoPath, baseRef, branches, buildCmd }) {
     if (!conflicts.length && buildCmd) {
       const b = await execShell(tmpDir, buildCmd);
       buildOk = b.ok;
-      buildOutput = (b.stdout + "\n" + b.stderr).trim().slice(-1500);
+      buildOutput = redactPublic((b.stdout + "\n" + b.stderr).trim().slice(-1500));
     }
   } finally {
     await execGit(repoPath, ["worktree", "remove", "--force", tmpDir]);
