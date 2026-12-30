@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Rocket, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Workflow, Waypoints, Zap } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Rocket, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Shield, Workflow, Waypoints, Zap } from "lucide-react";
 import ProjectsView from "./views/ProjectsView.jsx";
 import MemoryView from "./views/MemoryView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
@@ -125,6 +125,10 @@ function Login({ onOk }) {
   );
 }
 
+const MEMORY_SUBVIEWS = [
+  { id: "scopes", label: "Memory", icon: Database },
+  { id: "roles", label: "Roles", icon: Shield },
+];
 const PROJECTS_SUBVIEWS = [
   { id: "all", label: "All projects", icon: Folder },
   { id: "overview", label: "Overview", icon: LayoutGrid },
@@ -210,6 +214,7 @@ function resolveInitialNav(link) {
   const raw = link.mode || storedMode || "projects";
   let mode = raw;
   let projectsSub = "all";
+  let memorySub = "scopes";
   let nodesSub = "nodes";
   let analyticsSub = "overview";
 
@@ -222,10 +227,11 @@ function resolveInitialNav(link) {
 
   if (link.sub) {
     if (mode === "projects" && (link.sub === "overview" || link.sub === "all")) projectsSub = link.sub;
+    if (mode === "memory" && (link.sub === "scopes" || link.sub === "roles")) memorySub = link.sub;
     if (mode === "nodes" && (link.sub === "nodes" || link.sub === "agents")) nodesSub = link.sub;
     if (mode === "analytics" && ["overview", "usage", "timeline"].includes(link.sub)) analyticsSub = link.sub === "usage" ? "overview" : link.sub;
   }
-  return { mode, projectsSub, nodesSub, analyticsSub, projectId: link.projectId };
+  return { mode, projectsSub, memorySub, nodesSub, analyticsSub, projectId: link.projectId };
 }
 
 export default function App() {
@@ -238,6 +244,8 @@ export default function App() {
   const initialNav = useMemo(() => resolveInitialNav(initialLink), [initialLink]);
   const [mode, setMode] = useState(initialNav.mode);
   const [projectsSub, setProjectsSub] = useState(initialNav.projectsSub);
+  const [memorySub, setMemorySub] = useState(initialNav.memorySub || "scopes");
+  const [memoryRoleId, setMemoryRoleId] = useState(() => { try { return new URLSearchParams(window.location.search).get("role") || null; } catch { return null; } });
   const [nodesSub, setNodesSub] = useState(initialNav.nodesSub);
   const [analyticsSub, setAnalyticsSub] = useState(initialNav.analyticsSub);
   const [playbooksSub, setPlaybooksSub] = useState(initialLink.tab === "topology" ? "topology" : "dag");
@@ -340,6 +348,7 @@ export default function App() {
       const sp = new URLSearchParams();
       sp.set("view", mode);
       if (mode === "projects" && projectsSub && projectsSub !== "all") sp.set("sub", projectsSub);
+      if (mode === "memory" && memorySub && memorySub !== "scopes") sp.set("sub", memorySub);
       if (mode === "nodes" && nodesSub && nodesSub !== "nodes") sp.set("sub", nodesSub);
       if (mode === "analytics" && analyticsSub && analyticsSub !== "overview") sp.set("sub", analyticsSub);
       const activeProj = mode === "projects" && projectsSub === "overview"
@@ -361,7 +370,7 @@ export default function App() {
         window.history.pushState(null, "", window.location.pathname + nextSearch);
       }
     } catch {}
-  }, [mode, projectsSub, nodesSub, analyticsSub, selectedProjectId, project, missionFocus, missionTab, playbookEdit, triggerEdit]);
+  }, [mode, projectsSub, memorySub, nodesSub, analyticsSub, selectedProjectId, project, missionFocus, missionTab, playbookEdit, triggerEdit]);
 
   // Browser Back / Forward support
   useEffect(() => {
@@ -874,6 +883,22 @@ export default function App() {
                 </div>
               </>
             )}
+            {mode === "memory" && (
+              <>
+                <span className="nav-sub-divider" aria-hidden="true" />
+                <div className="subnav-tabs" role="tablist" aria-label="Memory view">
+                  {MEMORY_SUBVIEWS.map((v) => {
+                    const Icon = v.icon;
+                    return (
+                      <button key={v.id} type="button" role="tab" aria-selected={memorySub === v.id} data-subnav={v.id} onClick={() => setMemorySub(v.id)} className="subnav-btn mono">
+                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
             {mode === "nodes" && (
               <>
                 <span className="nav-sub-divider" aria-hidden="true" />
@@ -1011,7 +1036,7 @@ export default function App() {
               />
             </div>
           </div>
-        ) : mode === "memory" ? <MemoryView initialLayer={memoryLayer} container={mainRef.current} />
+        ) : mode === "memory" ? <MemoryView sub={memorySub} initialLayer={memoryLayer} initialRoleId={memoryRoleId} container={mainRef.current} />
         : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={playbookRunFocus} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "triggers" ? <TriggersView editId={triggerEdit} onEditChange={setTriggerEdit} onOpenMission={(mid) => { setMissionFocus(mid); setMissionTab("overview"); setMode("missions"); }} onOpenPipelineRun={(rid) => { setPlaybookRunFocus(rid); setPlaybookEdit(null); setMode("playbooks"); }} />

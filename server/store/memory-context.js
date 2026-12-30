@@ -83,9 +83,11 @@ export function resolveActorScopes({ memoryScopes, describedMemories = null, mis
     }
   }
 
-  // Dynamic workers always receive their role handbook (attached by role)
-  if (role) {
-    for (const hb of memoryScopes.getHandbooksForRole(role)) {
+  // Dynamic workers receive their role handbook (and assigned topology node's role handbook when distinct)
+  const roleList = Array.isArray(role) ? role : (role ? [role] : []);
+  for (const r of roleList) {
+    if (!r) continue;
+    for (const hb of memoryScopes.getHandbooksForRole(r)) {
       addScope(hb.id, "R");
     }
   }

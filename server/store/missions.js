@@ -7,6 +7,7 @@ import { readJson, writeJson } from "./data-dir.js";
 import { openDatabase, readMissionArchive, writeMissionArchive } from "./db.js";
 import { buildAgentEnv } from "./agent-env.js";
 import { describeNodeLinks, resolveAgentNode, resolveHeadNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
+import { workerBaseType, defaultRoles, slugifyRole } from "./roles.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf } from "./run-preview.js";
@@ -38,7 +39,7 @@ const ACTIVE_MISSION = new Set(["running", "waiting_human"]);
 const ACTIVE_WORKER = new Set(["pending", "running", "starting", "queued", "in_progress"]);
 const DONE_WORKER = new Set(["succeeded", "completed", "done"]);
 const FAIL_WORKER = new Set(["failed", "error", "timed_out", "cancelled"]);
-const ROLES = new Set(["coder", "reviewer", "researcher", "qa"]);
+const FALLBACK_ROLES = new Map(defaultRoles().map((r) => [r.id, r]));
 
 function normalizeTargetNode(value) {
   const text = String(value == null || value === "" ? "auto" : value).trim().slice(0, 80);
@@ -610,15 +611,23 @@ function supervisorNodeFor(m, topologies) {
   return resolveHeadNode(topo)?.id || null;
 }
 
-// Handbooks attach by exact role. The supervisor actor's role is "supervisor", which matches no
-// handbook, so it receives the handbook of the role of the node it acts as (the head).
+// Handbooks attach by role. Supervisors receive their head node's role handbook;
+// workers explicitly assigned to a topology node receive that node's role handbook
+// plus their own role handbook (deduplicated).
 function handbookRoleForActor(m, actor, topo) {
   const role = actor?.role || null;
   const isSupervisor = actor?.kind === "supervisor" || role === "supervisor";
-  if (!isSupervisor || !topo) return role;
-  const nodeId = actor?.nodeId || supervisorNodeFor(m, null) || resolveHeadNode(topo)?.id || null;
-  const node = (topo.nodes || []).find((n) => n.kind === "agent" && n.id === nodeId);
-  return node?.role || role;
+  if (!topo) return role;
+  if (isSupervisor) {
+    const nodeId = actor?.nodeId || supervisorNodeFor(m, null) || resolveHeadNode(topo)?.id || null;
+    const node = (topo.nodes || []).find((n) => n.kind === "agent" && n.id === nodeId);
+    return node?.role || role;
+  }
+  const node = resolveAgentNode(topo, actor);
+  const nodeRole = node?.role ? slugifyRole(node.role) : null;
+  const actorRole = role ? slugifyRole(role) : null;
+  if (nodeRole && actorRole && nodeRole !== actorRole) return [nodeRole, actorRole];
+  return nodeRole || actorRole || role;
 }
 
 function decorateMission(m) {
@@ -629,6 +638,7 @@ function decorateMission(m) {
     id: w.id,
     title: w.title,
     role: w.role,
+    baseType: workerBaseType(w),
     agentId: w.agentId,
     agentName: w.agentName,
     issueId: w.issueId || null,
@@ -881,7 +891,7 @@ function oneLine(text, max) {
 // Short result for the ledger: the last substantive line of the worker output (or its error).
 function workerResultLine(w) {
   if (w.error && !DONE_WORKER.has(w.status)) return "error: " + oneLine(w.error, 140);
-  if (w.role === "reviewer" && DONE_WORKER.has(w.status)) {
+  if (workerBaseType(w) === "review" && DONE_WORKER.has(w.status)) {
     const review = extractReview(w.output);
     if (review) return compactReview(review).replace(/\|/g, "/");
     const text = oneLine(w.output, 1000000);
@@ -915,7 +925,21 @@ function viewPr(url, cwd) {
   });
 }
 
-export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null, checkSuggestions = null }) {
+export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null, checkSuggestions = null, roles = null }) {
+  const baseTypeOf = (w) => workerBaseType(w, roles);
+  const isCodeWorker = (w) => baseTypeOf(w) === "code";
+  const isReviewWorker = (w) => baseTypeOf(w) === "review";
+
+  function listValidRoles() {
+    return roles?.list ? roles.list() : [...FALLBACK_ROLES.values()];
+  }
+
+  function resolveRoleDef(rawRole) {
+    if (!rawRole) return null;
+    if (roles?.resolve) return roles.resolve(rawRole);
+    const slug = slugifyRole(rawRole);
+    return FALLBACK_ROLES.get(slug) || null;
+  }
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
   let triggersRef = null;
@@ -1325,7 +1349,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!memoryScopes) return null;
     const workers = m.workers || [];
     const parent = reviewer?.parentWorkerId ? workers.find((x) => x.id === reviewer.parentWorkerId) : null;
-    const coders = parent ? [parent] : workers.filter((x) => x.role === "coder");
+    const coders = parent ? [parent] : workers.filter((x) => isCodeWorker(x));
     const files = changedFilesOf(coders);
     const extra = coders.map((c) => (c.title || "") + " " + (c.prompt || "")).join(" ") + " " + (reviewer?.prompt || "");
     const res = resolveChecks({
@@ -1345,7 +1369,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function reviewClaims(m, reviewer) {
     const workers = m.workers || [];
     const parent = reviewer?.parentWorkerId ? workers.find((x) => x.id === reviewer.parentWorkerId) : null;
-    const list = parent ? [parent] : workers.filter((x) => x.role === "coder" && x.selfCheck);
+    const list = parent ? [parent] : workers.filter((x) => isCodeWorker(x) && x.selfCheck);
     return list.filter((x) => x.selfCheck).map((x) => ({ id: x.id, title: x.title, selfCheck: x.selfCheck }));
   }
 
@@ -1420,6 +1444,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       role: w.role,
       label: w.title,
       nodeId: w.topologyNodeId || null,
+      agentId: w.agentId || null,
     }, { taskPrompt: w.prompt || "" });
     const bb = ensureBlackboard(m);
     const bbBlock = blackboardText(m);
@@ -1435,7 +1460,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const mailBlock = deliverMailboxForWorker(m, w);
     const tierLine = "Model tier: " + (w.modelTier || "balanced") + (w.model ? " (" + w.model + ")" : "");
     const selfCheckBlock = !selfCheckOn(m) ? ""
-      : w.role === "reviewer" ? reviewerSelfCheckBlock(reviewClaims(m, w), checksForReviewer(m, w))
+      : isReviewWorker(w) ? reviewerSelfCheckBlock(reviewClaims(m, w), checksForReviewer(m, w))
       : selfCheckApplies(w, m) ? workerSelfCheckBlock(checksForCoder(m, w)) : "";
     const body = [
       "Mission: " + m.title,
@@ -1451,7 +1476,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "",
       ...(renderInputsBlock(m, { kind: "worker", role: w.role }) ? ["", renderInputsBlock(m, { kind: "worker", role: w.role })] : []),
       ...(m.adapterMode !== "demo" ? ["", renderArtifactApiBlock(m, { kind: "worker", role: w.role })] : []),
-      ...(m.adapterMode === "local" && w.role === "coder" ? [
+      ...(m.adapterMode === "local" && isCodeWorker(w) ? [
         "",
         "Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it with `gh pr create`.",
       ] : []),
@@ -1794,7 +1819,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const raw = String(ref || "").trim();
     if (!raw) return { kind: "worker", role: "", label: "" };
     const w = (m.workers || []).find((x) => x.id === raw || normStr(x.title) === normStr(raw));
-    if (w) return { kind: "worker", role: w.role, label: w.title, nodeId: w.topologyNodeId || null };
+    if (w) return { kind: "worker", role: w.role, label: w.title, nodeId: w.topologyNodeId || null, agentId: w.agentId || null };
     if (raw === "supervisor") return supervisorActor(m);
     return { kind: "worker", role: raw, label: raw };
   }
@@ -2145,7 +2170,33 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   function spawnWorker(m, spec, action = null) {
     const workers = m.workers || [];
-    const role = ROLES.has(spec.role) ? spec.role : "coder";
+    const topo = lookupTopology(m.topologyId);
+    const requestedNodeId = spec.nodeId || spec.topologyNodeId || null;
+    const explicitNode = requestedNodeId && topo
+      ? (topo.nodes || []).find((n) => n.kind === "agent" && n.id === requestedNodeId) || null
+      : null;
+
+    // Resolve role against the unified roles registry; never silently turn an unknown role into coder.
+    const rawRole = spec.role != null && String(spec.role).trim() !== ""
+      ? String(spec.role).trim()
+      : (explicitNode?.role || "");
+    const roleDef = resolveRoleDef(rawRole);
+    if (!roleDef) {
+      const validIds = listValidRoles().map((r) => r.id).join(", ");
+      const msg = "Server rejected " + (action || "spawn_worker") + ": unknown role "
+        + JSON.stringify(rawRole || "") + ". Choose a role from: " + validIds + ".";
+      mergeBlackboard(m, { findings: [msg] }, "server");
+      recordDecision(m, {
+        action: "invalid_role",
+        summary: "Rejected unknown role: " + oneLine(rawRole || "(empty)", 60),
+        reason: msg,
+      });
+      m._needsDecision = true;
+      return null;
+    }
+    const role = roleDef.id;
+    const baseType = roleDef.baseType || "code";
+
     if (!spec.allowDuplicate) {
       const dup = findDuplicateWorker(m, spec, role);
       if (dup) return blockDuplicateSpawn(m, spec, role, dup, action || (spec.parentWorkerId ? "request_review" : "spawn_worker"));
@@ -2162,26 +2213,28 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const agents = memory.state?.agents || [];
     const poolIds = m.workerAgentIds?.length ? new Set(m.workerAgentIds) : null;
     const poolAgents = poolIds ? agents.filter((a) => poolIds.has(a.id)) : agents;
-    const agent = matchAgent(poolAgents.length ? poolAgents : agents, spec.agentId, role);
+    const preferredAgentId = spec.agentId || explicitNode?.agentId || null;
+    const agent = matchAgent(poolAgents.length ? poolAgents : agents, preferredAgentId, role);
 
-    const topo = lookupTopology(m.topologyId);
     const modelCfg = resolveModelConfig(topo, {
-      nodeId: spec.nodeId || spec.topologyNodeId || null,
+      nodeId: explicitNode?.id || requestedNodeId || null,
+      agentId: agent?.id || preferredAgentId || null,
       kind: "worker",
       role,
       label: spec.title || "",
-    });
+    }, { roles });
     const modelTier = ["fast", "balanced", "reasoning"].includes(normStr(spec.modelTier))
       ? normStr(spec.modelTier)
-      : modelCfg.modelTier;
+      : (modelCfg.modelTier || roleDef.modelTier || "balanced");
     const model = spec.model ? String(spec.model).trim().slice(0, 80) : (modelCfg.model || null);
 
     const w = {
       id: uid("wrk"),
-      title: String(spec.title || (role + " worker")).slice(0, 80),
+      title: String(spec.title || (roleDef.name + " worker")).slice(0, 80),
       role,
-      agentId: agent?.id || spec.agentId || null,
-      agentName: agent?.name || (role === "reviewer" ? "Reviewer" : role === "qa" ? "QA" : "Worker"),
+      baseType,
+      agentId: agent?.id || preferredAgentId || null,
+      agentName: agent?.name || roleDef.name || (baseType === "review" ? "Reviewer" : baseType === "test" ? "QA" : "Worker"),
       issueId: null,
       issueIdentifier: null,
       runId: null,
@@ -2215,11 +2268,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
     if (m.adapterMode === "demo") {
       const scale = demoScale();
-      const baseSec = role === "reviewer" ? 3.5 : role === "qa" ? 4.5 : 5.5;
+      const baseSec = baseType === "review" ? 3.5 : baseType === "test" ? 4.5 : 5.5;
       w._simDurationSec = Math.max(0.08, Math.round(baseSec * scale * 100) / 100);
       w._simStartedAt = Date.now();
-      w._simTargetTokens = role === "coder" ? 18000 : 11000;
-      w._simTargetCost = Math.round((role === "coder" ? 0.55 : 0.32) * 100) / 100;
+      w._simTargetTokens = baseType === "code" ? 18000 : 11000;
+      w._simTargetCost = Math.round((baseType === "code" ? 0.55 : 0.32) * 100) / 100;
       w._willStall = Boolean(spec._willStall);
     } else {
       dispatchLiveWorker(m, w).catch((e) => {
@@ -2369,7 +2422,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!isAutoReview(m) || !ACTIVE_MISSION.has(m.status)) return false;
     const workers = m.workers || [];
     if (workers.some(isActiveWorker)) return false;
-    const reviewers = workers.filter((w) => w.role === "reviewer");
+    const reviewers = workers.filter((w) => isReviewWorker(w));
     const w = reviewers[reviewers.length - 1] || null;
     const review = w && (DONE_WORKER.has(w.status) || FAIL_WORKER.has(w.status)) ? extractReview(w.output) : null;
     const attempts = reviewers.reduce((n, x) => n + Math.max(1, Number(x.iteration) || 1), 0);
@@ -2601,6 +2654,21 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       childMissionIds: m.childMissionIds || [],
       unreadMailboxCount: (m.mailbox || []).filter((x) => !x.delivered).length,
       availableAgents: agents.slice(0, 12),
+      availableRoles: listValidRoles().map((r) => ({ id: r.id, name: r.name, baseType: r.baseType, modelTier: r.modelTier })),
+      topologyNodes: (() => {
+        const topo = lookupTopology(m.topologyId);
+        if (!topo) return [];
+        return (topo.nodes || []).filter((n) => n.kind === "agent").map((n) => {
+          const links = describeNodeLinks(topo, n, { projectScopeId: m.projectScopeId, missionId: m.id });
+          return {
+            id: n.id,
+            label: n.label,
+            role: n.role || "worker",
+            agentId: n.agentId || null,
+            memories: links.memories.map((mem) => mem.label + " [" + mem.access + "]"),
+          };
+        });
+      })(),
       workerDetails: detailWorkers.map((w) => ({
         id: w.id,
         title: w.title,
@@ -2637,7 +2705,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "Respond ONLY with a JSON object matching:",
       '{ "summary": "short status", "actions": [ { "type": ' + actionEnum + ', ... } ] }',
       "Rules:",
-      "- Spawn parallel workers for independent subtasks (up to maxWorkers).",
+      "- Spawn parallel workers for independent subtasks (up to maxWorkers). Every spawn_worker MUST set role to an id from availableRoles (unknown roles are rejected). When topologyNodes has multiple branches/nodes, pass \"nodeId\": \"<topologyNodeId>\" to pin the worker to that node's memory access and handbook.",
       "- Steer stuck workers or retry failed/rejected workers. Workers marked stuck had no heartbeat for stuckTimeoutSec.",
       "- Request a reviewer worker before completing important code changes.",
       "- Check the WORKER LEDGER before spawning: do not spawn or request_review a worker whose role and task already succeeded (the server blocks such duplicates and records why). If MISSION PR shows an open PR that satisfies the goal, emit complete instead of re-running finished work.",
@@ -2824,7 +2892,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     // The owner already saw this PR state and chose to continue (nudge/approve): let the supervisor decide.
     if (m._prReadyHandledKey === key) return false;
     const merged = check?.state === "MERGED";
-    const reviewed = workers.some((w) => w.role === "reviewer" && DONE_WORKER.has(w.status));
+    const reviewed = workers.some((w) => isReviewWorker(w) && DONE_WORKER.has(w.status));
     // A PR opened mid-mission (e.g. a backend-only PR) is not enough on its own: wait for a
     // successful review, a merged PR, or repeated cycles without progress.
     const stagnant = (m._repetition?.stagnantCycles || 0) >= 2;
@@ -3016,7 +3084,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.tokens = w._simTargetTokens || 14000;
         w.cachedTokens = Math.round(w.tokens * 4.5);
         w.costUsd = w._simTargetCost || 0.4;
-        if (w.role === "coder") {
+        if (isCodeWorker(w)) {
           const prNum = 100 + ((m.workers || []).indexOf(w) + 1);
           w.prUrl = "https://github.com/Loafer19/swarm-dashboard/pull/" + prNum;
           if (!m.prUrl) m.prUrl = w.prUrl;
@@ -3028,7 +3096,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           };
           detectFileLockConflicts(m, w, w.diffSummary.changedFiles);
         }
-        w.output = w.role === "reviewer"
+        w.output = isReviewWorker(w)
           ? "Review complete: diff verified, edge cases covered, build & smoke tests green."
           : "Implemented " + w.title + " for mission goal. Opened " + (w.prUrl || "branch") + ". All unit checks passing.";
         m._needsDecision = true;
@@ -3041,8 +3109,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     // 2. Decide & act in demo mode
     const stuckWorkers = workers.filter((w) => w.status === "stuck");
     const runningWorkers = workers.filter((w) => ACTIVE_WORKER.has(w.status));
-    const doneCoders = workers.filter((w) => w.role === "coder" && DONE_WORKER.has(w.status));
-    const reviewers = workers.filter((w) => w.role === "reviewer");
+    const doneCoders = workers.filter((w) => isCodeWorker(w) && DONE_WORKER.has(w.status));
+    const reviewers = workers.filter((w) => isReviewWorker(w));
 
     // Cycle 1: initial fan-out of parallel workers
     if (m.cycle === 0) {
@@ -3332,10 +3400,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             if (diffRes?.prUrl) { w.prUrl = diffRes.prUrl; m.prUrl = diffRes.prUrl; }
           } catch {}
         }
-        if (w.role === "reviewer" && checkSuggestions?.recordReview) {
+        if (isReviewWorker(w) && checkSuggestions?.recordReview) {
           try {
             const parent = w.parentWorkerId ? (m.workers || []).find((x) => x.id === w.parentWorkerId) : null;
-            const coders = parent ? [parent] : (m.workers || []).filter((x) => x.role === "coder");
+            const coders = parent ? [parent] : (m.workers || []).filter((x) => isCodeWorker(x));
             checkSuggestions.recordReview({ mission: m, reviewer: w, coders });
           } catch {}
         }
@@ -4445,6 +4513,27 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return n + a;
   }
 
+  function assignWorkerNode(missionId, workerId, topologyNodeId) {
+    const m = load().find((x) => x.id === missionId);
+    if (!m) bad("mission not found", 404);
+    const w = (m.workers || []).find((x) => x.id === workerId);
+    if (!w) bad("worker not found", 404);
+    const nextId = topologyNodeId == null || String(topologyNodeId).trim() === "" ? null : String(topologyNodeId).trim();
+    if (nextId) {
+      const topo = lookupTopology(m.topologyId);
+      if (!topo) bad("mission has no topology");
+      const node = (topo.nodes || []).find((n) => n.kind === "agent" && n.id === nextId);
+      if (!node) bad("topologyNodeId must be an agent node of the mission topology");
+      w.topologyNodeId = node.id;
+    } else {
+      w.topologyNodeId = null;
+    }
+    m.updatedAt = nowIso();
+    save();
+    broadcast(m);
+    return decorateMission(m);
+  }
+
   function boot() {
     // Recover automatic reviews left waiting by earlier versions.
     for (const m of load()) {
@@ -4474,6 +4563,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     remove,
     clearFinished,
     reassignProject,
+    assignWorkerNode,
     updateBlackboard,
     listFileLocks,
     acquireFileLock,

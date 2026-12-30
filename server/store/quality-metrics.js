@@ -1,3 +1,4 @@
+import { workerBaseType } from "./roles.js";
 // Result quality / agent metrics, computed on read from stored missions (hot + archived).
 // Pure functions: the route passes missions, projects and (optionally) cached GitHub PR states.
 
@@ -97,7 +98,7 @@ function dayKey(t) {
 // Attribute a reviewer verdict to the coder(s) it reviewed: explicit parent, else the coder
 // whose PR the reviewer names, else every coder in the mission.
 function reviewedCoders(m, reviewer) {
-  const coders = (m.workers || []).filter((w) => w.role !== "reviewer");
+  const coders = (m.workers || []).filter((w) => workerBaseType(w) !== "review");
   if (reviewer.parentWorkerId) {
     const p = coders.find((w) => w.id === reviewer.parentWorkerId);
     if (p) return [p];
@@ -204,7 +205,7 @@ export function buildQualityMetrics({ missions = [], projects = null, projectLis
       if (wdur != null && (DONE_WORKER.has(ws) || FAILED_WORKER.has(ws))) { b.durationSumMs += wdur; b.durationCount += 1; }
       b.costUsd += Number(w.costUsd || 0);
       b.tokens += Number(w.tokens || 0);
-      if (w.prUrl && w.role !== "reviewer") {
+      if (w.prUrl && workerBaseType(w) !== "review") {
         b.prsOpened += 1;
         const st = pullStates?.[w.prUrl]?.state;
         if (st === "merged") b.prsMerged += 1;
@@ -215,7 +216,7 @@ export function buildQualityMetrics({ missions = [], projects = null, projectLis
       if (DONE_WORKER.has(ws)) aTrend.done += 1; else if (FAILED_WORKER.has(ws)) aTrend.failed += 1;
       a.trend.set(dk, aTrend);
 
-      if (w.role === "reviewer" && DONE_WORKER.has(ws)) {
+      if (workerBaseType(w) === "review" && DONE_WORKER.has(ws)) {
         const verdict = reviewerVerdict(w.output);
         if (!verdict) continue;
         b.reviews += 1;

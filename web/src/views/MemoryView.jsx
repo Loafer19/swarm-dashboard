@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Database, RefreshCw } from "lucide-react";
+import { Database, RefreshCw, Shield } from "lucide-react";
 import { listMemoryScopes } from "../api.js";
 import { Button } from "../ui/index.js";
 import { LoadError } from "../ui/LoadError.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
+import RolesManager from "../features/RolesManager.jsx";
 
-export default function MemoryView({ initialLayer = "all", container = null }) {
+export default function MemoryView({ sub = "scopes", initialLayer = "all", initialRoleId = null, container = null }) {
   const [scopes, setScopes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -23,7 +24,27 @@ export default function MemoryView({ initialLayer = "all", container = null }) {
     }
   }, []);
 
-  useEffect(() => { loadScopes(); }, [loadScopes]);
+  useEffect(() => {
+    if (sub !== "roles") loadScopes();
+  }, [loadScopes, sub]);
+
+  if (sub === "roles") {
+    return (
+      <div className="pb-view scroll-thin" data-view="roles">
+        <div className="pb-view-inner space-y-4">
+          <div className="pb-top">
+            <div className="min-w-0">
+              <h2 className="pb-h2"><Shield size={16} strokeWidth={1.75} /> Roles</h2>
+              <p className="nodes-lead">
+                Unified role registry: base behaviour, model tier, icon, and linked handbook with checks
+              </p>
+            </div>
+          </div>
+          <RolesManager container={container} initialRoleId={initialRoleId} onChanged={loadScopes} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="pb-view scroll-thin" data-view="memory">

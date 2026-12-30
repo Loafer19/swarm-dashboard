@@ -325,19 +325,54 @@ function settleHead(current, nodes, edges) {
   return guessHeadNode({ nodes, edges })?.id || null;
 }
 
+function labelTokens(text) {
+  return String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+}
+
+function bestByLabel(candidates, label) {
+  if (candidates.length <= 1) return candidates[0] || null;
+  const tokens = labelTokens(label);
+  if (!tokens.length) return candidates[0];
+  let best = candidates[0];
+  let bestScore = -1;
+  for (const n of candidates) {
+    const nLabel = norm(n.label);
+    const nTokens = new Set(labelTokens(n.label));
+    let score = 0;
+    if (nLabel && norm(label).includes(nLabel)) score += 10;
+    for (const t of tokens) {
+      if (nTokens.has(t)) score += 3;
+      else if (nLabel.includes(t)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = n;
+    }
+  }
+  return best;
+}
+
 export function resolveAgentNode(topology, actor = {}) {
   const nodes = (topology?.nodes || []).filter((n) => n.kind === "agent");
   if (!nodes.length) return null;
-  const id = actor.nodeId || actor.id || null;
+  // 1. Explicit topology node assignment
+  const id = actor.nodeId || actor.topologyNodeId || actor.id || null;
   if (id) {
     const hit = nodes.find((n) => n.id === id);
     if (hit) return hit;
   }
+  // 2. Explicit agent-to-node binding (fixes multiple nodes sharing the same role)
+  const agentId = actor.agentId ? String(actor.agentId).trim() : "";
+  if (agentId) {
+    const byAgent = nodes.filter((n) => n.agentId && String(n.agentId).trim() === agentId);
+    if (byAgent.length) return bestByLabel(byAgent, actor.label || "");
+  }
   const role = norm(actor.role);
   const label = norm(actor.label);
+  // 3. Role match, disambiguated by label when multiple nodes share a role
   if (role) {
-    const hit = nodes.find((n) => norm(n.role) === role || norm(n.label) === role);
-    if (hit) return hit;
+    const matches = nodes.filter((n) => norm(n.role) === role || norm(n.label) === role);
+    if (matches.length) return bestByLabel(matches, label);
   }
   if (label) {
     const hit = nodes.find((n) => norm(n.label) === label || norm(n.role) === label);
@@ -348,11 +383,11 @@ export function resolveAgentNode(topology, actor = {}) {
     const hit = nodes.find((n) => /supervisor|architect|planner/.test(norm(n.role) + " " + norm(n.label)));
     if (hit) return hit;
   }
-  if (actor.kind === "worker" || /coder|reviewer|qa|researcher|worker|builder/.test(role)) {
-    const exact = role ? nodes.find((n) => norm(n.role) === role || norm(n.label).includes(role)) : null;
-    if (exact) return exact;
-    const generic = nodes.find((n) => /worker|pool|builder/.test(norm(n.role) + " " + norm(n.label)));
-    if (generic) return generic;
+  if (actor.kind === "worker" || /coder|reviewer|qa|researcher|worker|builder|backend|frontend/.test(role)) {
+    const exact = role ? nodes.filter((n) => norm(n.role) === role || norm(n.label).includes(role)) : [];
+    if (exact.length) return bestByLabel(exact, label);
+    const generic = nodes.filter((n) => /worker|pool|builder/.test(norm(n.role) + " " + norm(n.label)));
+    if (generic.length) return bestByLabel(generic, label);
   }
   return null;
 }
@@ -401,11 +436,14 @@ export function hasPeerEdge(topology, fromActor, toActor) {
   );
 }
 
-export function resolveModelConfig(topology, actor = {}) {
+export function resolveModelConfig(topology, actor = {}, { roles = null } = {}) {
   const node = topology ? resolveAgentNode(topology, actor) : null;
+  const roleDef = roles?.resolve ? roles.resolve(actor.role || node?.role || "") : null;
   const tier = node?.modelTier && MODEL_TIERS.has(node.modelTier)
     ? node.modelTier
-    : defaultTierForRole(actor.role || node?.role || "worker");
+    : (roleDef?.modelTier && MODEL_TIERS.has(roleDef.modelTier)
+      ? roleDef.modelTier
+      : defaultTierForRole(actor.role || node?.role || "worker"));
   return {
     modelTier: tier,
     model: node?.model || null,
