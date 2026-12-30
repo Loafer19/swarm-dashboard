@@ -4,12 +4,13 @@
 // accepts it (Inbox, Memory page or Telegram). A rejected suggestion is remembered and not proposed again.
 //
 // Reason matching is deliberately simple and explainable:
-// 1. Take the reviewer's finding lines (bullets / numbered lines; otherwise sentences that mention a problem).
+// 1. Take the reviewer's blockers and P0-P4 findings.
 // 2. A finding maps to a category when it contains one of that category's keywords (first match wins).
 // 3. Otherwise its key is the 3 longest significant words, sorted ("words: a + b + c").
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { reviewerVerdict } from "./quality-metrics.js";
+import { extractReviewBlockers } from "./review-report.js";
 import { filesMatchGlobs } from "./memory-checks.js";
 
 const FILE = "memory-check-suggestions.json";
@@ -39,46 +40,124 @@ function bad(message, status = 400) {
 
 function copy(v) { return JSON.parse(JSON.stringify(v)); }
 
-function cleanLine(l) {
-  return String(l || "")
-    .replace(/^\s*(?:[-*+•]|\d+[.)]|\[[ xX]\])\s*/, "")
-    .replace(/[*_\u0060#>]+/g, "")
-    .replace(/^(?:blocker|blocking|major|minor|nit|issue)\s*[:—–-]\s*/i, "")
-    .trim();
+function proseOnly(text) {
+  return String(text || "").replace(/\x60+[^\x60]*\x60+/g, " ")
+    .replace(/https?:\/\/\S+|\S*[/\\]\S*|\b[\w.-]+\.(?:m?js|cjs|[jt]sx|ts|json|md|css|html)\b(?::\d+)?/gi, " ");
 }
 
-// Finding lines from a reviewer's "request changes" report.
+// Reuse review blockers and add explicitly prioritised findings.
 export function extractFindings(text) {
-  const lines = String(text || "").split("\n").filter((l) => !/^\s*\{"type"/.test(l));
-  const bullets = [];
-  for (const raw of lines) {
-    if (!/^\s*(?:[-*+•]|\d+[.)])\s+/.test(raw)) continue;
-    const l = cleanLine(raw);
-    if (l.length < 12) continue;
-    if (/^(?:self[- ]check|goal|scope|edge|security|checks|config|ui)\b.*\b(?:pass|n\.a\.)/i.test(l)) continue;
-    if (/^(?:verdict|approve|lgtm)\b/i.test(l)) continue;
-    bullets.push(l.slice(0, 300));
+  const lines = [];
+  let fence = false, skip = false, examples = false, detail = false;
+  const rated = (s) => /^\[?P[0-4]\]?(?:$|[\s:.—–-])/i.test(
+    s.trim().replace(/^(?:[-*+•]|\d+[.)]|#{1,6})\s+/, "").replace(/\*\*|__/g, ""));
+  const verification = /^(?:self[- ]?checks?|checks?|checked|verification|verified|contract check|confirmed against|summary|examples?|evidence)(?=$|[^\p{L}])/iu;
+  const sections = /^(?:blockers?|blocking issues|findings|non[- ]?blocking|optional|suggestions?|блокери|блокуючі зауваження|блокуючі проблеми|неблокуюч\p{L}*)(?=$|[^\p{L}])/iu;
+
+  for (const raw of String(text || "").replace(/\r\n?/g, "\n").split("\n")) {
+    const line = raw.trim();
+    if (/^(?:\x60{3,}|~{3,})/.test(line)) { fence = !fence; continue; }
+    if (fence || /^\s*\{"type"/.test(line) || line.startsWith(">")) continue;
+    const p = line.replace(/^#{1,6}\s+/, "").replace(/\*\*|__/g, "");
+    const boldOnly = /^\*\*[^*]+\*\*:?$/.test(line);
+    const section = /^#{1,6}\s/.test(line) ? !rated(line) :
+      (boldOnly && (verification.test(p) || sections.test(p))) ||
+      (sections.test(p) && /:$/.test(p));
+    if (section) {
+      skip = verification.test(p);
+      examples = false;
+      detail = false;
+      lines.push(raw);
+      continue;
+    }
+    if (skip) continue;
+
+    const nested = /^\s+/.test(raw) && /^(?:[-*+•]|\d+[.)])\s/.test(line);
+    if (nested) continue;
+    if (rated(line)) {
+      examples = false;
+      detail = false;
+    } else {
+      const label = p.replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
+      if (verification.test(label) && /:$/.test(label) && !/^(?:[-*+•]|\d+[.)])\s/.test(line)) {
+        examples = true;
+        lines.push("");
+        continue;
+      }
+      if (/^(?:impact|suggested fix(?:es)?|fix|recommendation|explanation)(?:\s*[:.—–-]|\s*$)/i.test(label)) {
+        detail = true;
+        lines.push("");
+        continue;
+      }
+      if (/^(?:[-*+•]|\d+[.)])\s/.test(line) || /^\*\*/.test(line)) {
+        if (!/^\*\*Confirmed/i.test(line)) detail = false;
+      }
+      if (examples || detail) {
+        // Plain detail paragraphs end at a blank line; examples end at the next explicit finding.
+        if (!line) detail = false;
+        continue;
+      }
+    }
+    if (/^(?: {4}|\t)/.test(raw)) {
+      // Keep indented descriptions, but not indented code that starts its own finding.
+      const previous = lines.findLast((x) => x.trim()) || "";
+      if (rated(line) || !previous || /^#{1,6}\s/.test(previous.trim())) continue;
+      lines.push(line);
+    } else lines.push(raw);
   }
-  if (bullets.length) return bullets.slice(0, 12);
-  const sentences = lines.join(" ").split(/(?<=[.!?])\s+/).map(cleanLine)
-    .filter((x) => x.length >= 16 && /\b(missing|not|fails?|failed|broken|wrong|bug|error|should|must|without|never|lacks?)\b/i.test(x) && !/request(?:ed)? changes|verdict/i.test(x));
-  return sentences.slice(0, 6).map((x) => x.slice(0, 300));
+
+  // Prioritised findings are read once below; the shared parser supplies unlabelled blockers.
+  const candidates = extractReviewBlockers(lines.join("\n")).filter((x) => !rated(x));
+  for (let i = 0; i < lines.length; i++) {
+    if (!rated(lines[i])) continue;
+    const item = lines[i].trim().replace(/^(?:[-*+•]|\d+[.)]|#{1,6})\s+/, "");
+    let finding = item;
+    // Some findings put only the location on the priority line and the description below it.
+    let j = i + 1;
+    const short = (proseOnly(item.replace(/\*\*|__/g, "")).match(/\p{L}{3,}/gu) || []).filter((w) => !/^confirmed$/i.test(w)).length < 4;
+    if (short && !lines[j]?.trim()) j++;
+    for (; j < lines.length; j++) {
+      const next = lines[j].trim();
+      if (!next || /^(?:[-*+•]\s|\d+[.)]\s|#)/.test(next) || rated(next) || (/^\*\*/.test(next) && !/^\*\*Confirmed/i.test(next))) break;
+      finding += " " + next;
+    }
+    candidates.push(finding);
+  }
+
+  const out = [];
+  for (const c of candidates) {
+    const l = String(c).trim().replace(/^#{1,6}\s+/, "").replace(/\*\*|__/g, "")
+      .replace(/^\[?P[0-4]\]?\s*(?:[:—–-]\s*)?/i, "").replace(/^(?:blocker|blocking)\s*[:—–-]\s*/i, "").trim();
+    if (/^(?:minor|nit|optional)\s*[:.]/i.test(l)) continue;
+    if (/^["“«].*["”»](?:\s*(?:→|->|=>).*)?$/.test(l)) continue;
+    if ((proseOnly(l).match(/\p{L}{3,}/gu) || []).filter((w) => !/^(?:null|undefined|true|false|confirmed|none|and|also)$/i.test(w)).length < 2) continue;
+    const f = l.slice(0, 300);
+    if (!out.includes(f)) out.push(f);
+  }
+  return out.slice(0, 12);
+}
+
+const GENERIC = new Set("null undefined true false none empty server servers store return returns returned fail fails failed failing failure error errors broken wrong missing confirmed assumption impact suggested fix code file files line lines path paths value values data still existing current previous first second using uses make calls process processes".split(" "));
+
+export function significantWords(finding) {
+  return [...new Set(proseOnly(finding).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").split(/\s+/)
+    .filter((w) => w.length >= 4 && !STOP.has(w) && !GENERIC.has(w) && !/^\d+$/.test(w)))];
 }
 
 export function reasonKey(finding) {
-  const t = String(finding || "");
+  const t = proseOnly(finding);
   for (const c of REASON_CATEGORIES) if (c.re.test(t)) return { key: "cat:" + c.id, category: c.id, label: c.label };
-  const words = [...new Set(t.toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, " ").split(/\s+/)
-    .filter((w) => w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w)))];
+  const words = significantWords(finding);
   words.sort((a, b) => b.length - a.length || a.localeCompare(b));
   const top = words.slice(0, 3).sort();
   if (!top.length) return null;
   return { key: "words:" + top.join("+"), category: null, label: top.join(", "), words };
 }
 
-export function significantWords(finding) {
-  return [...new Set(String(finding || "").toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, " ").split(/\s+/)
-    .filter((w) => w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w)))];
+function similarReasons(a, b) {
+  const previous = a.filter((w) => !STOP.has(w) && !GENERIC.has(w));
+  const shared = previous.filter((w) => b.includes(w)).length;
+  return shared >= 3 && 2 * shared / (previous.length + b.length) >= 0.5;
 }
 
 export function createCheckSuggestions({ memoryScopes, projects = null } = {}) {
@@ -181,7 +260,7 @@ export function createCheckSuggestions({ memoryScopes, projects = null } = {}) {
     const findings = extractFindings(reviewer.output);
     const reasons = [];
     // Known word-based reasons of this project, so differently worded findings about the same thing group together:
-    // same when they share at least 2 significant words.
+    // same when they share at least 3 significant words and most of their wording.
     const known = [];
     for (const rv of d.reviews) if (rv.projectKey === projectKey) for (const k of rv.reasons) if (k.words && !known.some((x) => x.key === k.key)) known.push(k);
     for (const x of d.suggestions) if (x.projectKey === projectKey && Array.isArray(x.words) && !known.some((k) => k.key === x.reasonKey)) known.push({ key: x.reasonKey, words: x.words });
@@ -190,7 +269,7 @@ export function createCheckSuggestions({ memoryScopes, projects = null } = {}) {
       if (!r) continue;
       if (!r.category) {
         const words = significantWords(f);
-        const hit = known.find((k) => k.words.filter((w) => words.includes(w)).length >= 2);
+        const hit = known.find((k) => similarReasons(k.words, words));
         if (hit) r.key = hit.key;
         r.words = hit ? hit.words : words;
       }
