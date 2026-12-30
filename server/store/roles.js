@@ -241,19 +241,27 @@ export function createRoles({ memoryScopes = null } = {}) {
       || null;
   }
 
+  function baseChecksCountFor(baseType, roleId) {
+    // Code-writing roles inherit the base self-checks stored in Coder Handbook.
+    if (baseType !== "code" || roleId === "coder") return { count: 0, from: null };
+    const coderHb = handbookFor("coder");
+    if (!coderHb) return { count: 0, from: null };
+    const count = (coderHb.items || []).filter((it) => (it.status || "active") === "active" && it.type === "check").length;
+    return { count, from: count > 0 ? "coder" : null };
+  }
+
   function decorate(r) {
     const out = copy(r);
     const hb = handbookFor(r.id);
-    if (hb) {
-      const active = (hb.items || []).filter((it) => (it.status || "active") === "active");
-      out.handbookScopeId = hb.id;
-      out.handbookStepCount = active.filter((it) => it.type !== "check").length;
-      out.checkCount = active.filter((it) => it.type === "check").length;
-    } else {
-      out.handbookScopeId = null;
-      out.handbookStepCount = 0;
-      out.checkCount = 0;
-    }
+    const ownActive = hb ? (hb.items || []).filter((it) => (it.status || "active") === "active") : [];
+    const ownChecks = ownActive.filter((it) => it.type === "check").length;
+    const inherited = baseChecksCountFor(r.baseType, r.id);
+    out.handbookScopeId = hb ? hb.id : null;
+    out.handbookStepCount = ownActive.filter((it) => it.type !== "check").length;
+    out.ownCheckCount = ownChecks;
+    out.inheritedCheckCount = inherited.count;
+    out.inheritedFromRole = inherited.from;
+    out.checkCount = ownChecks + inherited.count;
     return out;
   }
 

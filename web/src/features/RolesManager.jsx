@@ -319,9 +319,18 @@ export default function RolesManager({ container = null, initialRoleId = null, o
                   <BookOpen size={11} strokeWidth={1.8} aria-hidden="true" />
                   {role.handbookStepCount || 0}
                 </span>
-                <span className="roles-stat mono" title="Self-checks">
+                <span
+                  className={"roles-stat mono" + (role.inheritedCheckCount > 0 ? " is-inherited" : "")}
+                  title={role.inheritedCheckCount > 0
+                    ? (role.ownCheckCount > 0
+                      ? role.ownCheckCount + " own + " + role.inheritedCheckCount + " base checks (inherited from Coder)"
+                      : role.inheritedCheckCount + " base checks (inherited from Coder)")
+                    : "Self-checks"}
+                >
                   <ListChecks size={11} strokeWidth={1.8} aria-hidden="true" />
-                  {role.checkCount || 0}
+                  {role.inheritedCheckCount > 0
+                    ? (role.ownCheckCount > 0 ? (role.ownCheckCount + "+" + role.inheritedCheckCount) : (role.inheritedCheckCount + " base"))
+                    : (role.checkCount || 0)}
                 </span>
               </div>
             </button>
@@ -504,11 +513,20 @@ export default function RolesManager({ container = null, initialRoleId = null, o
 
                     <div className="roles-hb-head mt-3">
                       <span className="mono text-[10px] uppercase tracking-[0.14em]">
-                        <ListChecks size={11} className="inline mr-1" /> Self-checks ({hbChecks.length})
+                        <ListChecks size={11} className="inline mr-1" /> Self-checks ({editingRole.checkCount ?? hbChecks.length})
                       </span>
+                      {editingRole.inheritedCheckCount > 0 && (
+                        <span className="roles-inherited-tag mono">+{editingRole.inheritedCheckCount} base (Coder)</span>
+                      )}
                     </div>
                     <div className="roles-hb-list">
-                      {hbChecks.length === 0 && <div className="roles-hb-empty mono">No checks yet</div>}
+                      {hbChecks.length === 0 && (
+                        <div className="roles-hb-empty mono">
+                          {editingRole.inheritedCheckCount > 0
+                            ? "Inherits " + editingRole.inheritedCheckCount + " base code checks from Coder. Add role-specific checks below."
+                            : "No checks yet"}
+                        </div>
+                      )}
                       {hbChecks.map((it) => (
                         <div key={it.id} className="roles-hb-row">
                           <span className="roles-hb-text">{it.text}</span>

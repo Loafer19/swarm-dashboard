@@ -34,6 +34,10 @@ const coder = roles.get("coder");
 assert.equal(coder.baseType, "code");
 assert.equal(coder.handbookScopeId, "handbook-coder");
 assert.ok(coder.handbookStepCount > 0, "coder handbook steps should be counted");
+const frontendRole = roles.get("frontend");
+assert.equal(frontendRole.inheritedFromRole, "coder");
+assert.equal(frontendRole.inheritedCheckCount, coder.ownCheckCount);
+assert.equal(frontendRole.checkCount, coder.ownCheckCount);
 
 // 2. CRUD & handbook creation
 const sec = roles.create({
@@ -194,6 +198,32 @@ const beScopes = missions.allowedScopeIdsForActor(msn.id, {
 });
 assert.ok(beScopes.includes(domBe.id), "reassigned worker must now get Backend Memory");
 assert.ok(!beScopes.includes(domFe.id), "reassigned worker must no longer get Frontend Memory");
+
+// 6. Regression test (PR #60 review): fallback matchAgent must not hijack node resolution
+const singleAgentTopo = topologies.create({
+  name: "Single Agent Fallback Topo",
+  nodes: [
+    { id: "n-be", kind: "agent", label: "Backend", role: "backend", agentId: "agt-only", x: 60, y: 120 },
+    { id: "n-fe", kind: "agent", label: "Frontend", role: "frontend", x: 320, y: 120 },
+  ],
+  edges: [],
+});
+const singleMem = {
+  state: { agents: [{ id: "agt-only", name: "Only Agent", role: "backend", rawStatus: "idle" }] },
+  sendAll() {},
+};
+const singleMissions = createMissions({ memory: singleMem, refresh: () => {}, topologies, memoryScopes, roles });
+const sm = singleMissions.create({
+  title: "single-agent-fallback",
+  goal: "Spawn frontend worker when only backend agent exists",
+  topologyId: singleAgentTopo.id,
+  adapterMode: "demo",
+});
+await singleMissions.applyAction(sm.id, { type: "spawn_worker", title: "Fix button", role: "frontend", prompt: "fix ui" });
+const smAfter = singleMissions.get(sm.id);
+assert.equal(smAfter.workers.length, 1);
+assert.equal(smAfter.workers[0].topologyNodeId, "n-fe", "frontend worker must resolve to frontend node, not backend node bound to fallback agent");
+assert.equal(resolveAgentNode(singleAgentTopo, { kind: "worker", role: "frontend", agentId: "agt-only" })?.id, "n-fe");
 
 // Clean up custom role deletion
 const del = roles.remove(sec.id);

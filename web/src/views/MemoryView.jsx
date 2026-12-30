@@ -35,9 +35,6 @@ export default function MemoryView({ sub = "scopes", initialLayer = "all", initi
           <div className="pb-top">
             <div className="min-w-0">
               <h2 className="pb-h2"><Shield size={16} strokeWidth={1.75} /> Roles</h2>
-              <p className="nodes-lead">
-                Unified role registry: base behaviour, model tier, icon, and linked handbook with checks
-              </p>
             </div>
           </div>
           <RolesManager container={container} initialRoleId={initialRoleId} onChanged={loadScopes} />

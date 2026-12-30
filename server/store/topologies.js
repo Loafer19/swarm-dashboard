@@ -361,14 +361,24 @@ export function resolveAgentNode(topology, actor = {}) {
     const hit = nodes.find((n) => n.id === id);
     if (hit) return hit;
   }
-  // 2. Explicit agent-to-node binding (fixes multiple nodes sharing the same role)
+  const role = norm(actor.role);
+  const label = norm(actor.label);
+  // 2. Explicit agent-to-node binding (fixes multiple nodes sharing the same role).
+  // Respect an explicit role match when the bound node has a different specific role.
   const agentId = actor.agentId ? String(actor.agentId).trim() : "";
   if (agentId) {
     const byAgent = nodes.filter((n) => n.agentId && String(n.agentId).trim() === agentId);
-    if (byAgent.length) return bestByLabel(byAgent, actor.label || "");
+    if (byAgent.length) {
+      if (!role) return bestByLabel(byAgent, label);
+      const roleCompat = byAgent.filter((n) => {
+        const nr = norm(n.role);
+        return !nr || nr === role || nr === "worker";
+      });
+      if (roleCompat.length) return bestByLabel(roleCompat, label);
+      const hasRoleNode = nodes.some((n) => norm(n.role) === role || norm(n.label) === role);
+      if (!hasRoleNode) return bestByLabel(byAgent, label);
+    }
   }
-  const role = norm(actor.role);
-  const label = norm(actor.label);
   // 3. Role match, disambiguated by label when multiple nodes share a role
   if (role) {
     const matches = nodes.filter((n) => norm(n.role) === role || norm(n.label) === role);

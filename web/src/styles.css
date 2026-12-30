@@ -5106,3 +5106,11 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: 100%; }
 @media (max-width: 640px) {
   .roles-grid { grid-template-columns: 1fr; }
 }
+
+.roles-inherited-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  opacity: 0.75;
+}

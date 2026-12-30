@@ -2213,16 +2213,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const agents = memory.state?.agents || [];
     const poolIds = m.workerAgentIds?.length ? new Set(m.workerAgentIds) : null;
     const poolAgents = poolIds ? agents.filter((a) => poolIds.has(a.id)) : agents;
-    const preferredAgentId = spec.agentId || explicitNode?.agentId || null;
-    const agent = matchAgent(poolAgents.length ? poolAgents : agents, preferredAgentId, role);
-
+    const explicitAgentId = spec.agentId || explicitNode?.agentId || null;
     const modelCfg = resolveModelConfig(topo, {
       nodeId: explicitNode?.id || requestedNodeId || null,
-      agentId: agent?.id || preferredAgentId || null,
+      ...(explicitAgentId ? { agentId: explicitAgentId } : {}),
       kind: "worker",
       role,
       label: spec.title || "",
     }, { roles });
+    const resolvedNode = modelCfg.nodeId && topo
+      ? (topo.nodes || []).find((n) => n.kind === "agent" && n.id === modelCfg.nodeId) || null
+      : null;
+    const preferredAgentId = explicitAgentId || resolvedNode?.agentId || null;
+    const agent = matchAgent(poolAgents.length ? poolAgents : agents, preferredAgentId, role);
     const modelTier = ["fast", "balanced", "reasoning"].includes(normStr(spec.modelTier))
       ? normStr(spec.modelTier)
       : (modelCfg.modelTier || roleDef.modelTier || "balanced");
