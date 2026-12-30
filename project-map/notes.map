@@ -22,13 +22,13 @@ part server/store/workers.js
 # ---- product objects ----
 object mission
   does: one goal-driven supervisor loop that plans, runs workers and ends or waits for a human
-  states: queued running waiting_human done failed stopped cancelled budget_stopped error
+  states: running waiting_human done failed stopped cancelled budget_stopped error
   via: server/store/missions.js
-  action: create | POST /api/missions {goal, topologyId?, projectIds?} -> mission stored and queued or started | /api/missions server/routes/missions.js
-  action: approve | POST /api/missions/:id/approve -> waiting_human mission accepted | waiting_human -> done | /api/missions/:id/approve
-  action: reject | POST /api/missions/:id/reject -> result sent back | /api/missions/:id/reject
+  action: create | POST /api/missions {goal, topologyId?, projectIds?} -> mission stored and started | /api/missions server/routes/missions.js
+  action: approve | POST /api/missions/:id/approve -> waiting_human mission accepted; continues running, or finishes as done when nothing is left to do | waiting_human -> running | /api/missions/:id/approve
+  action: reject | POST /api/missions/:id/reject {reason?} -> mission finished as stopped | waiting_human -> stopped | /api/missions/:id/reject
   action: stop | POST /api/missions/:id/stop -> active runs cancelled | running -> stopped | /api/missions/:id/stop
-  action: resume | POST /api/missions/:id/resume -> stopped, failed or cancelled mission continues | stopped, failed or cancelled -> running | /api/missions/:id/resume
+  action: resume | POST /api/missions/:id/resume -> stopped, budget-stopped, failed or cancelled mission continues | stopped, budget_stopped, failed or cancelled -> running | /api/missions/:id/resume
   action: nudge | POST /api/missions/:id/nudge {text} -> instruction reaches the supervisor | /api/missions/:id/nudge
   rel: uses topology
   rel: uses role
@@ -53,7 +53,7 @@ object memory
   action: add | POST /api/memory-scopes/:id/items {text} -> entry stored in the scope | /api/memory-scopes/:id/items
   action: edit | PATCH /api/memory-scopes/:id/items/:itemId -> entry updated | /api/memory-scopes/:id/items/:itemId
   action: supersede | POST /api/memory-scopes/:id/items/:itemId/supersede -> old entry replaced | active -> superseded | /api/memory-scopes/:id/items/:itemId/supersede
-  action: propose | mission lessons -> pending proposals, nothing written yet | -> pending | server/store/memory-quality.js /api/memory-scopes/retro/generate
+  action: propose | mission lessons -> pending proposals, nothing written yet | -> pending | server/store/memory-retro.js /api/memory-scopes/retro/generate
   action: approve | POST /api/memory-scopes/retro/:id/approve -> proposal becomes an entry | pending -> active | /api/memory-scopes/retro/:id/approve
   action: reject | POST /api/memory-scopes/retro/:id/reject -> proposal discarded | pending -> rejected | /api/memory-scopes/retro/:id/reject
   rel: uses mission
@@ -62,7 +62,7 @@ object proposal
   in: memory
   does: lesson proposed from a finished mission, waiting for the owner to approve or reject it
   states: pending approved rejected
-  via: server/store/memory-quality.js
+  via: server/store/memory-retro.js
   action: approve | POST /api/memory-scopes/retro/:id/approve -> entry written to the target scope | pending -> approved | /api/memory-scopes/retro/:id/approve
   action: reject | POST /api/memory-scopes/retro/:id/reject -> proposal kept as rejected, nothing written | pending -> rejected | /api/memory-scopes/retro/:id/reject
   rel: uses mission

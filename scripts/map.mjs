@@ -276,7 +276,7 @@ function objectFiles(model, w) {
   return [...out];
 }
 function flowsOfObject(model, obj) {
-  return [...model.flows].filter(([, fl]) => words(fl.f.steps).some((st) => st.split(".")[0] === obj) || words(fl.f.via).some((v) => objectFiles(model, obj).includes(v))).map(([id]) => id);
+  return [...model.flows].filter(([, fl]) => words(fl.f.steps).some((st) => !st.startsWith("flow:") && st.split(/[.:]/)[0] === obj) || words(fl.f.via).some((v) => objectFiles(model, obj).includes(v))).map(([id]) => id);
 }
 function rulesOfObject(model, obj) {
   const files = objectFiles(model, obj);
@@ -669,7 +669,9 @@ function weakening(oldText, newModel) {
       if (!b) { issues.push("flow " + id + " variant " + v.name + " deleted"); continue; }
       if (b.result !== v.result) issues.push("flow " + id + " variant " + v.name + " result changed: " + v.result + " -> " + b.result);
       if (b.check !== v.check) issues.push("flow " + id + " variant " + v.name + " check removed or changed: " + v.check);
+      if (b.effects !== v.effects) issues.push("flow " + id + " variant " + v.name + " effects removed or changed: " + v.effects);
     }
+    for (const st of words(fl.f.steps)) if (!words(now.f.steps).includes(st)) issues.push("flow " + id + " step removed or changed: " + st);
   }
   for (const [id, r] of old.rules) {
     const now = newModel.rules.get(id);
@@ -740,6 +742,17 @@ function check() {
       }
     }
     for (const r of objectRels(o)) if (!r.target || !model.objects.has(r.target)) problems.push("object " + id + " relation points to missing object: " + r.verb + " " + r.target);
+    // State tokens in actions must be listed on the object or on one of its children.
+    const knownStates = new Set(words(o.f.states));
+    for (const [, c] of model.objects) if ((c.f.in || [])[0] === id) for (const st of words(c.f.states)) knownStates.add(st);
+    if (knownStates.size) for (const a of objectActions(o)) {
+      if (!a.state) continue;
+      const [from, to] = a.state.split("->").map((x) => (x || "").trim());
+      if (to === undefined) { problems.push("object " + id + "." + a.name + " state change needs 'from -> to': " + a.state); continue; }
+      for (const tok of [...from.split(","), to].map((x) => x.trim()).filter(Boolean)) {
+        for (const one of tok.split(/\s+or\s+/)) if (!knownStates.has(one.trim())) problems.push("object " + id + "." + a.name + " uses a state not listed on the object: " + one.trim());
+      }
+    }
   }
   for (const [id, r] of model.rules) for (const w of ruleWheres(r)) {
     if (w.includes(".") && !w.includes("/") && !w.includes("*") && !w.startsWith("flow:") && !isObjectRef(model, w) && model.objects.has(w.split(".")[0])) problems.push("rule " + id + " points to missing action " + w);
