@@ -202,6 +202,47 @@ async function run() {
     assert.equal(missions.get(copilot).result, report);
   });
 
+  const nudged = await start(auditGoal);
+  missions.nudge(nudged, "Also check the mobile layout");
+  await until(() => supers(nudged).length === 2, "supervisor for human nudge");
+  const quotedReport = report + String.fromCharCode(10) + '{"type":"example","detail":"quoted report line"}';
+  done(worker(nudged), quotedReport);
+  await until(() => missions.get(nudged).workers[0].status === "succeeded", "nudged audit worker completion");
+  await missions.tick();
+  check("human nudge keeps the audit under supervisor control", () => {
+    const m = missions.get(nudged);
+    assert.equal(m.status, "running");
+    assert.equal(m.pendingNudges?.length || 0, 0);
+  });
+  decide(nudged, [{ type: "update_blackboard", decisions: ["Owner asked to check mobile layout"] }]);
+  await until(() => (missions.get(nudged).blackboard?.decisions || []).some((d) => JSON.stringify(d).includes("Owner asked to check mobile layout")), "apply supervisor response to nudge");
+  await until(() => supers(nudged).length >= 3, "supervisor turn after nudged audit worker");
+  decide(nudged, [{ type: "complete", summary: "done", result: "short" }]);
+  await until(() => missions.get(nudged).status === "done", "nudged audit completion");
+  check("nudged audit keeps every line of the worker report", () => {
+    assert.equal(missions.get(nudged).result, quotedReport);
+  });
+
+  const { createProjectsPanel } = await import("../../server/adapters/telegram-panel.js");
+  const panelMission = { ...missions.get(id), result: "<>& ".repeat(2000), title: "&".repeat(100),
+    workers: Array.from({ length: 5 }, (_, i) => ({ id: "w" + i, title: "&".repeat(40), role: "reviewer", status: "succeeded" })),
+    supervisorAgentName: "&".repeat(100) };
+  let panelData = missions.get(id);
+  const panel = createProjectsPanel({
+    missions: { get: () => panelData }, projects,
+    openBtn: (params, label) => ({ text: label, url: "https://swarm.popelyshyn.art/?view=missions&mission=" + params.mission }),
+  });
+  check("Telegram panel includes the audit report and a full-report link", () => {
+    for (const data of [missions.get(id), panelMission]) {
+      panelData = data;
+      const card = panel.missionCard(id);
+      assert.ok(card.text.length <= 4096);
+      assert.ok(card.text.includes("Full report</a>"));
+      assert.ok(!card.text.includes(foreign));
+    }
+    panelData = missions.get(id);
+    assert.ok(panel.missionCard(id).text.includes("Weekly audit of owner/repo."));
+  });
   const coder = await start("Implement a feature", "coder");
   worker(coder).stdoutTail = "See " + foreign;
   await missions.tick();

@@ -211,7 +211,7 @@ export function auditReportOf(m) {
   const done = new Set(["succeeded", "completed", "done"]);
   const reports = (m?.workers || []).filter((w) => done.has(w.status)).map((w) => ({
     w,
-    text: String(w.output || "").replace(/\r\n?/g, "\n").split("\n").filter((l) => !isNoise(l)).join("\n").trim(),
+    text: String(w.output || "").trim(),
   })).filter((x) => x.text);
   if (!reports.length) return null;
   return {

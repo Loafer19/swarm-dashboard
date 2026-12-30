@@ -591,7 +591,7 @@ export function createProjectsPanel(deps) {
     if (nav.length) rows.push(...grid2(nav));
     rows.push(homeFooter("cp:msn:" + mid, { label: "Missions", data: "cp:missions" }));
 
-    const card = renderRichCard({
+    const cardOptions = {
       icon: missionIcon(m.status),
       title: short(m.title, 54),
       id: m.id ? String(m.id).slice(-6) : "",
@@ -602,11 +602,20 @@ export function createProjectsPanel(deps) {
       footer: "Updated " + kyivTime() + (ACTIVE.has(m.status) ? " · Reply to nudge Supervisor" : ""),
       buttons: rows,
       linkPreviewUrl: pr || "",
-    });
+    };
+    let card = renderRichCard(cardOptions);
     let html = card.html;
     if (m.status === "done" && isReportOnlyAudit(m) && m.result && ob?.url) {
       const link = '<a href="' + esc(ob.url) + '">Full report</a>';
-      if (html.length + link.length + 1 <= 3900) html += "\n" + link;
+      for (let max = 400; html.length + link.length + 1 > 3900 && max >= 25; max = Math.floor(max / 2)) {
+        card = renderRichCard({ ...cardOptions, expandableQuote: auditExcerpt(m.result, max).text });
+        html = card.html;
+      }
+      if (html.length + link.length + 1 > 3900) {
+        card = renderRichCard({ ...cardOptions, lines: [], expandableQuote: auditExcerpt(m.result, 100).text });
+        html = card.html;
+      }
+      html += String.fromCharCode(10) + link;
     }
     return {
       text: html,

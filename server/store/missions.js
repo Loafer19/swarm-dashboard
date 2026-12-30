@@ -2455,7 +2455,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function settleAudit(m) {
     if (!isReportOnlyAudit(m) || m.status !== "running") return false;
     if (policyOf(m) === "co_pilot" || m.requireHumanApproval) return false;
-    if ((m.pendingNudges || []).length || (m.childMissionIds || []).length) return false;
+    if (m.auditNudged || (m.pendingNudges || []).length || (m.childMissionIds || []).length) return false;
     const workers = m.workers || [];
     if (!workers.length || workers.some((w) => !DONE_WORKER.has(w.status))) return false;
     const audit = auditReportOf(m);
@@ -4178,6 +4178,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!ACTIVE_MISSION.has(m.status)) { const e = new Error("mission is not active"); e.status = 409; throw e; }
     m.pendingNudges = m.pendingNudges || [];
     m.pendingNudges.push({ message: text.slice(0, 1000), via, at: nowIso() });
+    // Keep supervisor control after a human intervention, even after the nudge is delivered.
+    if (isReportOnlyAudit(m)) m.auditNudged = true;
     recordDecision(m, {
       action: "nudge",
       summary: "Human nudge (" + via + "): " + text.slice(0, 140),
