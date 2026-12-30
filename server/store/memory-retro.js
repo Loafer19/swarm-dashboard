@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { appendMemoryEvent } from "./memory-events.js";
+import { memoryProblem, memoryKey, findDuplicateMemory, isReadOnlyReviewMission, isRecentRejected } from "./memory-quality.js";
 
 const FILE = "memory-retro.json";
 const MAX_PROPOSALS_PER_MISSION = 5;
@@ -19,45 +20,6 @@ function bad(message, status = 400) {
 
 function copy(v) {
   return JSON.parse(JSON.stringify(v));
-}
-
-function bbText(item) {
-  if (!item) return "";
-  if (typeof item === "string") return item.trim();
-  return String(item.text || item.title || "").trim();
-}
-
-function bbKey(item, fallbackPrefix, idx) {
-  if (item && typeof item === "object" && item.key) return String(item.key).trim().slice(0, 60);
-  const text = bbText(item);
-  const colon = text.match(/^([a-zA-Z0-9_-]{2,40}):\s+/);
-  if (colon) return colon[1].toLowerCase();
-  const slug = text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
-  return (fallbackPrefix + "-" + (slug || idx)).slice(0, 60);
-}
-
-function normTokens(text) {
-  return new Set(
-    String(text || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9\u0400-\u04ff]+/g, " ")
-      .trim()
-      .split(/\s+/)
-      .filter((t) => t.length >= 3)
-  );
-}
-
-function overlap(a, b) {
-  const sa = normTokens(a);
-  const sb = normTokens(b);
-  if (!sa.size || !sb.size) return 0;
-  let n = 0;
-  for (const t of sa) if (sb.has(t)) n++;
-  return n / Math.min(sa.size, sb.size);
 }
 
 function pickTargetScope(mission, memoryScopes, projects) {
@@ -95,7 +57,17 @@ export function createMemoryRetro({ memoryScopes, projects = null } = {}) {
 
   function save() {
     if (!proposals) return;
-    if (proposals.length > MAX_HISTORY) proposals = proposals.slice(-MAX_HISTORY);
+    if (proposals.length > MAX_HISTORY) {
+      // Retain pending and recently rejected proposals so earlier owner decisions still dedupe.
+      let excess = proposals.length - MAX_HISTORY;
+      proposals = proposals.filter((p) => {
+        if (excess > 0 && p.status !== "pending" && !isRecentRejected(p)) {
+          excess--;
+          return false;
+        }
+        return true;
+      });
+    }
     writeJson(FILE, proposals);
   }
 
@@ -128,76 +100,43 @@ export function createMemoryRetro({ memoryScopes, projects = null } = {}) {
     const prUrl = missionPrUrl(mission);
     const projectId = (Array.isArray(mission.projectIds) && mission.projectIds[0]) || target.projectId || null;
 
-    const candidates = [];
+    // Only lessons explicitly selected by the supervisor are proposed, for every mission type
+    // (including read-only reviews). Coordination notes and mission summaries never become memory.
     const bb = mission.blackboard || {};
-
-    // 1. Contracts (highest value)
-    for (const [i, item] of (bb.contracts || []).slice(-6).entries()) {
-      const text = bbText(item);
-      if (text.length < 15) continue;
-      candidates.push({ entryType: "contract", key: bbKey(item, "contract", i + 1), text, reason: "Contract agreed during mission" });
-    }
-    // 2. Decisions
-    for (const [i, item] of (bb.decisions || []).slice(-6).entries()) {
-      const text = bbText(item);
-      if (text.length < 15) continue;
-      candidates.push({ entryType: "decision", key: bbKey(item, "decision", i + 1), text, reason: "Architectural or scope decision from mission" });
-    }
-    // 3. Findings / gotchas (filter out noisy server auto-notes)
-    for (const [i, item] of (bb.findings || []).slice(-8).entries()) {
-      const text = bbText(item);
-      if (text.length < 20) continue;
-      if (/^Worker .+ (finished|failed|skipped|cancelled)/i.test(text)) continue;
-      const isGotcha = /gotcha|bug|avoid|never|conflict|broke|caveat|pitfall|fix/i.test(text);
+    const lessons = Array.isArray(bb.lessons) ? bb.lessons : [];
+    const readOnly = isReadOnlyReviewMission(mission);
+    const candidates = [];
+    for (const item of lessons.slice(-10)) {
+      if (!item || typeof item !== "object" || typeof item.text !== "string") continue;
+      const text = item.text.trim();
+      if (memoryProblem(text, { key: item.key || "" })) continue;
+      const entryType = ["rule", "contract", "decision", "fact", "gotcha"].includes(item.type) ? item.type : "fact";
+      const why = typeof item.why === "string" ? item.why.trim() : "";
+      if (readOnly && !why) continue;
       candidates.push({
-        entryType: isGotcha ? "gotcha" : "fact",
-        key: bbKey(item, isGotcha ? "gotcha" : "finding", i + 1),
+        entryType,
+        key: memoryKey(text, item.key),
         text,
-        reason: isGotcha ? "Pitfall discovered during mission" : "Reusable finding from mission",
-      });
-    }
-    // 4. File lock conflict gotcha
-    if (Array.isArray(mission.fileLockConflicts) && mission.fileLockConflicts.length) {
-      const files = [...new Set(mission.fileLockConflicts.map((c) => c.file).filter(Boolean))].slice(0, 4);
-      if (files.length) {
-        candidates.push({
-          entryType: "gotcha",
-          key: "lock-hotspot",
-          text: "Parallel workers had file-lock contention on: " + files.join(", ") + ". Coordinate ownership before spawning parallel coders.",
-          reason: "File lock contention observed during mission",
-        });
-      }
-    }
-    // 5. Mission summary fallback if blackboard was sparse
-    if (!candidates.length && mission.summary && String(mission.summary).trim().length >= 20) {
-      candidates.push({
-        entryType: "decision",
-        key: "mission-" + String(mission.id).slice(-6),
-        text: String(mission.title || "Mission") + ": " + String(mission.summary).trim().slice(0, 400),
-        reason: "Mission completion summary",
+        reason: why || "Durable lesson selected for future missions",
       });
     }
 
     const created = [];
-    const seenKeys = new Set(existingForMission.map((p) => p.key.toLowerCase()));
+    const seenKeys = new Set(existingForMission.map((p) => String(p.key || "").toLowerCase()));
 
     for (const c of candidates) {
       if (existingForMission.length + created.length >= MAX_PROPOSALS_PER_MISSION) break;
       const keyLow = c.key.toLowerCase();
       if (seenKeys.has(keyLow)) continue;
+      if (findDuplicateMemory({ scope: target, text: c.text, key: c.key, history: existing })) continue;
 
       // Classify add vs update vs supersede against active entries in target scope
       let op = "add";
       let targetEntryId = null;
-      const sameKey = activeItems.find((it) => it.key.toLowerCase() === keyLow);
+      const sameKey = activeItems.find((it) => it.type !== "check" && String(it.key || "").toLowerCase() === keyLow);
       if (sameKey) {
-        const sim = overlap(sameKey.text, c.text);
-        if (sim >= 0.85) continue; // Already known identically
         op = c.entryType === "decision" || c.entryType === "contract" ? "supersede" : "update";
         targetEntryId = sameKey.id;
-      } else {
-        const nearDup = activeItems.find((it) => overlap(it.text, c.text) >= 0.8);
-        if (nearDup) continue; // Already covered
       }
 
       const proposal = {
@@ -210,7 +149,7 @@ export function createMemoryRetro({ memoryScopes, projects = null } = {}) {
         op,
         entryType: c.entryType,
         key: c.key,
-        text: c.text.slice(0, 1200),
+        text: c.text,
         targetEntryId,
         reason: c.reason,
         source: { missionId: mission.id, prUrl },
@@ -242,6 +181,11 @@ export function createMemoryRetro({ memoryScopes, projects = null } = {}) {
     const p = all.find((x) => x.id === id);
     if (!p) bad("retro proposal not found", 404);
     if (p.status !== "pending") bad("proposal is already " + p.status, 409);
+    const problem = memoryProblem(p.text, { key: p.key });
+    if (problem) bad("This proposal is not durable project memory (" + problem + "). Reject it, or add a rewritten entry manually.", 422);
+    const scope = memoryScopes.get(p.targetScopeId);
+    const duplicate = findDuplicateMemory({ scope, text: p.text, key: p.key, history: all, includePending: false });
+    if (duplicate) bad("This proposal duplicates " + duplicate.kind + " memory. Reject the duplicate.", 409);
 
     let appliedItem = null;
     const author = { kind: "retro", name: "Mission Retro" };

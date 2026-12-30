@@ -6,6 +6,7 @@ import { readJson, writeJson } from "./data-dir.js";
 import { appendMemoryEvent, readMemoryEvents } from "./memory-events.js";
 import { createMemorySearchIndex } from "./memory-search.js";
 import { DEFAULT_CHECKS, uniqueCheckId } from "./memory-checks.js";
+import { memoryProblem, memoryKey, findDuplicateMemory } from "./memory-quality.js";
 
 const FILE = "memory-scopes.json";
 export const SCOPE_TYPES = new Set(["global", "project", "domain", "handbook"]);
@@ -231,7 +232,7 @@ function defaultScopes() {
       seeded: true,
       items: [
         seedItem("architecture", "ESM server lives under server/. React UI lives under web/src/. Routes mount from server/routes/index.js.", "fact", ["architecture"]),
-        seedItem("persistence", "JSON state is stored in SWARM_DATA_DIR through readJson and writeJson in server/store/data-dir.js.", "fact", ["storage"]),
+        seedItem("persistence", "Swarm state is stored in SQLite at SWARM_DATA_DIR/swarm.sqlite. readJson and writeJson in server/store/data-dir.js persist through server/store/db.js; see server/store/SQLITE.md for backup and rollback.", "fact", ["storage"]),
         seedItem("contracts", "Mission and playbook routes return the resource on success and { error } with e.status on failure.", "contract", ["api"]),
         seedItem("gotcha", "The demo adapter simulates runs. Paperclip and the local CLI dispatch real tasks.", "gotcha", ["adapters"]),
       ],
@@ -544,10 +545,25 @@ export function createMemoryScopes() {
 
   // Dedupe-aware write: same key or near-identical text updates existing active entry instead of duplicating.
   // Never silently evicts over MEMORY_SOFT_LIMIT.
+  // Storage-level safety net for writes originating from missions. Owner edits remain unrestricted.
+  function checkMissionWrite(s, payload) {
+    const author = payload.author;
+    const kind = typeof author === "string" ? author.toLowerCase() : String(author?.kind || "").toLowerCase();
+    const promoted = author && typeof author === "object" && author.name === "Promoted from mission" && payload.source?.missionId;
+    if (kind !== "agent" && kind !== "retro" && !promoted) return null;
+    const text = String(payload.text || "").trim();
+    const problem = memoryProblem(text, { key: payload.key || "" });
+    if (problem) bad("Memory from a mission must be a durable, self-contained lesson (" + problem + ")", 422);
+    const key = payload.key ? String(payload.key) : "";
+    return findDuplicateMemory({ scope: s, text, key, includePending: kind !== "retro" });
+  }
+
   function appendItem(scopeId, payload = {}) {
     const s = find(scopeId);
     const text = String(payload.text || "").trim().slice(0, 4000);
     if (!text) bad("text is required");
+    const missionDup = checkMissionWrite(s, payload);
+    if (missionDup) bad("Memory already exists or was previously declined (" + missionDup.kind + ")", 409);
     const key = String(payload.key || "note").trim().slice(0, 80) || "note";
     const keyLow = key.toLowerCase();
     const ctx = { scopeType: s.scopeType, projectId: payload.projectId || s.projectId || null, seeded: false };
@@ -665,6 +681,8 @@ export function createMemoryScopes() {
     if (!old) bad("entry to supersede not found", 404);
     const text = String(payload.text || "").trim().slice(0, 4000);
     if (!text) bad("replacement text is required");
+    const missionDup = checkMissionWrite(s, payload);
+    if (missionDup) bad("Memory already exists or was previously declined (" + missionDup.kind + ")", 409);
     const ctx = { scopeType: s.scopeType, projectId: payload.projectId || old.projectId || s.projectId || null, seeded: false };
     const replacement = cleanItem({
       id: uid("mi"),
@@ -847,9 +865,17 @@ export function createMemoryScopes() {
       category = found.category || category;
     }
     if (!text) bad("blackboard entry text is required");
-    const typeMap = { decisions: "decision", contracts: "contract", findings: "fact" };
+    const typeMap = { decisions: "decision", contracts: "contract", findings: "fact", lessons: "fact" };
+    const key = memoryKey(text, body.key || category);
+    const problem = memoryProblem(text, { key: body.key || "" });
+    if (problem) bad("Only durable, self-contained lessons can be promoted to memory (" + problem + ")", 422);
+    if ((target.items || []).some((it) => (it.status || "active") === "active" && it.key.toLowerCase() === key.toLowerCase())) {
+      const dup = findDuplicateMemory({ scope: target, text, key });
+      if (dup) bad("Memory already exists or was previously declined (" + dup.kind + ")", 409);
+      bad("The key " + key + " is already used. Promote with a different key or edit the existing entry.", 409);
+    }
     const itemWritten = appendItem(targetScopeId, {
-      key: body.key || category || "promoted",
+      key,
       type: body.type || typeMap[category] || "fact",
       text,
       author: { kind: "user", name: "Promoted from mission" },
