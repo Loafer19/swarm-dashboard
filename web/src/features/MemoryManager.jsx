@@ -430,7 +430,7 @@ export default function MemoryManager({
       )}
 
       {/* Main grid: Entries (left 8 cols) + Role Handbooks & Scopes (right 4 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="mem-main-grid grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <section className="lg:col-span-8 glass p-4 space-y-3">
           {/* Header + Actions */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -629,7 +629,7 @@ export default function MemoryManager({
         </section>
 
         {/* Right column: Role Handbooks + Active Scopes */}
-        <div className="lg:col-span-4 space-y-4">
+        <div className="mem-side lg:col-span-4 space-y-4">
           <section className="glass p-4 space-y-3" data-memory-handbooks="1">
             <div className="flex items-center justify-between gap-2">
               <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent flex items-center gap-1.5">
@@ -640,7 +640,7 @@ export default function MemoryManager({
             <p className="text-[11px] text-white/50 leading-relaxed">
               Dynamic workers receive project memory plus their role handbook automatically under Strategy B/A.
             </p>
-            <div className="space-y-2">
+            <div className="space-y-2 mem-side-list">
               {handbooks.map((hb) => {
                 const steps = (hb.items || []).filter((it) => (it.status || "active") === "active" && it.type !== "check");
                 return (
@@ -678,7 +678,7 @@ export default function MemoryManager({
           {/* Active Scopes overview */}
           <section className="glass p-4 space-y-2.5">
             <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Active Scopes ({visibleScopes.length})</div>
-            <div className="space-y-2">
+            <div className="space-y-2 mem-side-list">
               {visibleScopes.filter((s) => s.scopeType !== "handbook").map((s) => (
                 <div key={s.id} className="mem-entry-card p-2.5 rounded flex items-start justify-between gap-2">
                   <div className="min-w-0 space-y-0.5">

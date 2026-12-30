@@ -4668,10 +4668,8 @@ button.kpi-tile:hover {
 }
 [data-theme="anime"] .topo-studio { --tm-role-architect: #d6246e; --tm-scope-mission: #d6246e; --tm-role-lead: #1e1629; --tm-role-worker: #56466b; }
 
-.tm-stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
-.tm-stage.side { grid-template-columns: auto minmax(0, 1fr); }
-.tm-stage.panel { grid-template-columns: minmax(0, 1fr); }
-.tm-stage.side.panel { grid-template-columns: auto minmax(0, 1fr) 300px; }
+.tm-stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: stretch; min-width: 0; }
+.tm-stage.side { grid-template-columns: minmax(0, var(--tm-chart-cols, 1fr)) minmax(0, var(--tm-matrix-cols, 1fr)); }
 .tm-chart-pane, .tm-matrix-pane { min-width: 0; }
 .tm-pane-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-height: 30px; }
 .tm-pane-bar .spacer, .tm-insp-actions .spacer { flex: 1; }
@@ -4687,7 +4685,7 @@ button.kpi-tile:hover {
 }
 
 .tm-canvas {
-  position: relative; border-radius: var(--radius-md, 8px); max-width: 100%;
+  position: relative; border-radius: var(--radius-md, 8px); max-width: none; flex-shrink: 0;
   background-color: color-mix(in srgb, var(--surface-1) 80%, transparent);
   background-image: linear-gradient(var(--tm-grid) 1px, transparent 1px), linear-gradient(90deg, var(--tm-grid) 1px, transparent 1px);
   background-size: 22px 22px;
@@ -4732,7 +4730,7 @@ button.kpi-tile:hover {
 
 .tm-matrix-pane { background: var(--surface-1); border-radius: var(--radius-md, 8px); padding: 8px 8px 6px; }
 .tm-matrix-scroll { overflow-x: auto; }
-table.tm-matrix { border-collapse: separate; border-spacing: 0; width: 100%; }
+table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 .tm-matrix th, .tm-matrix td { padding: 0; text-align: center; font-weight: 500; }
 .tm-matrix thead th { vertical-align: bottom; padding: 4px 4px 8px; }
 .tm-colhead { display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; color: var(--sc); min-width: 84px; width: 100%; border: 0; background: transparent; padding: 4px 2px; border-radius: 6px; }
@@ -4791,7 +4789,73 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: 100%; }
 .tm-mchip b { font-weight: 600; font-size: 11.5px; color: var(--text); overflow-wrap: anywhere; }
 .tm-mcard.sel { border-color: var(--accent); }
 
-.tm-inspector { min-height: 0; max-height: none; }
+.tm-chart-pane { display: flex; flex-direction: column; overflow-x: auto; }
+.tm-chart-pane > .tm-pane-bar { position: sticky; left: 0; }
+.tm-chart-pane > .tm-canvas { flex: 1 0 auto; }
+.tm-canvas { --tm-offset: max(0px, calc((100% - var(--tm-content-w, 0px)) / 2)); }
+
+.tm-matrix .tm-corner { min-width: 240px; padding-right: 16px; }
+.tm-matrix thead th[data-col] { min-width: 104px; padding-left: 8px; padding-right: 8px; }
+.tm-matrix .tm-rowhead:has(.tm-book) { padding-right: 8px; }
+
+.tm-inspector { grid-column: 1 / -1; min-height: 0; max-height: none; container-type: inline-size; }
+.tm-inspector .topo-inspector-tabs { flex-wrap: nowrap; align-items: center; }
+.tm-inspector .topo-inspector-tabs button[role="tab"] { flex: 0 0 auto; padding: 0 14px; height: 32px; white-space: nowrap; }
+.tm-inspector [data-action="close-inspector"] { flex: 0 0 32px; width: 32px; height: 32px; margin-left: auto; align-items: center; justify-content: center; font-size: 18px; }
+.tm-inspector .topo-inspector-body { padding: 12px; gap: 12px; overflow: visible; }
+.tm-inspector-meta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
+.tm-inspector .topo-link-card { padding: 12px; gap: 12px; }
+.tm-inspector .topo-link-card[data-selected-node] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); align-items: end; }
+.tm-inspector [data-selected-node] > * { grid-column: 1 / -1; min-width: 0; }
+.tm-inspector [data-selected-node] > .pb-field { grid-column: auto; }
+.tm-inspector-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
+.tm-inspector-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tm-inspector-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 6px 12px; }
+.tm-inspector .topo-link-row { min-width: 0; min-height: 32px; padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.tm-inspector .topo-link-card:not([data-selected-node]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.tm-inspector .topo-link-card:not([data-selected-node]) > .tm-insp-actions { grid-column: 1 / -1; }
+
+.tm-inspector .mchk-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 8px; align-items: stretch; }
+.tm-inspector .mchk-item { grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-rows: 1fr auto; gap: 6px 8px; padding: 10px 12px; min-width: 0; }
+.tm-inspector .mchk-body { display: contents; }
+.tm-inspector .mchk-id { grid-column: 1; grid-row: 1; align-self: start; }
+.tm-inspector .mchk-body > :first-child { grid-column: 2 / 4; grid-row: 1; overflow-wrap: anywhere; }
+.tm-inspector .mchk-body > :last-child { grid-column: 1 / 3; grid-row: 2; margin: 0; align-self: center; min-width: 0; }
+.tm-inspector .mchk-actions { grid-column: 3; grid-row: 2; align-self: center; justify-self: end; }
+.tm-inspector .mchk-scope { white-space: nowrap; max-width: 100%; }
+.tm-inspector .mchk-scope svg { flex-shrink: 0; }
+.tm-inspector [data-memory-entries="list"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; align-items: stretch; }
+.tm-inspector [data-memory-entries="list"] > * { margin: 0; min-width: 0; }
+
+@container (min-width: 1200px) {
+  .tm-inspector .topo-link-card[data-selected-node] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container (min-width: 620px) and (max-width: 1199px) {
+  .tm-inspector .topo-link-card[data-selected-node] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+}
+@container (max-width: 1119px) {
+  .tm-inspector .mem-main-grid { grid-template-columns: minmax(0, 1fr); }
+  .tm-inspector .mem-main-grid > * { grid-column: 1 / -1; }
+}
+@container (min-width: 620px) and (max-width: 1119px) {
+  .tm-inspector .mem-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .tm-inspector .mem-side > * { margin: 0; min-width: 0; }
+}
+@container (max-width: 619px) {
+  .tm-inspector-meta, .tm-inspector-groups { grid-template-columns: minmax(0, 1fr); }
+  .tm-inspector .mchk-scope { white-space: normal; overflow-wrap: anywhere; }
+}
+
+@media (max-width: 720px) {
+  .tm-chart-pane { display: none; }
+  .tm-stage:has(.tm-inspector) .tm-mlist { padding-bottom: 0; }
+  .tm-stage:has(.tm-inspector) .tm-inspector { margin-bottom: 64px; }
+  .tm-inspector .topo-inspector-tabs { padding: 6px; }
+  .tm-inspector .topo-inspector-tabs button[role="tab"] { flex: 0 1 auto; padding: 0 9px; }
+  .tm-inspector .topo-inspector-body { padding: 10px; }
+  .tm-inspector .topo-link-card, .tm-inspector .topo-link-card[data-selected-node] { gap: 8px; }
+  .tm-inspector .topo-link-card:not([data-selected-node]) { grid-template-columns: minmax(0, 1fr); }
+}
 .tm-insp-actions { display: flex; align-items: center; gap: 8px; }
 .tm-make-head, .tm-head-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; border-radius: 6px; padding: 4px 8px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; }
 .tm-head-state { border-color: var(--accent); color: var(--accent); cursor: default; }
@@ -4806,7 +4870,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: 100%; }
 .tm-hbclose { position: absolute; top: 6px; right: 8px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 16px; }
 
 @media (max-width: 720px) {
-  .tm-stage, .tm-stage.side, .tm-stage.panel, .tm-stage.side.panel { grid-template-columns: minmax(0, 1fr); }
+  .tm-stage, .tm-stage.side { grid-template-columns: minmax(0, 1fr); }
   .tm-chart-pane { display: none; }
   .tm-matrix-pane { background: transparent; padding: 0; }
   .tm-matrix-scroll { display: none; }

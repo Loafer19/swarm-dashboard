@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Copy, Crown, Plus, Rocket, Save, Trash2 } from "lucide-react";
 import { Button, ConfirmDeleteButton, Input, Select } from "../ui/index.js";
 import { pushToast } from "../toast.js";
@@ -10,7 +10,7 @@ import {
 } from "../api.js";
 import {
   AccessLegend, AccessMatrix, AddButton, HandbookPopover, LinkLegend, MobileAgents, RoleIcon, ScopeIcon,
-  TopologyChart, useSideLayout,
+  TopologyChart, useTopologyLayout,
 } from "./TopologyMatrix.jsx";
 import {
   accessOf, agentsOf, effectiveHeadId, guessHeadNode, memoryLink, SCOPE_LABEL, SCOPE_TYPES,
@@ -25,6 +25,39 @@ const snapOf = (t) => JSON.stringify({
   edges: t?.edges || [],
 });
 
+function revealInspector(panel) {
+  let top = 0, bottom = window.innerHeight;
+  let scroller = null;
+  for (let el = panel.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+      scroller = el;
+      const r = el.getBoundingClientRect();
+      top = Math.max(top, r.top + el.clientTop);
+      bottom = Math.min(bottom, r.top + el.clientTop + el.clientHeight);
+      break;
+    }
+  }
+  const nav = document.querySelector(".mobile-bottom-nav");
+  if (nav) {
+    const r = nav.getBoundingClientRect();
+    if (r.height > 0 && r.top > top && r.top < bottom) bottom = r.top;
+  }
+  const r = panel.getBoundingClientRect();
+  const visiblePart = Math.min(r.height, 140);
+  if (r.top >= top - 1 && r.top + visiblePart <= bottom + 1) return;
+  // The user may be viewing the lower part of an already open panel.
+  if (r.top < top && Math.min(r.bottom, bottom) - top >= visiblePart) return;
+  let delta;
+  if (r.top < top) delta = r.top - top - 8;
+  else {
+    const target = Math.min(r.height, Math.max(180, (bottom - top) * 0.6));
+    delta = r.top + target - bottom + 8;
+    delta = Math.min(delta, r.top - top - 8);
+  }
+  if (Math.abs(delta) < 1) return;
+  (scroller || window).scrollBy({ top: delta, behavior: "instant" });
+}
+
 function MemoryScopesTab({ scopes, setScopes }) {
   const reload = async () => {
     try {
@@ -33,7 +66,7 @@ function MemoryScopesTab({ scopes, setScopes }) {
     } catch {}
   };
   return (
-    <div className="p-2 overflow-y-auto scroll-thin flex-1">
+    <div className="p-3 flex-1 min-w-0">
       <MemoryManager scopes={scopes} onRefresh={reload} showScopeCrud />
     </div>
   );
@@ -53,6 +86,8 @@ export default function TopologyStudio({ onLaunchMission }) {
   const [manual, setManual] = useState({});
   const [handbookPop, setHandbookPop] = useState(null);
   const stageRef = useRef(null);
+  const inspectorRef = useRef(null);
+  const [reveal, setReveal] = useState(0);
   const draftRef = useRef(null);
   draftRef.current = draft;
 
@@ -221,6 +256,7 @@ export default function TopologyStudio({ onLaunchMission }) {
     setDraft((d) => ({ ...d, nodes: [...d.nodes, node] }));
     setSelected({ type: "node", id });
     setInspectorTab("node");
+    setReveal((n) => n + 1);
   };
 
   const cycleCell = (agentId, memoryId, access) => setMemoryAccess(agentId, memoryId, access || "off");
@@ -256,14 +292,20 @@ export default function TopologyStudio({ onLaunchMission }) {
   };
 
   const panelOpen = Boolean(selected);
-  const side = useSideLayout(stageRef, [draft, selected, panelOpen]);
   const headId = draft ? effectiveHeadId(draft) : null;
 
   const selectFromView = (id, type = "node") => {
     if (!id) { setSelected(null); return; }
     setSelected({ type, id });
     setInspectorTab("node");
+    setReveal((n) => n + 1);
   };
+
+  useLayoutEffect(() => {
+    if (reveal && inspectorRef.current) revealInspector(inspectorRef.current);
+  }, [reveal]);
+
+  const layout = useTopologyLayout(stageRef, draft);
 
   const moveNode = (id, pos, done) => {
     if (done || !pos) return;
@@ -303,8 +345,9 @@ export default function TopologyStudio({ onLaunchMission }) {
 
       <div
         ref={stageRef}
-        className={"tm-stage" + (side ? " side" : "") + (panelOpen ? " panel" : "")}
-        data-layout={side ? "side" : "stack"}
+        className={"tm-stage" + (layout.side ? " side" : "")}
+        data-layout={layout.side ? "side" : "stack"}
+        style={{ "--tm-chart-cols": layout.chart + "fr", "--tm-matrix-cols": layout.matrix + "fr" }}
       >
         <section className="tm-chart-pane">
           <div className="tm-pane-bar">
@@ -331,7 +374,7 @@ export default function TopologyStudio({ onLaunchMission }) {
           <div className="tm-pane-bar">
             <span className="tm-mobile-add"><AddButton kind="agent" onClick={() => addNode("agent")} disabled={!draft} /></span>
             <AddButton kind="memory" onClick={() => addNode("memory")} disabled={!draft} />
-            <button type="button" className={"tm-scopes-btn" + (selected?.type === "scopes" ? " on" : "")} onClick={() => { setSelected({ type: "scopes", id: "scopes" }); setInspectorTab("scopes"); }} aria-label="Memory scopes" title="Memory scopes" data-action="memory-scopes">
+            <button type="button" className={"tm-scopes-btn" + (selected?.type === "scopes" ? " on" : "")} onClick={() => { setSelected({ type: "scopes", id: "scopes" }); setInspectorTab("scopes"); setReveal((n) => n + 1); }} aria-label="Memory scopes" title="Memory scopes" data-action="memory-scopes">
               <ScopeIcon scopeType="domain" size={14} />
             </button>
             <span className="spacer" />
@@ -363,7 +406,7 @@ export default function TopologyStudio({ onLaunchMission }) {
           )}
         </section>
 
-        {panelOpen && <aside className="topo-inspector tm-inspector" data-inspector="1">
+        {panelOpen && <aside ref={inspectorRef} className="topo-inspector tm-inspector" data-inspector="1" aria-label="Topology settings">
           <div className="topo-inspector-tabs" role="tablist" aria-label="Inspector">
             <button type="button" role="tab" aria-selected={inspectorTab === "node"} className={inspectorTab === "node" ? "on" : ""} onClick={() => setInspectorTab("node")} data-inspector-tab="node">Node & Links</button>
             <button type="button" role="tab" aria-selected={inspectorTab === "scopes"} className={inspectorTab === "scopes" ? "on" : ""} onClick={() => setInspectorTab("scopes")} data-inspector-tab="scopes">Memory Scopes</button>
@@ -375,21 +418,22 @@ export default function TopologyStudio({ onLaunchMission }) {
             <div className="mono text-[11px] text-white/45 p-3">Loading topologies…</div>
           ) : (
             <div className="topo-inspector-body scroll-thin">
-              <label className="pb-field">
-                <span>Topology name</span>
-                <Input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} aria-label="Topology name" />
-              </label>
-              <label className="pb-field">
-                <span>Description</span>
-                <Input value={draft.description || ""} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} aria-label="Topology description" />
-              </label>
+              <div className="tm-inspector-meta">
+                <label className="pb-field">
+                  <span>Topology name</span>
+                  <Input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} aria-label="Topology name" />
+                </label>
+                <label className="pb-field">
+                  <span>Description</span>
+                  <Input value={draft.description || ""} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} aria-label="Topology description" />
+                </label>
+              </div>
               {!selectedNode && !selectedEdge && (
                 <p className="mono text-[11px] text-white/45">Select a node to edit its role and links, or click a matrix cell or mobile chip to cycle access. Off removes the memory edge.</p>
               )}
               {selectedEdge && (
                 <div className="topo-link-card">
-                  <div className="tm-insp-actions"><span className="spacer" /><button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button></div>
-                  <div className="mono text-[10px] tracking-[0.14em] text-white/45">EDGE · {selectedEdge.kind.toUpperCase()}</div>
+                  <div className="tm-insp-actions"><span className="mono text-[10px] tracking-[0.14em] text-white/45">EDGE · {selectedEdge.kind.toUpperCase()}</span><span className="spacer" /><button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button></div>
                   <div className="text-[12px]">{selectedEdge.from} → {selectedEdge.to}</div>
                   {selectedEdge.kind === "memory" && (
                     <div className="topo-seg" role="group" aria-label="Edge access">
@@ -404,6 +448,7 @@ export default function TopologyStudio({ onLaunchMission }) {
               {selectedNode && (
                 <div className="topo-link-card" data-selected-node={selectedNode.id}>
                   <div className="tm-insp-actions">
+                    <div className="mono text-[10px] tracking-[0.14em] text-white/45">{selectedNode.kind === "agent" ? "AGENT" : "MEMORY"}</div>
                     {selectedNode.kind === "agent" && (headId === selectedNode.id ? (
                       <span className="tm-head-state" data-head-state="1"><Crown size={13} aria-hidden="true" /> Head</span>
                     ) : (
@@ -414,7 +459,6 @@ export default function TopologyStudio({ onLaunchMission }) {
                     <span className="spacer" />
                     <button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button>
                   </div>
-                  <div className="mono text-[10px] tracking-[0.14em] text-white/45">{selectedNode.kind === "agent" ? "AGENT" : "MEMORY"}</div>
                   <label className="pb-field">
                     <span>Label</span>
                     <Input value={selectedNode.label} onChange={(e) => patchNode(selectedNode.id, { label: e.target.value })} aria-label="Node label" />
@@ -475,35 +519,45 @@ export default function TopologyStudio({ onLaunchMission }) {
                         <span>Model override (optional)</span>
                         <Input value={selectedNode.model || ""} onChange={(e) => patchNode(selectedNode.id, { model: e.target.value || undefined })} placeholder="e.g. grok-4, claude-sonnet-4" aria-label="Model override" />
                       </label>
-                      <div className="mono text-[10px] tracking-[0.14em] text-white/45 mt-2">MEMORY ACCESS</div>
-                      {(draft.nodes || []).filter((n) => n.kind === "memory").map((mem) => {
-                        const link = memoryLink(draft.edges, selectedNode.id, mem.id);
-                        const access = link ? (link.access === "RW" ? "RW" : "R") : "off";
-                        return (
-                          <div key={mem.id} className="topo-link-row">
-                            <span className="truncate">{mem.label}</span>
-                            <div className="topo-seg" role="group" aria-label={"Access to " + mem.label}>
-                              {[["off", "Off"], ["R", "R"], ["RW", "RW"]].map(([value, label]) => (
-                                <button key={value} type="button" className={access === value ? "on" : ""} onClick={() => setMemoryAccess(selectedNode.id, mem.id, value)}>{label}</button>
-                              ))}
-                            </div>
+                      <div className="tm-inspector-groups">
+                        <div className="tm-inspector-group">
+                          <div className="mono text-[10px] tracking-[0.14em] text-white/45">MEMORY ACCESS</div>
+                          <div className="tm-inspector-links">
+                            {(draft.nodes || []).filter((n) => n.kind === "memory").map((mem) => {
+                              const link = memoryLink(draft.edges, selectedNode.id, mem.id);
+                              const access = link ? (link.access === "RW" ? "RW" : "R") : "off";
+                              return (
+                                <div key={mem.id} className="topo-link-row">
+                                  <span className="truncate">{mem.label}</span>
+                                  <div className="topo-seg" role="group" aria-label={"Access to " + mem.label}>
+                                    {[["off", "Off"], ["R", "R"], ["RW", "RW"]].map(([value, label]) => (
+                                      <button key={value} type="button" className={access === value ? "on" : ""} onClick={() => setMemoryAccess(selectedNode.id, mem.id, value)}>{label}</button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                      <div className="mono text-[10px] tracking-[0.14em] text-white/45 mt-2">AGENT LINKS</div>
-                      {(draft.nodes || []).filter((n) => n.kind === "agent" && n.id !== selectedNode.id).map((other) => {
-                        const control = draft.edges.some((e) => e.kind === "control" && e.from === selectedNode.id && e.to === other.id);
-                        const peer = draft.edges.some((e) => e.kind === "peer" && ((e.from === selectedNode.id && e.to === other.id) || (e.from === other.id && e.to === selectedNode.id)));
-                        return (
-                          <div key={other.id} className="topo-link-row">
-                            <span className="truncate">{other.label}</span>
-                            <div className="topo-seg">
-                              <button type="button" className={control ? "on" : ""} onClick={() => toggleControl(selectedNode.id, other.id)}>Control</button>
-                              <button type="button" className={peer ? "on" : ""} onClick={() => togglePeer(selectedNode.id, other.id)}>Peer</button>
-                            </div>
+                        </div>
+                        <div className="tm-inspector-group">
+                          <div className="mono text-[10px] tracking-[0.14em] text-white/45">AGENT LINKS</div>
+                          <div className="tm-inspector-links">
+                            {(draft.nodes || []).filter((n) => n.kind === "agent" && n.id !== selectedNode.id).map((other) => {
+                              const control = draft.edges.some((e) => e.kind === "control" && e.from === selectedNode.id && e.to === other.id);
+                              const peer = draft.edges.some((e) => e.kind === "peer" && ((e.from === selectedNode.id && e.to === other.id) || (e.from === other.id && e.to === selectedNode.id)));
+                              return (
+                                <div key={other.id} className="topo-link-row">
+                                  <span className="truncate">{other.label}</span>
+                                  <div className="topo-seg">
+                                    <button type="button" className={control ? "on" : ""} onClick={() => toggleControl(selectedNode.id, other.id)}>Control</button>
+                                    <button type="button" className={peer ? "on" : ""} onClick={() => togglePeer(selectedNode.id, other.id)}>Peer</button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
+                        </div>
+                      </div>
                     </>
                   ) : (
                     <>

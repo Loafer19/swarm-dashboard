@@ -221,11 +221,11 @@ export function TopologyChart({ draft, selectedId, hover, onHover, onSelect, onM
     <div
       ref={canvasRef}
       className="tm-canvas"
-      style={{ width: layout.w, height: Math.max(layout.h, peerDip) }}
+      style={{ width: layout.w, minWidth: "100%", height: Math.max(layout.h, peerDip), "--tm-content-w": layout.w + "px" }}
       data-topology-canvas="1"
       onPointerDown={() => onSelect(null)}
     >
-      <svg className="tm-links" width={layout.w} height={Math.max(layout.h, peerDip)} viewBox={"0 0 " + layout.w + " " + Math.max(layout.h, peerDip)} aria-hidden="true">
+      <svg className="tm-links" style={{ left: "var(--tm-offset)", right: "auto" }} width={layout.w} height={Math.max(layout.h, peerDip)} viewBox={"0 0 " + layout.w + " " + Math.max(layout.h, peerDip)} aria-hidden="true">
         <defs>
           <marker id="tm-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" className="tm-arrow" /></marker>
           <marker id="tm-arrow-peer" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" className="tm-arrow-peer" /></marker>
@@ -251,7 +251,7 @@ export function TopologyChart({ draft, selectedId, hover, onHover, onSelect, onM
           <div
             key={a.id}
             className={cls.join(" ")}
-            style={{ left: p.x, top: p.y, width: NW, minHeight: NH, "--role": "var(--tm-role-" + roleKind(a.role) + ")", ...(stripe ? { "--stripe": stripe.color } : {}) }}
+            style={{ left: "calc(" + p.x + "px + var(--tm-offset))", top: p.y, width: NW, minHeight: NH, "--role": "var(--tm-role-" + roleKind(a.role) + ")", ...(stripe ? { "--stripe": stripe.color } : {}) }}
             data-node={a.id}
             data-kind="agent"
             data-agent={a.id}
@@ -480,27 +480,36 @@ export function LinkLegend() {
   );
 }
 
-export function useSideLayout(stageRef, deps) {
-  const [side, setSide] = useState(true);
+export function useTopologyLayout(stageRef, draft) {
+  const [layout, setLayout] = useState({ side: true, chart: 1, matrix: 1 });
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     const decide = () => {
       const chart = stage.querySelector(".tm-canvas");
       const matrix = stage.querySelector(".tm-matrix");
-      const chartW = chart ? chart.offsetWidth : 0;
-      const cols = matrix ? matrix.querySelectorAll("thead th").length - 1 : 0;
-      const matrixW = matrix ? Math.max(matrix.scrollWidth, 200 + Math.max(0, cols) * 104) : 0;
-      const panel = stage.classList.contains("panel") ? 312 : 0;
-      setSide(chartW + 16 + matrixW + panel <= stage.clientWidth + 4);
+      const chartW = chart ? parseFloat(chart.style.width) || chart.scrollWidth : 0;
+      const matrixW = matrix ? matrix.scrollWidth + 16 : 0;
+      const available = Math.max(1, stage.clientWidth - 14);
+      const fits = chartW + matrixW <= available + 4;
+      let c = Math.max(chartW, 440);
+      let m = Math.max(matrixW, 440);
+      if (fits && chartW && matrixW) {
+        // Give each pane its natural width and share the remaining space.
+        const extra = available - chartW - matrixW;
+        c = chartW + extra * 0.55;
+        m = matrixW + extra * 0.45;
+        if (m < 360) { c -= 360 - m; m = 360; }
+      }
+      const next = { side: fits || !chartW || !matrixW, chart: Math.round(c), matrix: Math.round(m) };
+      setLayout((prev) => prev.side === next.side && prev.chart === next.chart && prev.matrix === next.matrix ? prev : next);
     };
     decide();
     const ro = new ResizeObserver(decide);
     ro.observe(stage);
     return () => ro.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return side;
+  }, [stageRef, draft]);
+  return layout;
 }
 
 export function HandbookPopover({ pop, onClose }) {
