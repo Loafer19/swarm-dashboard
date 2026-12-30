@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Snapshot caching must preserve every live change and serialize only what changed.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -11,6 +11,57 @@ import { WebSocket } from "ws";
 import { createMemory } from "../../server/store/memory.js";
 import { recordSnapshot, serializedSnapshot } from "../../server/store/snapshot-json.js";
 import { slimState } from "../../server/store/slim-state.js";
+
+if (process.argv[2] === "recovery") {
+  const { createRuntime } = await import("../../server/store/runtime.js");
+  const { initRegistry } = await import("../../server/adapters/registry.js");
+  const { stateMessage } = await import("../../server/store/snapshot-json.js");
+  const mem = createMemory();
+  let failed = false;
+  let tick = 0;
+  const adapter = {
+    id: "local", label: "Local", isAvailable: () => true, getCapabilities: () => ({}),
+    getSnapshot() {
+      if (failed) throw new Error("adapter offline");
+      return { generatedAt: String(++tick), source: "local", mode: "idle", issues: [], runs: [], agents: [] };
+    },
+    getRunLog: async () => [],
+  };
+  initRegistry({ memory: mem, demoStore: {} }).local = adapter;
+  const sent = [];
+  mem.sendAll = (m) => { if (m.type === "state") sent.push(JSON.parse(stateMessage(mem, m, m.state)).state); };
+  const runtime = createRuntime(mem, {});
+
+  await runtime.refresh();
+  assert.equal(sent.length, 1);
+  const initial = sent[0];
+  await runtime.refresh();
+  assert.equal(sent.length, 1, "unchanged snapshot is not broadcast");
+
+  for (const silent of [false, true]) {
+    sent.length = 0;
+    failed = true;
+    await runtime.refresh();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].error, "adapter offline");
+    assert.equal(serializedSnapshot(mem, mem.state, true).etag, null);
+    failed = false;
+    if (silent) {
+      await runtime.refresh(false);
+      assert.equal(sent.length, 1, "silent refresh does not broadcast");
+    }
+    await runtime.refresh();
+    assert.equal(sent.length, 2, "recovery to the pre-error snapshot is broadcast");
+    assert.equal(sent[1].error, undefined);
+    assert.equal(sent[1].dbError, undefined);
+    assert.equal(mem.lastError, null);
+    assert.deepEqual({ ...sent[1], generatedAt: null }, { ...initial, generatedAt: null });
+    await runtime.refresh();
+    assert.equal(sent.length, 2, "deduplication resumes after recovery");
+  }
+  console.log("snapshot recovery smoke ok");
+  process.exit(0);
+}
 
 {
   const mem = createMemory();
@@ -64,6 +115,24 @@ import { slimState } from "../../server/store/slim-state.js";
   const error = { mode: "error", error: "offline" };
   assert.deepEqual(JSON.parse(serializedSnapshot(mem, error, true).json), { ...error, slim: true });
   assert.equal(serializedSnapshot(mem, error, true).etag, null);
+}
+
+
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-recovery-"));
+  try {
+    const env = {
+      ...process.env, SWARM_DATA_DIR: dir, SWARM_ADAPTER: "local", SWARM_FORCE_DEMO: "0",
+      TELEGRAM_BOT_TOKEN: "", SWARM_ALERTS_ENABLED: "0",
+    };
+    delete env.DATABASE_URL;
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "recovery"], { env, encoding: "utf8", timeout: 30000 });
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) process.stderr.write(r.stderr);
+    assert.equal(r.status, 0, "snapshot recovery smoke failed" + (r.error ? ": " + r.error.message : ""));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");

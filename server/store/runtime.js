@@ -160,9 +160,10 @@ export function createRuntime(memory, demoStore) {
       const s = applyAdapter(applyCheckSuggestions(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState())))));
       memory.lastError = null;
       const recovered = recoveredAfterError;
-      recoveredAfterError = false;
       const changed = recordSnapshot(memory, s);
       memory.state = s;
+      // A silent refresh must not consume the notification owed to live clients.
+      if (broadcast) recoveredAfterError = false;
       if (broadcast && (changed || recovered)) memory.sendAll({ type: "state", state: memory.state });
       if (broadcast) await pushLogs();
       if (broadcast && changed && memory.telegram) memory.telegram.onState(memory.state).catch(() => {});

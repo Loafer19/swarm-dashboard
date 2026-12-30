@@ -550,18 +550,16 @@ export default function App() {
       if (!closed && !gotState) api("/api/state?slim=1").then((s) => { if (!closed && !gotState) setState(s); }).catch(() => {});
     }, 1500);
     void initial;
-    let cachedPoll = null;
     let polling = false;
     const poll = setInterval(() => {
       if (closed || polling || wsRef.current?.readyState === 1) return;
       polling = true;
-      const etag = cachedPoll && stateRef.current === cachedPoll.data ? cachedPoll.etag : null;
+      const etag = stateRef.current ? pollEtag.get(stateRef.current) || null : null;
       const headers = { "content-type": "application/json" };
       if (etag) headers["X-Swarm-State"] = etag;
       api("/api/state?slim=1", { headers, cache: "no-store" }).then((next) => {
         if (closed) return;
         if (next?.notModified) return;
-        cachedPoll = next && pollEtag.get(next) ? { data: next, etag: pollEtag.get(next) } : null;
         setState(next);
       }).catch(() => {}).finally(() => { polling = false; });
     }, 5000);
