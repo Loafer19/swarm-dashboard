@@ -73,11 +73,7 @@ async function expectBelow(page) {
   if (s.chart.width > 0) expect(s.panel.top).toBeGreaterThanOrEqual(s.chart.bottom - 1);
   expect(s.overflow).toBeLessThanOrEqual(0);
   expect(s.innerOverflow).toBeLessThanOrEqual(0);
-  const tabs = await page.locator("[data-inspector] [role=tab]").evaluateAll((els) => els.map((e) => {
-    const r = e.getBoundingClientRect();
-    return { top: r.top, height: r.height };
-  }));
-  expect(Math.abs(tabs[0].top - tabs[1].top)).toBeLessThanOrEqual(1);
+  await expect(page.locator("[data-inspector] [role=tablist]")).toHaveCount(0);
   expect(s.panel.top).toBeLessThan(s.view.bottom - 100);
   expect(s.panel.bottom).toBeGreaterThan(s.view.top);
 }
@@ -127,17 +123,12 @@ for (const large of [false, true]) {
       await expectBelow(page);
     }
 
-    await page.locator('[data-inspector-tab="scopes"]').click();
-    const cards = page.locator("[data-inspector] .mchk-item");
-    await expect(cards.first()).toBeVisible();
-    const first = await cards.nth(0).boundingBox();
-    const second = await cards.nth(1).boundingBox();
+    const first = await page.getByRole("textbox", { name: "Topology name", exact: true }).boundingBox();
+    const second = await page.getByRole("textbox", { name: "Topology description", exact: true }).boundingBox();
     if (mobile) {
-      expect(Math.abs(first.x - second.x)).toBeLessThanOrEqual(1);
       expect(second.y).toBeGreaterThan(first.y);
     } else {
       expect(second.x).toBeGreaterThan(first.x + first.width - 1);
-      expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(1);
     }
 
     await page.getByRole("button", { name: "Close settings" }).click();
@@ -148,9 +139,91 @@ for (const large of [false, true]) {
       await page.locator('[data-row-agent="head"]').click();
       await expectBelow(page);
       await page.getByRole("button", { name: "Close settings" }).click();
-      await page.locator('[data-action="memory-scopes"]').click();
-      await expect(page.locator('[data-inspector-tab="scopes"]')).toHaveAttribute("aria-selected", "true");
+      await page.locator('[data-access-matrix] [data-mem="memory-0"]').click();
+      await expect(page.locator('[data-selected-node="memory-0"]')).toBeVisible();
       await expectBelow(page);
     }
   });
 }
+
+test("selected memory links to its scope and returning preserves unsaved topology edits", async ({ page }, testInfo) => {
+  await openStudio(page, false);
+  const mobile = testInfo.project.name === "mobile-390";
+  await expect(page.locator('[data-action="memory-scopes"]')).toHaveCount(0);
+  await expect(page.locator("[data-inspector]")).toHaveCount(0);
+
+  if (!mobile) {
+    await page.locator('[data-access-matrix] [data-mem="memory-0"]').click();
+    await expect(page.locator('[data-selected-node="memory-0"]')).toBeVisible();
+    await expect(page.locator('[data-action="open-memory"]')).toHaveCount(0);
+    await page.getByRole("combobox", { name: "Scope type" }).click();
+  } else {
+    await page.locator('[data-action="add-memory"]').click();
+    await page.getByRole("combobox", { name: "Scope type" }).click();
+  }
+  await page.getByRole("option", { name: "Global", exact: true }).click();
+  await page.getByRole("textbox", { name: "Topology name", exact: true }).fill("Unsaved topology name");
+  const link = page.locator('[data-action="open-memory"]');
+  await expect(link).toBeVisible();
+  await link.click();
+
+  const memory = page.locator('[data-view="memory"]');
+  await expect(memory).toBeVisible();
+  const entries = memory.locator("[data-memory-entry]");
+  await expect(entries.first()).toBeVisible();
+  const layers = await memory.locator("[data-memory-entry] .mem-layer-pill").allTextContents();
+  expect(layers.length).toBeGreaterThan(0);
+  expect(new Set(layers.map((x) => x.toLowerCase()))).toEqual(new Set(["global"]));
+  await expect(memory.locator(".mchk-scope-handbook")).toHaveCount(0);
+  await expect(memory.getByRole("button", { name: "New scope" })).toBeVisible();
+
+  const filters = memory.locator("[data-memory-filters]");
+  await filters.getByRole("combobox").first().click();
+  await page.getByRole("option", { name: "Layer: All", exact: true }).click();
+  await expect.poll(async () => (await memory.locator("[data-memory-entry] .mem-layer-pill").allTextContents()).some((x) => x.toLowerCase() !== "global")).toBeTruthy();
+
+  await page.goBack();
+  await expect(page.locator("[data-topology-studio]")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Topology name", exact: true })).toHaveValue("Unsaved topology name");
+  await expect(page.locator('[data-action="save-topology"]')).toBeEnabled();
+});
+
+test("model tier chips save the selected value in topology and roles editor", async ({ page }, testInfo) => {
+  await openStudio(page, false);
+  const mobile = testInfo.project.name === "mobile-390";
+  if (mobile) await page.locator('.tm-mcard[data-agent="head"] .tm-mname').click();
+  else await page.locator('[data-row-agent="head"]').click();
+
+  const tiers = page.locator("[data-inspector]").getByRole("radiogroup", { name: "Model tier" });
+  await expect(tiers.getByRole("radio")).toHaveCount(3);
+  await expect(tiers.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1);
+  await tiers.getByRole("radio", { name: "Reasoning" }).click();
+  await expect(tiers.getByRole("radio", { name: "Reasoning" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(tiers.getByRole("radio", { name: "Balanced" })).toBeFocused();
+  await expect(tiers.getByRole("radio", { name: "Balanced" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(tiers.getByRole("radio", { name: "Fast" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("tooltip")).toContainText("QA / Verifier");
+  if (mobile) {
+    for (const radio of await tiers.getByRole("radio").all()) {
+      const box = await radio.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await expectBelow(page);
+  await page.locator('[data-action="save-topology"]').click();
+  await expect(page.locator('[data-action="save-topology"]')).toBeDisabled();
+  const saved = await (await page.request.get("/api/topologies")).json();
+  const topology = saved.topologies.find((t) => t.id === created[0]);
+  expect(topology.nodes.find((n) => n.id === "head").modelTier).toBe("fast");
+
+  await page.goto("/?view=memory&sub=roles");
+  await page.locator('[data-action="new-role"]').click();
+  const roleTiers = page.locator("[data-role-editor]").getByRole("radiogroup", { name: "Model tier" });
+  await expect(roleTiers.getByRole("radio")).toHaveCount(3);
+  await roleTiers.getByRole("radio", { name: "Reasoning" }).click();
+  await expect(roleTiers.getByRole("radio", { name: "Reasoning" })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("ArrowLeft");
+  await expect(roleTiers.getByRole("radio", { name: "Fast" })).toHaveAttribute("aria-checked", "true");
+});

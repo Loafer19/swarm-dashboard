@@ -262,6 +262,14 @@ export default function App() {
   const initialFollowUpId = useMemo(() => { try { return new URLSearchParams(window.location.search).get("followup") || ""; } catch { return ""; } }, []);
   const [projectCreateRequest, setProjectCreateRequest] = useState(null);
   const [memoryLayer, setMemoryLayer] = useState("all");
+  const [memoryFilter, setMemoryFilter] = useState(null);
+  useEffect(() => {
+    if (mode !== "memory") setMemoryFilter(null);
+  }, [mode]);
+  useEffect(() => {
+    if (!session?.authed) retainedTopology.current = null;
+  }, [session?.authed]);
+  const retainedTopology = useRef(null);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [nodeStats, setNodeStats] = useState({ online: null, total: null });
   const [project, setProject] = useState(() => initialLink.projectId || localStorage.getItem("swarm.project") || "all");
@@ -707,6 +715,17 @@ export default function App() {
     setMemoryLayer(layer || "all");
     setMode("memory");
   };
+  const openTopologyMemory = (target) => {
+    let next = target;
+    if (target.projectBound) {
+      const active = storeProjects.find((pr) => pr.id === project);
+      if (active?.memoryScopeId) next = { scopeId: active.memoryScopeId, layer: "project" };
+    }
+    setMemorySub("scopes");
+    setMemoryLayer(next.layer || "all");
+    setMemoryFilter(next);
+    setMode("memory");
+  };
   const openNewProject = () => {
     setMode("projects");
     setProjectsSub("all");
@@ -1088,9 +1107,9 @@ export default function App() {
               />
             </div>
           </div>
-        ) : mode === "memory" ? <MemoryView sub={memorySub} initialLayer={memoryLayer} initialRoleId={memoryRoleId} container={mainRef.current} />
+        ) : mode === "memory" ? <MemoryView sub={memorySub} initialLayer={memoryLayer} initialMemoryFilter={memoryFilter} initialRoleId={memoryRoleId} container={mainRef.current} />
         : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
-          : mode === "playbooks" ? <PlaybooksView state={state} container={mainRef.current} initialRunId={playbookRunFocus} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
+          : mode === "playbooks" ? <PlaybooksView onOpenMemory={openTopologyMemory} retainedTopology={retainedTopology} state={state} container={mainRef.current} initialRunId={playbookRunFocus} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "triggers" ? <TriggersView editId={triggerEdit} onEditChange={setTriggerEdit} onOpenMission={(mid) => { setMissionFocus(mid); setMissionTab("overview"); setMode("missions"); }} onOpenPipelineRun={(rid) => { setPlaybookRunFocus(rid); setPlaybookEdit(null); setMode("playbooks"); }} />
           : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />

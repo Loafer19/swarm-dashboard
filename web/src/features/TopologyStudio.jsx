@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Copy, Crown, Plus, Rocket, Save, Trash2 } from "lucide-react";
-import { Button, ConfirmDeleteButton, Input, Select } from "../ui/index.js";
+import { Copy, Crown, ExternalLink, Plus, Rocket, Save, Trash2 } from "lucide-react";
+import { Button, ConfirmDeleteButton, Hint, Input, ModelTierPicker, Segmented, Select } from "../ui/index.js";
 import { pushToast } from "../toast.js";
-import MemoryManager from "./MemoryManager.jsx";
 import { TopologyCards } from "./TopologyExplain.jsx";
 import {
-  cloneTopology, createMemoryScope, createTopology, deleteMemoryScope, deleteTopology,
-  listMemoryScopes, listRoles, listTopologies, localAgents as fetchLocalAgents, updateMemoryScope, updateTopology,
+  cloneTopology, createTopology, deleteTopology,
+  listMemoryScopes, listRoles, listTopologies, localAgents as fetchLocalAgents, updateTopology,
 } from "../api.js";
 import {
-  AccessLegend, AccessMatrix, AddButton, HandbookPopover, LinkLegend, MobileAgents, RoleIcon, ScopeIcon,
+  AccessLegend, AccessMatrix, AddButton, HandbookPopover, LinkLegend, MobileAgents, RoleIcon,
   TopologyChart, useTopologyLayout,
 } from "./TopologyMatrix.jsx";
 import {
@@ -58,21 +57,21 @@ function revealInspector(panel) {
   (scroller || window).scrollBy({ top: delta, behavior: "instant" });
 }
 
-function MemoryScopesTab({ scopes, setScopes }) {
-  const reload = async () => {
-    try {
-      const s = await listMemoryScopes();
-      setScopes(s.scopes || []);
-    } catch {}
-  };
-  return (
-    <div className="p-3 flex-1 min-w-0">
-      <MemoryManager scopes={scopes} onRefresh={reload} showScopeCrud />
-    </div>
-  );
+function memoryTarget(node, scopes) {
+  if (!node || node.kind !== "memory") return null;
+  const type = node.scopeType || "project";
+  if (type === "mission") return null;
+  const id = type === "global" ? "global" : node.scopeId;
+  if (id) {
+    const scope = scopes.find((s) => s.id === id);
+    if (!scope || !["global", "project", "domain", "handbook"].includes(scope.scopeType)) return null;
+    return { scopeId: scope.id, layer: scope.scopeType, name: scope.name };
+  }
+  if (type === "project" || type === "domain") return { scopeId: "", layer: type, projectBound: type === "project" };
+  return null;
 }
 
-export default function TopologyStudio({ onLaunchMission }) {
+export default function TopologyStudio({ onLaunchMission, onOpenMemory, retainedDraft = null }) {
   const [topologies, setTopologies] = useState([]);
   const [scopes, setScopes] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -80,7 +79,6 @@ export default function TopologyStudio({ onLaunchMission }) {
   const [draft, setDraft] = useState(null);
   const [savedSnap, setSavedSnap] = useState("");
   const [selected, setSelected] = useState(null);
-  const [inspectorTab, setInspectorTab] = useState("node");
   const [busy, setBusy] = useState(false);
   const [hover, setHover] = useState(null);
   const [manual, setManual] = useState({});
@@ -117,11 +115,18 @@ export default function TopologyStudio({ onLaunchMission }) {
         setScopes(s.scopes || []);
         setRoles(r?.roles || []);
         setAgents(a?.agents || []);
-        if (list[0]) adopt(list[0]);
+        const kept = retainedDraft?.current;
+        if (kept && list.some((x) => x.id === kept.draft.id)) {
+          adopt(kept.draft);
+          setSavedSnap(kept.savedSnap);
+          setManual(kept.manual);
+          setSelected(kept.selected);
+          retainedDraft.current = null;
+        } else if (list[0]) adopt(list[0]);
       } catch (err) { pushToast({ ok: false, text: err.message }); }
     })();
     return () => { cancel = true; };
-  }, [adopt]);
+  }, [adopt, retainedDraft]);
 
   const requestSelect = (topo) => {
     if (!topo || topo.id === draft?.id) return;
@@ -255,7 +260,6 @@ export default function TopologyStudio({ onLaunchMission }) {
     if (kind === "agent" && !agentsOf(draft).length) node.role = "architect";
     setDraft((d) => ({ ...d, nodes: [...d.nodes, node] }));
     setSelected({ type: "node", id });
-    setInspectorTab("node");
     setReveal((n) => n + 1);
   };
 
@@ -297,7 +301,6 @@ export default function TopologyStudio({ onLaunchMission }) {
   const selectFromView = (id, type = "node") => {
     if (!id) { setSelected(null); return; }
     setSelected({ type, id });
-    setInspectorTab("node");
     setReveal((n) => n + 1);
   };
 
@@ -322,6 +325,13 @@ export default function TopologyStudio({ onLaunchMission }) {
 
   const selectedNode = selected?.type === "node" ? draft?.nodes?.find((n) => n.id === selected.id) : null;
   const selectedEdge = selected?.type === "edge" ? draft?.edges?.find((e) => e.id === selected.id) : null;
+  const selectedMemoryTarget = onOpenMemory ? memoryTarget(selectedNode, scopes) : null;
+  const openSelectedMemory = () => {
+    if (!selectedMemoryTarget) return;
+    if (retainedDraft) retainedDraft.current = dirty ? { draft, savedSnap, manual, selected } : null;
+    onOpenMemory(selectedMemoryTarget);
+  };
+
   const scopeOptions = (type) => scopes.filter((s) => s.scopeType === type).map((s) => ({ value: s.id, label: s.name }));
 
   return (
@@ -374,9 +384,6 @@ export default function TopologyStudio({ onLaunchMission }) {
           <div className="tm-pane-bar">
             <span className="tm-mobile-add"><AddButton kind="agent" onClick={() => addNode("agent")} disabled={!draft} /></span>
             <AddButton kind="memory" onClick={() => addNode("memory")} disabled={!draft} />
-            <button type="button" className={"tm-scopes-btn" + (selected?.type === "scopes" ? " on" : "")} onClick={() => { setSelected({ type: "scopes", id: "scopes" }); setInspectorTab("scopes"); setReveal((n) => n + 1); }} aria-label="Memory scopes" title="Memory scopes" data-action="memory-scopes">
-              <ScopeIcon scopeType="domain" size={14} />
-            </button>
             <span className="spacer" />
             <AccessLegend />
           </div>
@@ -407,14 +414,12 @@ export default function TopologyStudio({ onLaunchMission }) {
         </section>
 
         {panelOpen && <aside ref={inspectorRef} className="topo-inspector tm-inspector" data-inspector="1" aria-label="Topology settings">
-          <div className="topo-inspector-tabs" role="tablist" aria-label="Inspector">
-            <button type="button" role="tab" aria-selected={inspectorTab === "node"} className={inspectorTab === "node" ? "on" : ""} onClick={() => setInspectorTab("node")} data-inspector-tab="node">Node & Links</button>
-            <button type="button" role="tab" aria-selected={inspectorTab === "scopes"} className={inspectorTab === "scopes" ? "on" : ""} onClick={() => setInspectorTab("scopes")} data-inspector-tab="scopes">Memory Scopes</button>
-            <button type="button" className="tm-del" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings" title="Close settings">×</button>
+          <div className="tm-inspector-close">
+            <Hint content="Close settings">
+              <button type="button" className="tm-del" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings">×</button>
+            </Hint>
           </div>
-          {inspectorTab === "scopes" ? (
-            <MemoryScopesTab scopes={scopes} setScopes={setScopes} />
-          ) : !draft ? (
+          {!draft ? (
             <div className="mono text-[11px] text-white/45 p-3">Loading topologies…</div>
           ) : (
             <div className="topo-inspector-body scroll-thin">
@@ -436,12 +441,16 @@ export default function TopologyStudio({ onLaunchMission }) {
                   <div className="tm-insp-actions"><span className="mono text-[10px] tracking-[0.14em] text-white/45">EDGE · {selectedEdge.kind.toUpperCase()}</span><span className="spacer" /><button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button></div>
                   <div className="text-[12px]">{selectedEdge.from} → {selectedEdge.to}</div>
                   {selectedEdge.kind === "memory" && (
-                    <div className="topo-seg" role="group" aria-label="Edge access">
-                      {["R", "RW"].map((access) => (
-                        <button key={access} type="button" className={selectedEdge.access === access ? "on" : ""} onClick={() => setDraft((d) => ({ ...d, edges: d.edges.map((e) => e.id === selectedEdge.id ? { ...e, access } : e) }))}>{access}</button>
-                      ))}
-                      <button type="button" onClick={() => { setDraft((d) => ({ ...d, edges: d.edges.filter((e) => e.id !== selectedEdge.id) })); setSelected(null); }}>Off</button>
-                    </div>
+                    <Segmented
+                      ariaLabel="Edge access"
+                      options={[
+                        ...["R", "RW"].map((access) => ({
+                          value: access, label: access, selected: selectedEdge.access === access,
+                          onSelect: () => setDraft((d) => ({ ...d, edges: d.edges.map((e) => e.id === selectedEdge.id ? { ...e, access } : e) })),
+                        })),
+                        { value: "off", label: "Off", selected: false, manualKeyboard: true, onSelect: () => { setDraft((d) => ({ ...d, edges: d.edges.filter((e) => e.id !== selectedEdge.id) })); setSelected(null); } },
+                      ]}
+                    />
                   )}
                 </div>
               )}
@@ -457,6 +466,13 @@ export default function TopologyStudio({ onLaunchMission }) {
                       </button>
                     ))}
                     <span className="spacer" />
+                    {selectedMemoryTarget && (
+                      <Hint content={selectedMemoryTarget.name ? "Open in Memory: " + selectedMemoryTarget.name : "Open in Memory"}>
+                        <button type="button" className="tm-del tm-memory-link" onClick={openSelectedMemory} data-action="open-memory" aria-label={selectedMemoryTarget.name ? "Open in Memory: " + selectedMemoryTarget.name : "Open in Memory"}>
+                          <ExternalLink size={14} aria-hidden="true" />
+                        </button>
+                      </Hint>
+                    )}
                     <button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button>
                   </div>
                   <label className="pb-field">
@@ -503,22 +519,13 @@ export default function TopologyStudio({ onLaunchMission }) {
                         />
                       </label>
                       <label className="pb-field">
-                        <span>Model tier</span>
-                        <Select
-                          ariaLabel="Model tier"
-                          value={selectedNode.modelTier || "balanced"}
-                          onValueChange={(modelTier) => patchNode(selectedNode.id, { modelTier })}
-                          options={[
-                            { value: "reasoning", label: "Reasoning (Lead / Architect)" },
-                            { value: "balanced", label: "Balanced (Coder / Reviewer)" },
-                            { value: "fast", label: "Fast (QA / Verifier)" },
-                          ]}
-                        />
-                      </label>
-                      <label className="pb-field">
                         <span>Model override (optional)</span>
                         <Input value={selectedNode.model || ""} onChange={(e) => patchNode(selectedNode.id, { model: e.target.value || undefined })} placeholder="e.g. grok-4, claude-sonnet-4" aria-label="Model override" />
                       </label>
+                      <div className="pb-field tm-tier-field">
+                        <span>Model tier</span>
+                        <ModelTierPicker value={selectedNode.modelTier || "balanced"} onValueChange={(modelTier) => patchNode(selectedNode.id, { modelTier })} />
+                      </div>
                       <div className="tm-inspector-groups">
                         <div className="tm-inspector-group">
                           <div className="mono text-[10px] tracking-[0.14em] text-white/45">MEMORY ACCESS</div>
@@ -529,11 +536,7 @@ export default function TopologyStudio({ onLaunchMission }) {
                               return (
                                 <div key={mem.id} className="topo-link-row">
                                   <span className="truncate">{mem.label}</span>
-                                  <div className="topo-seg" role="group" aria-label={"Access to " + mem.label}>
-                                    {[["off", "Off"], ["R", "R"], ["RW", "RW"]].map(([value, label]) => (
-                                      <button key={value} type="button" className={access === value ? "on" : ""} onClick={() => setMemoryAccess(selectedNode.id, mem.id, value)}>{label}</button>
-                                    ))}
-                                  </div>
+                                  <Segmented ariaLabel={"Access to " + mem.label} options={[["off", "Off"], ["R", "R"], ["RW", "RW"]].map(([value, label]) => ({ value, label, selected: access === value, onSelect: () => setMemoryAccess(selectedNode.id, mem.id, value) }))} />
                                 </div>
                               );
                             })}
@@ -548,10 +551,7 @@ export default function TopologyStudio({ onLaunchMission }) {
                               return (
                                 <div key={other.id} className="topo-link-row">
                                   <span className="truncate">{other.label}</span>
-                                  <div className="topo-seg">
-                                    <button type="button" className={control ? "on" : ""} onClick={() => toggleControl(selectedNode.id, other.id)}>Control</button>
-                                    <button type="button" className={peer ? "on" : ""} onClick={() => togglePeer(selectedNode.id, other.id)}>Peer</button>
-                                  </div>
+                                  <Segmented toggles ariaLabel={"Links to " + other.label} options={[{ value: "control", label: "Control", selected: control, onSelect: () => toggleControl(selectedNode.id, other.id) }, { value: "peer", label: "Peer", selected: peer, onSelect: () => togglePeer(selectedNode.id, other.id) }]} />
                                 </div>
                               );
                             })}

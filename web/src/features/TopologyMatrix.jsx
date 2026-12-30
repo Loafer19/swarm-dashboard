@@ -1,16 +1,16 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen, Bot, Brain, ClipboardList, Compass, Database, Eye, FolderKanban, Globe, Layers, Lock,
-  LogIn, LogOut, Pencil, Plus, Scale, ScanEye, ShieldCheck, UserRound, Users, Zap,
+  BookOpen, Bot, ClipboardList, Compass, Database, Eye, FolderKanban, Globe, Layers, Lock,
+  LogIn, LogOut, Pencil, Plus, ScanEye, ShieldCheck, UserRound, Users,
 } from "lucide-react";
-import { Hint } from "../ui/index.js";
+import { Hint, MODEL_TIERS } from "../ui/index.js";
 import {
   accessOf, accessWord, agentsOf, ancestors, branchColumns, childrenOf, descendants, effectiveHeadId,
   handbooksForRole, memoriesOf, nextAccess, parentStripes, roleKind, rowAgents, runtimeHandbookRole, SCOPE_LABEL,
 } from "./topologyMatrixModel.js";
 
 const ROLE_ICON = { architect: Compass, lead: Users, worker: Bot, reviewer: ScanEye, qa: ShieldCheck, watchdog: ScanEye };
-const TIER_ICON = { reasoning: Brain, balanced: Scale, fast: Zap };
+const TIER_ICON = Object.fromEntries(MODEL_TIERS.map((t) => [t.value, t.icon]));
 const SCOPE_ICON = { global: Globe, project: FolderKanban, domain: Layers, mission: ClipboardList, private: Lock };
 
 export function RoleIcon({ role, size = 15 }) {
