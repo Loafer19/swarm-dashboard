@@ -17,11 +17,15 @@ import { mountArtifacts } from "./artifacts.js";
 import { mountBackup } from "./backup.js";
 import { mountTriggerWebhooks, mountTriggersApi } from "./triggers.js";
 import { mountOnboarding } from "./onboarding.js";
+import { mountMetrics } from "./metrics.js";
+import { createCiGate, registerCiGate } from "../store/ci-gate.js";
 import { attachSnapshotSeq } from "./snapshot-sync.js";
 import { readSyncSince, syncHead } from "../store/sync-log.js";
 import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers }) {
+  const ciGate = missions ? createCiGate({ missions, projects }) : null;
+  registerCiGate(ciGate);
   mountAuth(app, memory);
   mountTelegramWebhook(app, memory);
   if (triggers) mountTriggerWebhooks(app, triggers);
@@ -48,7 +52,8 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   mountDemo(app, { demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
   mountTelegramApi(app, memory);
   if (playbooks) mountPlaybooks(app, playbooks);
-  if (missions) mountMissions(app, missions);
+  if (missions) mountMissions(app, missions, { ciGate });
+  if (missions) mountMetrics(app, { missions, projects, ciGate });
   if (memoryScopes) mountMemoryScopes(app, memoryScopes, { retro: memoryRetro, missions });
   if (topologies) mountTopologies(app, topologies);
   if (missions) mountArtifacts(app, missions);

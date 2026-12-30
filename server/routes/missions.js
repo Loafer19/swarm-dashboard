@@ -25,11 +25,11 @@ const wrap = (fn) => async (req, res) => {
     // Synchronous reads respond in the same turn, so X-Sync-Seq matches the data.
     res.json(result && typeof result.then === "function" ? await result : result);
   } catch (e) {
-    res.status(e.status || 500).json({ error: String(e.message || e) });
+    res.status(e.status || 500).json({ error: String(e.message || e), ...(e.code ? { code: e.code } : {}), ...(e.gate ? { ciGate: e.gate } : {}) });
   }
 };
 
-export function mountMissions(app, engine) {
+export function mountMissions(app, engine, { ciGate = null } = {}) {
   app.get("/api/missions", wrap((req) => {
     const archParam = String(req.query?.archived || "").toLowerCase();
     const archivedOnly = archParam === "only" || archParam === "1" || archParam === "true";
@@ -52,7 +52,11 @@ export function mountMissions(app, engine) {
   app.delete("/api/missions", wrap(() => ({ ok: true, ...engine.clearFinished() })));
   app.get("/api/missions/:id", wrap((req) => ({ mission: engine.get(req.params.id) })));
   app.delete("/api/missions/:id", wrap((req) => ({ ok: true, ...engine.remove(req.params.id) })));
-  app.post("/api/missions/:id/approve", wrap((req) => ({ ok: true, mission: engine.approve(req.params.id, req.body?.note || "", "ui") })));
+  app.post("/api/missions/:id/approve", wrap(async (req) => {
+    // CI gate: "block" projects refuse approval while PR checks fail or are pending.
+    const gate = ciGate ? await ciGate.assertApprovable(req.params.id) : null;
+    return { ok: true, mission: engine.approve(req.params.id, req.body?.note || "", "ui"), ...(gate ? { ciGate: gate } : {}) };
+  }));
   app.post("/api/missions/:id/reject", wrap((req) => ({ ok: true, mission: engine.reject(req.params.id, req.body?.reason || "", "ui") })));
   app.post("/api/missions/:id/nudge", wrap((req) => ({ ok: true, mission: engine.nudge(req.params.id, req.body?.message || "", "ui") })));
   app.post("/api/missions/:id/blackboard", wrap((req) => ({ ok: true, mission: engine.updateBlackboard(req.params.id, req.body || {}, "ui") })));

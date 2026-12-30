@@ -8,6 +8,7 @@ import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList, fmtBytes } from "../ui/ArtifactList.jsx";
 import { Markdown } from "../ui/Markdown.jsx";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
+import { useCiGate, CiGateBadge, ciGateBlocks } from "../ui/CiGate.jsx";
 import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { pushToast } from "../toast.js";
@@ -866,6 +867,14 @@ function WorkerGroupDrawer({ group, onClose, container, onSelectWorker }) {
 }
 
 function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onAction, busy }) {
+  const ciGate = useCiGate(mission?.id, mission?.status === "waiting_human");
+  const [ciConfirm, setCiConfirm] = useState(false);
+  useEffect(() => { setCiConfirm(false); }, [mission?.id, mission?.status]);
+  const approveWithGate = () => {
+    if (ciGate?.warn && !ciConfirm) { setCiConfirm(true); return; }
+    setCiConfirm(false);
+    onAction(mission.id, "approve");
+  };
   const [nudgeText, setNudgeText] = useState("");
   const [goalExpanded, setGoalExpanded] = useState(false);
   const [roleFilter, setRoleFilter] = useState("all");
@@ -969,9 +978,10 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
                 {mission.escalation?.reason && <div className="mono text-[10px] text-white/55 mt-0.5">{mission.escalation.reason}</div>}
               </div>
             </div>
+            <CiGateBadge gate={ciGate} />
             <div className="flex flex-wrap gap-1.5 mt-2">
-              <Button variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "approve")} data-action="approve-mission">
-                <Check size={13} /> Approve
+              <Button variant="primary" size="sm" disabled={busy || ciGateBlocks(ciGate)} onClick={approveWithGate} data-action="approve-mission" title={ciGateBlocks(ciGate) ? "CI gate blocks approval while PR checks are " + ciGate.ci : undefined}>
+                <Check size={13} /> {ciConfirm ? "Approve anyway" : "Approve"}
               </Button>
               <Button variant="secondary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "reject")} data-action="reject-mission">
                 <X size={13} /> Reject

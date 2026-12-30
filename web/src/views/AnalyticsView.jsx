@@ -5,6 +5,7 @@ import { MISSIONS_LIST_PATH } from "../api.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 import { Button, Input } from "../ui/index.js";
 import TimelineView from "./TimelineView.jsx";
+import QualityPanel from "./QualityPanel.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 
 // Tokens per mission / project over the last 24h, matched by worker run ids.
@@ -438,6 +439,8 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
         </div>
         <BurnChart series={series} mode={mode} metric={metric} />
       </section>}
+
+      {showOverview && <QualityPanel />}
 
       {showOverview && <section className="glass p-3 sm:p-4" data-agent-usage-table="1">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
