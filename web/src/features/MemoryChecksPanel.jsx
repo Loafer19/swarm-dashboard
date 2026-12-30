@@ -180,7 +180,7 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
           <Hint content={capHelp} align="end">
             <button
               type="button"
-              className={"mchk-cap mono" + (overN || appliedN + domainN > cap ? " is-over" : "")}
+              className={"mchk-cap mono" + (overN ? " is-over" : "")}
               data-memory-checks-cap={appliedN + "/" + cap}
             >
               {appliedN}/{cap} per task

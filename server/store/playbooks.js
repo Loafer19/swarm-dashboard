@@ -1167,7 +1167,17 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   }
 
   function pbReviewerClaims(run, s) {
-    return depsOf(run, s).filter((d) => d && d.selfCheck).map((d) => ({ id: d.id, title: d.label, selfCheck: d.selfCheck }));
+    const seen = new Set([s]);
+    const queue = [...depsOf(run, s)];
+    const found = [];
+    while (queue.length) {
+      const d = queue.shift();
+      if (!d || seen.has(d)) continue;
+      seen.add(d);
+      if (d.selfCheck) found.push({ id: d.id, title: d.label, selfCheck: d.selfCheck });
+      queue.push(...depsOf(run, d));
+    }
+    return found;
   }
 
   async function pbSelfCheckNudge(run, s) {
@@ -1206,14 +1216,18 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     }
     if (!summary || !Array.isArray(summary.changedFiles)) return;
     // A follow-up run may report only its own changes; keep the files the step already changed.
-    const changedFiles = [...new Set([...(s.diffSummary?.changedFiles || []), ...summary.changedFiles].filter((f) => typeof f === "string" && f))];
+    const previousFiles = (s.diffSummary?.changedFiles || []).filter((f) => typeof f === "string" && f);
+    const incomingFiles = summary.changedFiles.filter((f) => typeof f === "string" && f);
+    const changedFiles = [...new Set([...previousFiles, ...incomingFiles])];
+    // A follow-up that reports only its own files should not replace the earlier totals.
+    const incremental = previousFiles.some((f) => !incomingFiles.includes(f));
     s.diffSummary = {
       branch: summary.branch || s.branch || null,
       worktreePath: summary.worktreePath || s.worktreePath || null,
       changedFiles,
-      diffStat: String(summary.diffStat || "").slice(0, 500),
-      insertions: Number(summary.insertions || 0),
-      deletions: Number(summary.deletions || 0),
+      diffStat: incremental ? String(s.diffSummary?.diffStat || summary.diffStat || "").slice(0, 500) : String(summary.diffStat || "").slice(0, 500),
+      insertions: incremental ? Number(s.diffSummary?.insertions || 0) + Number(summary.insertions || 0) : Number(summary.insertions || 0),
+      deletions: incremental ? Number(s.diffSummary?.deletions || 0) + Number(summary.deletions || 0) : Number(summary.deletions || 0),
     };
   }
 
