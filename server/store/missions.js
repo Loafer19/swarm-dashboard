@@ -2258,7 +2258,30 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (m.parentMissionId) {
         try { rollupToParent(m); } catch {}
       }
-      try { memoryScopes?.recordMissionCompleted?.(m.id); } catch {}
+      try {
+        if (memoryScopes?.recordMissionCompleted) {
+          const scopeIds = new Set();
+          const actors = [
+            [supervisorActor(m), ""],
+            ...(m.workers || []).map((w) => [{
+              kind: "worker",
+              role: w.role,
+              label: w.title,
+              nodeId: w.topologyNodeId || null,
+              agentId: w.agentId || null,
+            }, w.prompt || ""]),
+          ];
+          for (const [actor, taskPrompt] of actors) {
+            const { resolvedScopes } = resolveScopesForActor(m, actor, (m.title || "") + " " + (m.goal || "") + " " + taskPrompt);
+            for (const r of resolvedScopes) scopeIds.add(r.scope.id);
+          }
+          memoryScopes.recordMissionCompleted(m.id, {
+            mission: { projectIds: Array.isArray(m.projectIds) ? m.projectIds : [], projectScopeId: m.projectScopeId || null },
+            projects: projectsRef?.list?.() || [],
+            scopeIds: [...scopeIds],
+          });
+        }
+      } catch {}
       try { memoryRetro?.generateForMission?.(m); } catch {}
     }
     if (triggersRef && typeof triggersRef.onInternalEvent === "function") {
