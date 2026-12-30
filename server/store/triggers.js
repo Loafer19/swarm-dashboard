@@ -1,7 +1,8 @@
 // Triggers v1: cron schedules, authenticated webhooks, and internal event chains.
 // Persisted in SQLite (triggers + trigger_runs + meta.triggers_paused).
 import crypto from "node:crypto";
-import { openDatabase, databaseTransaction } from "./db.js";
+import { openDatabase, databaseTransaction, readMissionArchive } from "./db.js";
+import { readJson } from "./data-dir.js";
 import { createPrReviewComments } from "./pr-review-comments.js";
 import {
   DEFAULT_TZ,
@@ -858,10 +859,29 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     return fired;
   }
 
+
+function storedMission(id) {
+  if (!id) return null;
+  openDatabase();
+  const raw = readJson("missions.json", []);
+  const hot = Array.isArray(raw) ? raw.find((m) => m && m.id === id) : null;
+  if (hot) return hot;
+  return readMissionArchive().find((m) => m && m.id === id) || null;
+}
+
   prComments = createPrReviewComments({
     db,
     projects: { get: (id) => projectsRef?.get(id) },
-    missions: { get: (id) => missionsRef.get(id) },
+    missions: {
+      get: (id) => {
+        // Another server process can share this database during a deploy.
+        // The in-memory mission cache does not see missions that process created,
+        // so comment state is read from storage.
+        const stored = storedMission(id);
+        if (stored) return stored;
+        return missionsRef.get(id);
+      },
+    },
     getTriggers: readAllRaw,
     getNodes: () => memory.listCommentNodes?.() || [],
   });
