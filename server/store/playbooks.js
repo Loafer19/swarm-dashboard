@@ -8,6 +8,7 @@ import { readJson, writeJson } from "./data-dir.js";
 import { pool, pc, uuid, q, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/paperclip.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { syncDemoStepLogs } from "./playbook-activity.js";
+import { workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck } from "./self-check.js";
 import {
   MAX_FANOUT, DEFAULT_FANOUT, bad, clampNum, cleanFanout, cleanStepType, cleanMissionConfig, cleanGateConfig, cleanStepInputs,
   assertAcyclic, normalizeSteps, parseFanoutSpec, demoFanoutItems,
@@ -1103,6 +1104,86 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return false;
   }
 
+  const PB_REVIEW_RE = /review|рев|перевір/i;
+  const PB_SKIP_RE = /review|рев|research|дослід|analy|аналіз|audit|аудит|plan|план|report|звіт|synth|gate|approv|merge|verify|qa|triage/i;
+  const PB_CODE_RE = /cod|implement|fix|build|refactor|feature|develop|worker|ui\/ux|розроб|виправ|реаліз/i;
+
+  function playbookSelfCheckOn(run) {
+    if (!run.projectId || !projectsRef?.get) return true;
+    try { return projectsRef.get(run.projectId)?.selfCheck !== false; } catch { return true; }
+  }
+
+  function pbStepKind(s) {
+    if (!s || s.type === "mission" || s.gate || s.requireApproval) return "skip";
+    const label = String(s.label || "");
+    if (PB_REVIEW_RE.test(label)) return "reviewer";
+    // Recognize existing saved presets without requiring a new stored field.
+    const knownFixes = new Map([
+      ["UI/UX Auditor", "fix visual issues"],
+      ["Verifier", "fix anything broken"],
+      ["Backend Audit", "Fix safe issues"],
+      ["Frontend Audit", "Fix safe issues"],
+    ]);
+    const expected = knownFixes.get(label);
+    if (expected && String(s.promptTemplate || "").split(/\n\s*\n/)[0].includes(expected)) return "coder";
+    if (PB_SKIP_RE.test(label)) return "skip";
+    if (PB_CODE_RE.test(label)) return "coder";
+    return "skip";
+  }
+
+  function pbReviewerClaims(run, s) {
+    return depsOf(run, s).filter((d) => d && d.selfCheck).map((d) => ({ id: d.id, title: d.label, selfCheck: d.selfCheck }));
+  }
+
+  async function pbSelfCheckNudge(run, s) {
+    const local = getActiveAdapter();
+    if (run.mode !== "local" || !s.agentId || typeof local.steerAgent !== "function") return false;
+    try {
+      const woke = await local.steerAgent(s.agentId, nudgeMessage(s.selfCheck), { issueId: s.issueId });
+      const previousIds = [s.runId].filter(Boolean);
+      if (s.issueId) for (const r of memory.state?.runs || []) if (r.issueId === s.issueId && !previousIds.includes(r.id)) previousIds.push(r.id);
+      s._selfCheckAwaiting = null;
+      if (woke?.runId && !previousIds.includes(woke.runId)) s.runId = woke.runId;
+      else {
+        s._selfCheckAwaiting = { previousIds };
+        s.runId = null;
+      }
+    } catch { return false; }
+    s.selfCheckNudges = (s.selfCheckNudges || 0) + 1;
+    s.status = "running";
+    s.finishedAt = null;
+    return true;
+  }
+
+  // Returns true when the step was held for its single follow-up.
+  async function pbApplySelfCheck(run, s) {
+    if (!playbookSelfCheckOn(run) || pbStepKind(s) !== "coder") {
+      if (s._selfCheckPreviousOutput != null) {
+        s.output = mergeSelfCheckOutput(s._selfCheckPreviousOutput, s.output);
+        delete s._selfCheckPreviousOutput;
+      }
+      return false;
+    }
+    const nudged = (s.selfCheckNudges || 0) > 0;
+    const parsed = parseSelfCheck(s.output);
+    const prev = s.selfCheck;
+    const use = nudged ? mergeFollowUpSelfCheck(prev, s.output) : parsed;
+    if (nudged && s._selfCheckPreviousOutput != null) {
+      s.output = mergeSelfCheckOutput(s._selfCheckPreviousOutput, s.output);
+      delete s._selfCheckPreviousOutput;
+    }
+    s.selfCheck = { ...use, nudged, at: nowIso() };
+    if (!nudged && needsNudge(s.selfCheck)) {
+      const previousOutput = String(s.output || "");
+      if (await pbSelfCheckNudge(run, s)) {
+        s._selfCheckPreviousOutput = previousOutput;
+        s.selfCheck.nudged = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
   function startNode(run, s) {
     run.status = "running";
     const upstream = upstreamText(run, s);
@@ -1112,6 +1193,15 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
       return;
     }
     s.prompt = renderPrompt(s.promptTemplate, run.task, prev, upstream);
+    delete s._selfCheckPrompt;
+    delete s._selfCheckPreviousOutput;
+    delete s._selfCheckAwaiting;
+    if (playbookSelfCheckOn(run)) {
+      const kind = pbStepKind(s);
+      if (kind === "coder") s._selfCheckPrompt = workerSelfCheckBlock();
+      else if (kind === "reviewer") s._selfCheckPrompt = reviewerSelfCheckBlock(pbReviewerClaims(run, s));
+      if (s._selfCheckPrompt) s.prompt += "\n\n" + s._selfCheckPrompt;
+    }
     s.startedAt = nowIso();
     const agents = memory.state?.agents || [];
     const agent = matchAgent(agents, s);
@@ -1150,6 +1240,16 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     ensureTimer();
   }
 
+  function pbDescription(description, s) {
+    const check = s._selfCheckPrompt;
+    if (!check || description.length <= 8000) return description.slice(0, 8000);
+    const at = s.prompt.lastIndexOf("\n\n" + check);
+    if (at < 0 || at + check.length + 2 !== s.prompt.length) return description.slice(0, 8000);
+    const footer = description.slice(s.prompt.length + 1);
+    if (description.slice(s.prompt.length, s.prompt.length + 1) !== "\n") return description.slice(0, 8000);
+    return fitSelfCheckPrompt(s.prompt.slice(0, at), check, footer, 8000);
+  }
+
   async function dispatchLocal(run, s) {
     const local = getActiveAdapter();
     if (!s.agentId) throw new Error("no agent available for step " + s.label);
@@ -1160,7 +1260,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     const description = s.prompt + "\n\n---\nPlaybook run " + run.id + " · step " + (idx + 1) + " (" + s.label + "). When done, leave a short summary for the next step.";
     const issue = await local.createTask({
       title,
-      description: description.slice(0, 8000),
+      description: pbDescription(description, s),
       priority: "medium",
       status: "todo",
       assigneeAgentId: s.agentId,
@@ -1191,7 +1291,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     const idx = Math.max(0, run.steps.indexOf(s));
     const title = ("[" + run.playbookName + " · " + (idx + 1) + "/" + run.steps.length + " " + s.label + "] " + run.task).slice(0, 200);
     const description = s.prompt + "\n\n---\nPlaybook run " + run.id + " · step " + (idx + 1) + " (" + s.label + "). When done, leave a comment with a short summary for the next step.";
-    const issue = await pc("POST", "/companies/" + companyId + "/issues", { title, description: description.slice(0, 8000), priority: "medium", status: "todo", assigneeAgentId: s.agentId });
+    const issue = await pc("POST", "/companies/" + companyId + "/issues", { title, description: pbDescription(description, s), priority: "medium", status: "todo", assigneeAgentId: s.agentId });
     s.issueId = issue.id;
     s.issueIdentifier = issue.identifier || null;
     s.dispatchedAt = nowIso();
@@ -1325,10 +1425,15 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     if (pr.branch) s.branch = pr.branch;
     if (pr.worktreePath) s.worktreePath = pr.worktreePath;
     if (pr.status === "succeeded" || pr.status === "completed") {
-      s.status = "succeeded";
       s.output = output;
+      if (await pbApplySelfCheck(run, s)) return;
+      s.status = "succeeded";
       onNodeSucceeded(run, s);
     } else {
+      if (s._selfCheckPreviousOutput != null) {
+        s.output = mergeSelfCheckOutput(s._selfCheckPreviousOutput, output);
+        delete s._selfCheckPreviousOutput;
+      }
       s.status = "failed";
       s.error = pr.error || ("run " + pr.status);
       if (pr.status === "cancelled") {
@@ -1348,6 +1453,19 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
         continue;
       }
       const runsAll = memory.state.runs || [];
+      if (s._selfCheckAwaiting) {
+        const waiting = s._selfCheckAwaiting;
+        const next = runsAll.find((r) => s.issueId && r.issueId === s.issueId && !waiting.previousIds.includes(r.id));
+        if (!next) {
+          if (Date.now() - new Date(s.startedAt).getTime() > LIVE_STEP_TIMEOUT_MS) {
+            failNode(run, s, "self-check follow-up did not start a run in time");
+            return;
+          }
+          continue;
+        }
+        s.runId = next.id;
+        delete s._selfCheckAwaiting;
+      }
       let pr = s.runId ? runsAll.find((r) => r.id === s.runId) : null;
       if (!pr && s.issueId) {
         const since = new Date(s.dispatchedAt || s.startedAt).getTime() - 5000;
@@ -1367,9 +1485,10 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
       if (!pr) {
         const issue = (memory.state.issues || []).find((i) => i.id === s.issueId);
         if (issue && ["done", "in_review"].includes(issue.status) && age > 15000) {
-          s.status = "succeeded";
           s.finishedAt = nowIso();
           s.output = await liveOutput(s);
+          if (await pbApplySelfCheck(run, s)) continue;
+          s.status = "succeeded";
           onNodeSucceeded(run, s);
           continue;
         }

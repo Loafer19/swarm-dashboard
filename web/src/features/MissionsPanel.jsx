@@ -1067,8 +1067,8 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
               const sel = selectedWorkerId === w.id;
               const attempts = Math.max(1, Number(w.iteration || 1));
               return (
+                <div key={w.id} className={"msn-worker-slot" + (w.selfCheck || w.selfCheckPending ? " msn-worker-card" + (sel ? " selected" : "") : "")}>
                 <button
-                  key={w.id}
                   type="button"
                   onClick={() => onSelectWorker(w)}
                   className={"msn-worker-row msn-w-" + st + (w.status === "stuck" ? " msn-w-stuck" : "") + (sel ? " selected" : "")}
@@ -1125,12 +1125,69 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
 
                   {w.error && <div className="msn-worker-err mono">{w.error}</div>}
                 </button>
+                <WorkerSelfCheck worker={w} />
+                </div>
               );
             })}
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+const SELF_CHECK_LABELS = {
+  goal: "Goal & acceptance criteria",
+  scope: "Diff scoped, no stray files",
+  edge: "Error, restart & lifecycle paths",
+  security: "Security",
+  checks: "Checks run on the real path",
+  config: "Config & deploy",
+  ui: "UI at desktop and 390px",
+};
+const SELF_CHECK_ORDER = Object.keys(SELF_CHECK_LABELS);
+
+// Worker's self-check before review: chip + expandable list of claims (not proof).
+function WorkerSelfCheck({ worker }) {
+  const sc = worker.selfCheck;
+  if (!sc && !worker.selfCheckPending) return null;
+  const items = Array.isArray(sc?.items) ? sc.items : [];
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const total = SELF_CHECK_ORDER.length;
+  const ok = items.filter((i) => i.status === "pass" || i.status === "na").length;
+  const pending = Boolean(worker.selfCheckPending);
+  const tone = pending || !sc ? "pending" : sc.status === "pass" ? "pass" : sc.status === "missing" ? "missing" : "fail";
+  const label = pending
+    ? "Self-check · follow-up running"
+    : !sc
+    ? "Self-check · follow-up running"
+    : sc.status === "missing"
+      ? "Self-check · not reported"
+      : "Self-check " + ok + "/" + total + (sc.failed ? " · " + sc.failed + " fail" : "");
+  return (
+    <details className={"msn-selfcheck msn-selfcheck-" + tone} data-worker-selfcheck={worker.id} data-selfcheck-status={sc ? sc.status : "pending"}>
+      <summary className="msn-selfcheck-chip mono" onClick={(e) => e.stopPropagation()}>
+        <ClipboardList size={11} />
+        <span>{label}</span>
+        {(sc?.nudged || pending) && <span className="msn-selfcheck-nudged">· 1 follow-up</span>}
+        <ChevronDown size={11} className="msn-selfcheck-caret" />
+      </summary>
+      <ul className="msn-selfcheck-list">
+        {SELF_CHECK_ORDER.map((id) => {
+          const it = byId.get(id);
+          const st = it ? it.status : "missing";
+          return (
+            <li key={id} className={"msn-selfcheck-item msn-sc-" + st} data-selfcheck-item={id}>
+              <span className="msn-selfcheck-mark mono">{st === "pass" ? "✓" : st === "fail" ? "✗" : st === "na" ? "–" : "?"}</span>
+              <span className="msn-selfcheck-name">{SELF_CHECK_LABELS[id]}</span>
+              <span className="msn-selfcheck-status mono">{st === "na" ? "n.a." : st === "missing" ? "not reported" : st}</span>
+              {it?.evidence && <span className="msn-selfcheck-evidence">{it.evidence}</span>}
+            </li>
+          );
+        })}
+        <li className="msn-selfcheck-note">Worker claims, verified by the reviewer.</li>
+      </ul>
+    </details>
   );
 }
 

@@ -7,6 +7,13 @@ import { sanitizeAgentEnvMap } from "./agent-env.js";
 import { healthChecksAllowPrivate, probeHealthUrl } from "../runtime/health-url.js";
 import { normalizeCiGate } from "./ci-gate.js";
 
+// Worker self-check before review: on unless explicitly disabled.
+export function normalizeSelfCheck(value) {
+  if (value === false || value === 0) return false;
+  const v = String(value ?? "").toLowerCase();
+  return !(v === "false" || v === "off" || v === "0");
+}
+
 const FILE = "projects.json";
 const HEALTH_TTL_MS = 60_000;
 const HEALTH_TIMEOUT_MS = 4_000;
@@ -362,13 +369,13 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
 
   function list() {
     if (seeding) return [];
-    return copy(load()).map((p) => ({ ...p, ciGate: normalizeCiGate(p.ciGate) }));
+    return copy(load()).map((p) => ({ ...p, ciGate: normalizeCiGate(p.ciGate), selfCheck: p.selfCheck !== false }));
   }
 
   function get(id) {
     const found = load().find((p) => p.id === id);
     if (!found) bad("project not found", 404);
-    return { ...copy(found), ciGate: normalizeCiGate(found.ciGate) };
+    return { ...copy(found), ciGate: normalizeCiGate(found.ciGate), selfCheck: found.selfCheck !== false };
   }
 
   function create(body = {}) {
@@ -390,6 +397,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       environments: cleanEnvs(body.environments),
       agentEnv: sanitizeAgentEnvMap(body.agentEnv),
       ciGate: normalizeCiGate(body.ciGate),
+      selfCheck: normalizeSelfCheck(body.selfCheck),
       createdAt: now,
       updatedAt: now,
     };
@@ -416,9 +424,10 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     if (body.environments !== undefined) found.environments = cleanEnvs(body.environments);
     if (body.agentEnv !== undefined) found.agentEnv = sanitizeAgentEnvMap(body.agentEnv);
     if (body.ciGate !== undefined) found.ciGate = normalizeCiGate(body.ciGate);
+    if (body.selfCheck !== undefined) found.selfCheck = normalizeSelfCheck(body.selfCheck);
     found.updatedAt = nowIso();
     save();
-    return copy(found);
+    return { ...copy(found), ciGate: normalizeCiGate(found.ciGate), selfCheck: found.selfCheck !== false };
   }
 
   function remove(id) {
