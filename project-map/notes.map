@@ -69,7 +69,7 @@ object proposal
 
 object trigger
   does: starts missions from cron, a signed webhook or an internal event
-  states: enabled disabled paused
+  states: enabled disabled
   via: server/store/triggers.js
   action: create | POST /api/triggers {kind, target, concurrency} -> trigger saved | /api/triggers
   action: update | PUT /api/triggers/:id -> trigger changed | /api/triggers/:id
@@ -82,7 +82,7 @@ object role
   via: server/store/roles.js
   action: create | POST /api/roles {name, baseType} -> role saved | /api/roles
   action: update | PATCH /api/roles/:id -> role changed | /api/roles/:id
-  action: handbook | POST /api/roles/:id/handbook -> handbook text stored for that role | /api/roles/:id/handbook
+  action: handbook | POST /api/roles/:id/handbook -> returns the role's handbook memory scope, creating it if missing | /api/roles/:id/handbook
   action: delete | DELETE /api/roles/:id -> role removed | /api/roles/:id
 
 object machine
@@ -91,7 +91,7 @@ object machine
   via: server/store/workers.js
   action: register | worker connects to /ws/worker with Bearer token and sends register -> register.ok with node id | -> online | server/store/workers.js worker/index.js
   action: drain | POST /api/workers/:id/drain {draining: boolean} -> draining flag set or cleared; a draining node takes no new work; status stays online or offline | /api/workers/:id/drain
-  action: remove | DELETE /api/workers/:id -> node removed | /api/workers/:id
+  action: remove | DELETE /api/workers/:id -> offline remote node removed; the hub, online or busy nodes are refused | /api/workers/:id
   rel: runs mission
 
 # ---- rules ----
@@ -117,7 +117,7 @@ rule ui-compact
 
 rule memory-owner-approval
   rule: lessons proposed from missions become memory only after owner approval
-  where: memory.approve memory.propose server/store/memory-quality.js
+  where: memory.approve memory.propose proposal server/store/memory-retro.js
 
 rule sessions-server-side
   rule: sessions are random server-side tokens; logout revokes that session only
@@ -190,7 +190,7 @@ flow memory-approval
   when: proposals are generated, then the owner approves one
   then: nothing is written before approval; an approved proposal becomes an active entry
   steps: memory.propose memory.approve
-  via: server/store/memory-quality.js server/routes/memory-scopes.js
+  via: server/store/memory-retro.js server/routes/memory-scopes.js
   rules: memory-owner-approval
   check: node scripts/smoke/memory-quality.mjs
 

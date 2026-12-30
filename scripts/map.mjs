@@ -677,6 +677,7 @@ function weakening(oldText, newModel) {
     const now = newModel.rules.get(id);
     if (!now) { issues.push("rule " + id + " deleted"); continue; }
     for (const v of r.f.rule || []) if (!(now.f.rule || []).includes(v)) issues.push("rule " + id + " text changed: " + v);
+    for (const v of now.f.rule || []) if (!(r.f.rule || []).includes(v)) issues.push("rule " + id + " text added (any edit to an existing rule needs owner approval): " + v);
     const nw = new Set(ruleWheres(now));
     for (const w of ruleWheres(r)) if (!nw.has(w)) issues.push("rule " + id + " scope narrowed or changed: " + w);
   }
