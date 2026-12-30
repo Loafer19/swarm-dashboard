@@ -815,11 +815,13 @@ export function createMemoryScopes() {
     const missionScopes = new Set();
     if (mission?.projectScopeId) {
       missionScopes.add(String(mission.projectScopeId));
-      for (const p of projects) {
-        if (p?.memoryScopeId === mission.projectScopeId) projectIds.add(String(p.id));
+      // Explicit project IDs win. Infer a project only when the scope identifies exactly one.
+      if (!projectIds.size) {
+        const inferred = new Set(projects.filter((p) => p?.memoryScopeId === mission.projectScopeId).map((p) => String(p.id)));
+        const direct = all.find((s) => s.id === mission.projectScopeId);
+        if (direct?.projectId) inferred.add(String(direct.projectId));
+        if (inferred.size === 1) projectIds.add([...inferred][0]);
       }
-      const direct = all.find((s) => s.id === mission.projectScopeId);
-      if (direct?.projectId) projectIds.add(String(direct.projectId));
     }
     for (const p of projects) {
       if (p?.memoryScopeId && projectIds.has(String(p.id))) missionScopes.add(String(p.memoryScopeId));

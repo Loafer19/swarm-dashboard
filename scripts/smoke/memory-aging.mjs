@@ -262,6 +262,37 @@ try {
     assert.equal(get("aging-a", "a-gotcha").unusedMissions, 0, "explicit read resets aging");
   });
 
+  await check("shared scopes do not expand a mission to other projects", () => {
+    const sharedProjects = [
+      { id: "shared-a", memoryScopeId: "shared-memory" },
+      { id: "shared-b", memoryScopeId: "shared-memory" },
+    ];
+    store.create({ id: "shared-memory", name: "Shared memory", scopeType: "project", items: [
+      entry("shared-entry", "fact", "Both services read the same configuration file."),
+    ] });
+    store.create({ id: "shared-b-private", name: "B private", scopeType: "project", projectId: "shared-b", items: [
+      entry("shared-b-entry", "fact", "Only the second service uses this database."),
+    ] });
+    store.create({ id: "shared-other", name: "Other", scopeType: "project", items: [
+      entry("shared-b-item", "fact", "Second service archive location.", { projectId: "shared-b" }),
+    ] });
+    const run = (mission) => store.recordMissionCompleted("shared-" + (++seq), { mission, projects: sharedProjects, scopeIds: [] });
+    repeat(10, () => run({ projectIds: ["shared-a"], projectScopeId: "shared-memory" }));
+    assert.equal(get("shared-memory", "shared-entry").status, "stale");
+    assert.equal(get("shared-b-private", "shared-b-entry").unusedMissions, 0);
+    assert.equal(get("shared-other", "shared-b-item").unusedMissions, 0);
+
+    run({ projectScopeId: "shared-memory" });
+    assert.equal(get("shared-b-private", "shared-b-entry").unusedMissions, 0);
+
+    run({ projectIds: ["proj-a"], projectScopeId: "shared-b-private" });
+    assert.equal(get("shared-other", "shared-b-item").unusedMissions, 0, "explicit project is not widened by a mismatched scope binding");
+
+    run({ projectIds: ["shared-b"] });
+    assert.equal(get("shared-b-private", "shared-b-entry").unusedMissions, 2);
+    assert.equal(get("shared-other", "shared-b-item").unusedMissions, 1);
+  });
+
   console.log("memory-aging: " + checks + " checks passed");
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
