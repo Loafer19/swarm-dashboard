@@ -27,6 +27,11 @@ const DEFAULT_ALERTS = {
   gates: true,
   eveningDigest: false,
   environments: true,
+  missionFailed: true,
+  workerHealth: true,
+  machines: true,
+  triggerFailures: true,
+  storage: true,
 };
 
 const BOT_COMMANDS = [
@@ -1680,6 +1685,11 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
       ["attention", "Approvals & errors"],
       ["eveningDigest", "Evening digest (21:00)"],
       ["environments", "Environment DOWN/UP"],
+      ["missionFailed", "Mission & run failures"],
+      ["workerHealth", "Worker crashed / stuck"],
+      ["machines", "Machine offline / online"],
+      ["triggerFailures", "Trigger failures"],
+      ["storage", "Database & disk"],
     ];
     const muteLine = isMuted(cfg)
       ? "🔕 <b>Muted</b> until " + kyivTime(cfg.mutedUntil)

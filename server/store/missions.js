@@ -4001,6 +4001,44 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return res;
   }
 
+
+  // Retention: trim bulky text of finished missions that ended before cutoffMs.
+  // The mission record itself (title, goal, status, summary, PR links) stays.
+  function pruneOldOutputs(cutoffMs) {
+    const FINISHED = new Set(["done", "failed", "stopped", "cancelled", "budget_stopped", "error"]);
+    const trimMission = (m) => {
+      if (!m || m.outputsPrunedAt || !FINISHED.has(m.status)) return false;
+      const end = Date.parse(m.finishedAt || m.updatedAt || m.createdAt || "");
+      if (!Number.isFinite(end) || end >= cutoffMs) return false;
+      const trim = (obj, key, keep) => {
+        if (obj && typeof obj[key] === "string" && obj[key].length > keep) {
+          obj[key] = keep > 0 ? obj[key].slice(0, keep) + "\n" + "[output pruned by retention]" : "[output pruned by retention]";
+        }
+      };
+      trim(m, "lastSupervisorOutput", 2000);
+      trim(m, "result", 4000);
+      for (const w of m.workers || []) {
+        trim(w, "output", 1000);
+        trim(w, "stdoutTail", 0);
+        trim(w, "stderrTail", 0);
+        if (w.diffSummary && typeof w.diffSummary.diffStat === "string" && w.diffSummary.diffStat.length > 500) {
+          w.diffSummary = { ...w.diffSummary, diffStat: w.diffSummary.diffStat.slice(0, 500) };
+        }
+      }
+      if (m.supervisorRun) trim(m.supervisorRun, "output", 1000);
+      m.outputsPrunedAt = new Date().toISOString();
+      return true;
+    };
+    let n = 0;
+    for (const m of load()) if (trimMission(m)) n++;
+    if (n) save();
+    let a = 0;
+    const arch = loadArchive();
+    for (const m of arch) if (trimMission(m)) a++;
+    if (a) writeArchive(arch);
+    return n + a;
+  }
+
   function boot() {
     if (load().some((m) => m.status === "running")) ensureTimer();
   }
@@ -4013,6 +4051,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     listSummary,
     toSummary,
     archivedCount,
+    pruneOldOutputs,
     get,
     create,
     approve,

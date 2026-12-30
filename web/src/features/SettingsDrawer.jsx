@@ -4,6 +4,7 @@ import { pushToast } from "../toast.js";
 import { ArrowRight, Bot, ChartColumn, Download, Settings } from "lucide-react";
 import { Button, DrawerShell, Input, Toggle } from "../ui/index.js";
 import { PLUGINS } from "../plugins.js";
+import { THEMES, applyTheme, useTheme } from "../theme.js";
 
 const DEFAULT_ALERTS = {
   stuck: true,
@@ -25,7 +26,102 @@ const ALERTS = [
   { id: "progress", label: "Live progress cards" },
   { id: "gates", label: "Playbook gates" },
   { id: "eveningDigest", label: "Evening digest (21:00)" },
+  { id: "environments", label: "Environment down/up" },
+  { id: "missionFailed", label: "Mission & run failures" },
+  { id: "workerHealth", label: "Worker crashed / stuck" },
+  { id: "machines", label: "Machine offline / online" },
+  { id: "triggerFailures", label: "Trigger failures" },
+  { id: "storage", label: "Database & disk" },
 ];
+
+
+function fmtBytes(n) {
+  if (n == null || !Number.isFinite(Number(n))) return "—";
+  const v = Number(n);
+  if (v >= 1024 ** 3) return (v / 1024 ** 3).toFixed(2) + " GB";
+  if (v >= 1024 ** 2) return (v / 1024 ** 2).toFixed(1) + " MB";
+  if (v >= 1024) return (v / 1024).toFixed(1) + " KB";
+  return v + " B";
+}
+
+function fmtWhen(iso) {
+  if (!iso) return "never";
+  try { return new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/Kyiv", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }); } catch { return iso; }
+}
+
+function days(n) {
+  return Number(n) > 0 ? n + " d" : "off";
+}
+
+// Small read-only storage overview plus a manual retention run.
+function StorageSection() {
+  const [stats, setStats] = useState(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => api("/api/storage").then((d) => { setStats(d); setErr(""); }).catch((e) => setErr(e.message || "Failed to load storage"));
+  useEffect(() => { load(); }, []);
+  const prune = async () => {
+    setBusy(true);
+    try {
+      const res = await api("/api/storage/prune", { method: "POST", body: "{}" });
+      if (res?.stats) setStats(res.stats);
+      setErr("");
+    } catch (e) { setErr(e.message || "Prune failed"); }
+    setBusy(false);
+  };
+  const r = stats?.retention || {};
+  const rows = stats?.rows || {};
+  return (
+    <section className="glass p-3 space-y-2" aria-labelledby="settings-storage-title" data-settings-storage="1">
+      <div className="flex items-center justify-between gap-2">
+        <div id="settings-storage-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Storage &amp; retention</div>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={prune} data-action="prune-now">{busy ? "Pruning…" : "Prune now"}</Button>
+      </div>
+      {stats ? (
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 mono text-[11px] text-white/60" data-storage-stats="1">
+          <div>Database <span className="text-white/85">{fmtBytes((stats.database?.bytes || 0) + (stats.database?.walBytes || 0))}</span></div>
+          <div>Run logs <span className="text-white/85">{fmtBytes(stats.logs?.bytes)} · {stats.logs?.files || 0} files</span></div>
+          <div>Disk free <span className={stats.disk?.freePct != null && stats.disk.freePct < 10 ? "text-yellow-300" : "text-white/85"}>{fmtBytes(stats.disk?.freeBytes)}{stats.disk?.freePct != null ? " · " + stats.disk.freePct + "%" : ""}</span></div>
+          <div>Sync events <span className="text-white/85">{rows.syncEvents ?? "—"}</span></div>
+          <div>Trigger runs <span className="text-white/85">{rows.triggerRuns ?? "—"}</span></div>
+          <div>Missions <span className="text-white/85">{rows.missions ?? "—"}</span></div>
+        </div>
+      ) : !err ? <div className="mono text-[11px] text-white/40">Loading…</div> : null}
+      {stats && (
+        <p className="text-[11px] text-white/45 leading-relaxed">
+          Auto-prune every {r.intervalMin} min: sync events {days(r.syncDays)}, logs {days(r.logDays)}, old outputs {days(r.outputDays)}, trigger runs {days(r.triggerRunDays)}. Missions, projects and playbooks are never deleted.
+          <br />Last prune {fmtWhen(stats.lastPruneAt)} · last VACUUM {fmtWhen(stats.lastVacuumAt)}
+        </p>
+      )}
+      {err && <div className="mono text-[11px] text-red-300" role="alert">{err}</div>}
+    </section>
+  );
+}
+
+// Theme picker for narrow screens, where the header switcher is hidden.
+function ThemeSection() {
+  const theme = useTheme();
+  return (
+    <section className="glass p-3 space-y-2 sm:hidden" aria-labelledby="settings-theme-title" data-settings-theme="1">
+      <div id="settings-theme-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Theme</div>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Theme">
+        {THEMES.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="radio"
+            aria-checked={t.id === theme}
+            data-theme-option={t.id}
+            onClick={() => applyTheme(t.id)}
+            className={"mono text-[11px] px-2 h-7 rounded-[4px] border " + (t.id === theme ? "border-accent text-white" : "border-white/10 text-white/60")}
+          >
+            {t.name}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 function readLocalBudget() {
   try {
@@ -297,6 +393,9 @@ export default function SettingsDrawer({
           </div>
           {backupErr && <div className="mono text-[11px] text-red-300" role="alert">{backupErr}</div>}
         </section>
+
+        <ThemeSection />
+        <StorageSection />
 
         <section className="glass p-3 space-y-2" aria-label="Moved settings">
           <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agent Profiles Moved</div>

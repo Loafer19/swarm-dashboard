@@ -1,5 +1,7 @@
 // Mount order matches the previous server: public routes, webhook, then the auth gate.
 import { authed, mountAuth } from "./auth.js";
+import { mountHealth } from "./health.js";
+import { mountStorage } from "./storage.js";
 import { mountRead } from "./read.js";
 import { mountBudgets } from "./budgets.js";
 import { mountHistory } from "./history.js";
@@ -27,6 +29,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   const ciGate = missions ? createCiGate({ missions, projects }) : null;
   registerCiGate(ciGate);
   mountAuth(app, memory);
+  mountHealth(app);
   mountTelegramWebhook(app, memory);
   if (triggers) mountTriggerWebhooks(app, triggers);
   app.use("/api", (req, res, next) => {
@@ -60,6 +63,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (projects) mountProjects(app, projects);
   if (triggers) mountTriggersApi(app, triggers);
   mountBackup(app);
+  mountStorage(app, { missions, playbooks });
   mountOnboarding(app, memory);
   // Sync log catch-up: missed events after `since`, or reset when older than retention.
   app.get("/api/events", (req, res) => {
