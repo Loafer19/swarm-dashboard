@@ -11,6 +11,7 @@ export function createRuntime(memory, demoStore) {
   let playbooks = null;
   let missions = null;
   let enforcer = null;
+  let checkSuggestions = null;
 
   // Company daily budget comes from /data (saved in Analytics) and falls back to DAILY_BUDGET_USD.
   function applyCompanyBudget(s) {
@@ -42,6 +43,19 @@ export function createRuntime(memory, demoStore) {
     const before = (attention.missionEscalations || []).length;
     attention.missionEscalations = escalations;
     attention.count = (attention.count || 0) - before + escalations.length;
+    s.attention = attention;
+    return s;
+  }
+
+  // Pending self-check suggestions (from repeated review rejections) show in the attention inbox.
+  function applyCheckSuggestions(s) {
+    if (!s || !checkSuggestions) return s;
+    let items = [];
+    try { items = checkSuggestions.list({ status: "pending" }); } catch { items = []; }
+    const attention = s.attention || { approvals: [], failedRuns: [], blockedIssues: [], errorAgents: [], count: 0 };
+    const before = (attention.checkSuggestions || []).length;
+    attention.checkSuggestions = items;
+    attention.count = (attention.count || 0) - before + items.length;
     s.attention = attention;
     return s;
   }
@@ -142,7 +156,7 @@ export function createRuntime(memory, demoStore) {
 
   async function refresh(broadcast = true) {
     try {
-      const s = applyAdapter(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState()))));
+      const s = applyAdapter(applyCheckSuggestions(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState())))));
       memory.lastError = null;
       const h = crypto.createHash("sha1").update(JSON.stringify({ ...s, generatedAt: 0 })).digest("hex");
       const changed = h !== memory.stateHash;
@@ -165,6 +179,7 @@ export function createRuntime(memory, demoStore) {
     loadState, refresh, pushLogs, watchedRunIds,
     setPlaybooks(p) { playbooks = p; },
     setMissions(m) { missions = m; },
+    setCheckSuggestions(c) { checkSuggestions = c; },
     setEnforcer(e) { enforcer = e; },
   };
 }

@@ -1,3 +1,4 @@
+import { checklistLinesFor, reportIds } from "./memory-checks.js";
 // Worker self-check before review.
 // ONE shared checklist used by coding-worker prompts (check, fix, report a SELF-CHECK block)
 // and reviewer prompts (same list, plus the worker's block as claims to verify).
@@ -28,18 +29,26 @@ export function checklistLines() {
   return SELF_CHECK_ITEMS.map((it, i) => (i + 1) + ". " + it.id + " — " + it.hint);
 }
 
+// res = resolveChecks() result, or null for the built-in 7 items (unchanged wording).
+function planLines(res) {
+  return res ? checklistLinesFor(res) : checklistLines();
+}
+function planIds(res) {
+  return res ? reportIds(res) : IDS;
+}
+
 // Coding worker: check, fix, then report the block.
-export function workerSelfCheckBlock() {
+export function workerSelfCheckBlock(res = null) {
   return [
     "SELF-CHECK BEFORE YOU FINISH (reviewers rejected most recent work for missed criteria, restart/error paths and checks that did not exercise the real behaviour):",
-    ...checklistLines(),
+    ...planLines(res),
     "Check your diff against each item and fix what fails before finishing. Then end your final report with exactly this block, one line per item, status pass, fail or n.a., plus short evidence (command + result, file:line):",
     "SELF-CHECK",
-    ...IDS.map((id) => "- " + id + ": pass|fail|n.a. — evidence"),
+    ...planIds(res).map((id) => "- " + id + ": pass|fail|n.a. — evidence"),
   ].join("\n");
 }
 
-export function nudgeMessage(selfCheck) {
+export function nudgeMessage(selfCheck, res = null) {
   const why = !selfCheck || selfCheck.status === "missing"
     ? "your final report has no SELF-CHECK block"
     : "your SELF-CHECK reports failing or unreported items: " + (selfCheck.items || []).filter((i) => i.status !== "pass" && i.status !== "na").map((i) => i.id + "=" + i.status).join(", ");
@@ -47,7 +56,7 @@ export function nudgeMessage(selfCheck) {
     "Self-check follow-up (one time only): " + why + ".",
     "Re-check your work against the checklist, fix any failures, commit the fixes on your current branch, and finish with the block:",
     "SELF-CHECK",
-    ...IDS.map((id) => "- " + id + ": pass|fail|n.a. — evidence"),
+    ...planIds(res).map((id) => "- " + id + ": pass|fail|n.a. — evidence"),
     "If an item cannot be fixed, mark it fail and say why. This is the only follow-up; the work goes to review afterwards.",
   ].join("\n");
 }
@@ -57,10 +66,10 @@ function fmtItem(i) {
 }
 
 // Reviewer: same checklist + worker claims to verify.
-export function reviewerSelfCheckBlock(claims = []) {
+export function reviewerSelfCheckBlock(claims = [], res = null) {
   const lines = [
     "REVIEW CHECKLIST (the same list coding workers self-check before review):",
-    ...checklistLines(),
+    ...planLines(res),
   ];
   const withClaims = claims.filter((c) => c && c.selfCheck);
   if (withClaims.length) {
@@ -85,9 +94,17 @@ function normStatus(raw) {
   return null;
 }
 
-function normId(raw) {
+function normId(raw, ids = null) {
   const s = String(raw || "").toLowerCase().replace(/[*_`\[\]()#]/g, " ").trim();
   if (!s) return null;
+  if (ids) {
+    const first = s.split(/[\s:—–-]+/).filter(Boolean)[0];
+    const exact = ids.find((x) => x.id === s || x.id === first);
+    if (exact) return exact.id;
+    const custom = ids.filter((x) => !IDS.includes(x.id)).sort((a, b) => b.id.length - a.id.length)
+      .find((x) => s.startsWith(x.id) && !/[a-z0-9]/.test(s.charAt(x.id.length)));
+    if (custom) return custom.id;
+  }
   const first = s.split(/[\s:—–-]+/).filter(Boolean)[0];
   if (ALIASES[first]) return ALIASES[first];
   for (const [k, v] of Object.entries(ALIASES)) if (s.startsWith(k)) return v;
@@ -102,15 +119,15 @@ function cleanEvidence(s) {
   return String(s || "").replace(/^[.\s]*(?:[—–:|\-]+[.\s]*)*/, "").replace(/[*_`]+$/, "").trim().slice(0, 240);
 }
 
-function itemFromObject(o) {
+function itemFromObject(o, ids = null) {
   if (!o || typeof o !== "object") return null;
-  const id = normId(o.id ?? o.item ?? o.name ?? o.check);
+  const id = normId(o.id ?? o.item ?? o.name ?? o.check, ids);
   const status = normStatus(o.status ?? o.result ?? o.state);
   if (!id || !status) return null;
   return { id, status, evidence: cleanEvidence(o.evidence ?? o.note ?? o.details ?? "") };
 }
 
-function parseJsonBlock(text) {
+function parseJsonBlock(text, ids = null) {
   const out = [];
   const fence = /```(?:json)?\s*([\s\S]*?)```/gi;
   let m;
@@ -120,10 +137,10 @@ function parseJsonBlock(text) {
     try {
       const j = JSON.parse(body);
       const arr = Array.isArray(j) ? j : (j.selfCheck || j.self_check || j["self-check"] || j.items);
-      if (Array.isArray(arr)) for (const o of arr) { const it = itemFromObject(o); if (it) out.push(it); }
+      if (Array.isArray(arr)) for (const o of arr) { const it = itemFromObject(o, ids); if (it) out.push(it); }
       else if (arr && typeof arr === "object") {
         for (const [k, v] of Object.entries(arr)) {
-          const it = typeof v === "object" ? itemFromObject({ id: k, ...v }) : itemFromObject({ id: k, status: v });
+          const it = typeof v === "object" ? itemFromObject({ id: k, ...v }, ids) : itemFromObject({ id: k, status: v }, ids);
           if (it) out.push(it);
         }
       }
@@ -137,7 +154,7 @@ function continuesWithAlternative(rest) {
   return /^\s*[\]*_]*\s*(?:\||\/|,|\bor\b)\s*[\[*_]*\s*(?:pass(?:ed)?|fail(?:ed|ure)?|n\/a|n\.a\.?|na|ok|❌|✅)(?=$|[^a-z0-9])/i.test(String(rest || ""));
 }
 
-function parseLine(line) {
+function parseLine(line, ids = null) {
   let l = String(line || "").trim();
   if (!l || /^\|?[\s:|-]+\|?$/.test(l)) return null;
   l = l.replace(/^\s*(?:[-*+•]|\d+[.)]|\[[ xX]\])\s*/, "").replace(/\*\*/g, "").replace(/`/g, "");
@@ -145,7 +162,7 @@ function parseLine(line) {
   if (l.startsWith("|")) {
     const cells = l.split("|").map((c) => c.trim()).filter(Boolean);
     if (cells.length >= 2) {
-      const id = normId(cells[0]);
+      const id = normId(cells[0], ids);
       const status = normStatus(cells[1]);
       if (cells.length >= 3 && continuesWithAlternative("| " + cells[2])) return null;
       if (id && status) return { id, status, evidence: cleanEvidence(cells.slice(2).join(" ")) };
@@ -156,20 +173,20 @@ function parseLine(line) {
   // "goal: pass — evidence", "goal — PASS: evidence", "[pass] goal — evidence", "goal ✅ evidence"
   let m = l.match(/^\[?\s*(pass(?:ed)?|fail(?:ed)?|n\.?\/?a\.?|ok|✅|❌|✓|✗)\s*\]?\s+([a-zA-Z][\w .\/&-]{0,40}?)\s*(?:[:—–|-]\s*(.*))?$/i);
   if (m) {
-    const id = normId(m[2]);
+    const id = normId(m[2], ids);
     const status = normStatus(m[1]);
     if (id && status) return { id, status, evidence: cleanEvidence(m[3]) };
   }
   m = l.match(/^([a-zA-Z0-9][\w .\/&()'-]{0,48}?)\s*(?::|—|–|\||-{1,2}>?|=)\s*(?:\[)?\s*(pass(?:ed)?|fail(?:ed|ure)?|n\.?\/?a\.?|na|not applicable|ok|partial|✅|❌|✓|✗)\b\]?\s*(.*)$/i);
   if (m) {
-    const id = normId(m[1]);
+    const id = normId(m[1], ids);
     const status = normStatus(m[2]);
     if (id && status && continuesWithAlternative(m[3])) return null;
     if (id && status) return { id, status, evidence: cleanEvidence(m[3]) };
   }
   m = l.match(/^([a-zA-Z][\w .\/&'-]{0,40}?)\s+(✅|❌|✓|✗)\s*(.*)$/);
   if (m) {
-    const id = normId(m[1]);
+    const id = normId(m[1], ids);
     const status = normStatus(m[2]);
     if (id && status) return { id, status, evidence: cleanEvidence(m[3]) };
   }
@@ -177,13 +194,14 @@ function parseLine(line) {
 }
 
 // Returns { status: "pass"|"fail"|"incomplete"|"missing", items: [...], reported: n }
-export function parseSelfCheck(text) {
+export function parseSelfCheck(text, expected = null) {
+  const ids = Array.isArray(expected) && expected.length ? expected.map((x) => (typeof x === "string" ? { id: x } : x)) : null;
   const raw = String(text || "");
-  if (!raw.trim()) return summarize([]);
+  if (!raw.trim()) return summarize([], ids);
   const t = raw.split("\n").filter((l) => !/^\s*\{"type"/.test(l)).join("\n");
   const found = new Map();
   const add = (it) => { if (it) found.set(it.id, it); }; // later mentions win (e.g. after a nudge)
-  for (const it of parseJsonBlock(t)) add(it);
+  for (const it of parseJsonBlock(t, ids)) add(it);
 
   const lines = t.split("\n");
   // Prefer lines after the last SELF-CHECK header; fall back to checklist-looking lines anywhere.
@@ -192,7 +210,7 @@ export function parseSelfCheck(text) {
   const scan = (from, to) => {
     let hits = 0;
     for (let i = from; i < to; i++) {
-      const it = parseLine(lines[i]);
+      const it = parseLine(lines[i], ids);
       if (it) { add(it); hits++; }
       else if (hits && /^\s*#{1,6}\s/.test(lines[i])) break;
     }
@@ -203,19 +221,23 @@ export function parseSelfCheck(text) {
   if (!hits && headerIdx < 0) {
     // No header: accept only if at least 3 distinct checklist ids appear as "id: status" lines.
     const loose = new Map();
-    for (const l of lines) { const it = parseLine(l); if (it) loose.set(it.id, it); }
-    if (loose.size >= 3) for (const it of loose.values()) add(it);
+    for (const l of lines) { const it = parseLine(l, ids); if (it) loose.set(it.id, it); }
+    const need = ids ? Math.min(3, ids.filter((x) => !x.conditional).length || 1) : 3;
+    if (loose.size >= need) for (const it of loose.values()) add(it);
   }
-  return summarize([...found.values()]);
+  return summarize([...found.values()], ids);
 }
 
-function summarize(items) {
-  const order = new Map(IDS.map((id, i) => [id, i]));
-  const sorted = items.slice().sort((a, b) => order.get(a.id) - order.get(b.id));
+function summarize(items, ids = null) {
+  const all = ids ? ids.map((x) => x.id) : IDS;
+  // Conditional domain checks count only when the worker reported them.
+  const required = ids ? ids.filter((x) => !x.conditional).map((x) => x.id) : IDS;
+  const order = new Map(all.map((id, i) => [id, i]));
+  const sorted = items.filter((i) => order.has(i.id)).slice().sort((a, b) => order.get(a.id) - order.get(b.id));
   if (!sorted.length) return { status: "missing", items: [], reported: 0, passed: 0, failed: 0 };
   const failed = sorted.filter((i) => i.status === "fail").length;
   const passed = sorted.filter((i) => i.status === "pass").length;
-  const missingIds = IDS.filter((id) => !sorted.some((i) => i.id === id));
+  const missingIds = required.filter((id) => !sorted.some((i) => i.id === id));
   const status = failed ? "fail" : missingIds.length ? "incomplete" : "pass";
   return { status, items: sorted, reported: sorted.length, passed, failed, missingIds };
 }
@@ -267,11 +289,12 @@ export function mergeSelfCheckOutput(previous, current) {
   return a + "\n\n--- Self-check follow-up ---\n" + b;
 }
 
-export function mergeFollowUpSelfCheck(previous, output) {
-  const parsed = parseSelfCheck(output);
+export function mergeFollowUpSelfCheck(previous, output, expected = null) {
+  const parsed = parseSelfCheck(output, expected);
   if (!previous || previous.status === "missing" || parsed.status === "pass") return parsed;
   if (parsed.status === "missing") return previous;
   const byId = new Map((previous.items || []).map((i) => [i.id, i]));
   for (const i of parsed.items) byId.set(i.id, i);
-  return summarize([...byId.values()]);
+  const ids = Array.isArray(expected) && expected.length ? expected.map((x) => (typeof x === "string" ? { id: x } : x)) : null;
+  return summarize([...byId.values()], ids);
 }

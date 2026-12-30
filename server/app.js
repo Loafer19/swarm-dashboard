@@ -23,6 +23,7 @@ import { createPlaybooks } from "./store/playbooks.js";
 import { createMissions } from "./store/missions.js";
 import { createMemoryScopes } from "./store/memory-scopes.js";
 import { createMemoryRetro } from "./store/memory-retro.js";
+import { createCheckSuggestions } from "./store/check-suggestions.js";
 import { createTopologies } from "./store/topologies.js";
 import { createProjects } from "./store/projects.js";
 import { createTriggers } from "./store/triggers.js";
@@ -61,16 +62,19 @@ const topologies = createTopologies();
 const projects = createProjects({ memoryScopes, topologies });
 getRegistry().local?.setProjects?.(projects);
 const memoryRetro = createMemoryRetro({ memoryScopes, projects });
-const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, memoryRetro, projects });
+const checkSuggestions = createCheckSuggestions({ memoryScopes, projects });
+const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, memoryRetro, projects, checkSuggestions });
 projects.setMissions(missions);
 playbooks.setMissions?.(missions);
 playbooks.setProjects?.(projects);
+playbooks.setMemoryScopes?.(memoryScopes);
 memoryScopes.setMissions(missions);
 memory.listCommentNodes = listNodes;
 const triggers = createTriggers({ memory, missions, playbooks, projects });
 missions.setTriggers?.(triggers);
 playbooks.setTriggers?.(triggers);
 runtime.setMissions(missions);
+runtime.setCheckSuggestions(checkSuggestions);
 runtime.setEnforcer(createBudgetEnforcer({ memory, demoStore, refresh: (b) => runtime.refresh(b) }));
 const control = createControl({ memory, demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
 
@@ -92,6 +96,7 @@ const MUTATION_ENTITIES = [
   [/^\/api\/missions/, "mission"],
   [/^\/api\/projects/, "project"],
   [/^\/api\/memory-scopes\/retro/, "approval"],
+  [/^\/api\/memory-checks/, "approval"],
   [/^\/api\/memory/, "memory"],
   [/^\/api\/workers/, "workers"],
   [/^\/api\/topologies/, "topology"],
@@ -123,7 +128,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers });
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers, checkSuggestions });
 // The removed /healthz must not fall through to the SPA (which would answer 200 with HTML).
 app.all(/^\/healthz\/?$/i, (_req, res) => res.status(404).type("text/plain").send("Not found"));
 const dist = path.join(__dirname, "..", "web", "dist");
@@ -254,6 +259,26 @@ memory.telegram = createTelegram({
   budgets: { effective: () => effectiveCompanyDailyBudget(DAILY_BUDGET_USD) },
 });
 memory.telegram.start();
+// Check suggestions from repeated review rejections appear in the Telegram Approvals screen.
+if (memory.telegram.registerApprovalSource && memory.telegram.sourceButton) {
+  const sb = memory.telegram.sourceButton;
+  memory.telegram.registerApprovalSource({
+    id: "checksug",
+    label: "☑️ Check suggestions",
+    list: () => checkSuggestions.list({ status: "pending" }).map((x) => ({
+      id: x.id,
+      title: "→ " + (x.targetScopeName || x.targetScopeId) + " · " + x.reasonLabel,
+      detail: x.text,
+    })),
+    actions: (it) => [sb("checksug", "a", "✅ Add check", it.id), sb("checksug", "r", "❌ Reject", it.id)],
+    onAction: (action, id) => {
+      if (action === "a") { checkSuggestions.accept(id, { actor: "telegram" }); return "Check added"; }
+      if (action === "r") { checkSuggestions.reject(id, { actor: "telegram" }); return "Rejected"; }
+      return null;
+    },
+  });
+}
+
 // Retro proposals from Memory v1 appear in the Telegram Approvals screen.
 if (memory.telegram.registerApprovalSource && memory.telegram.sourceButton) {
   const sb = memory.telegram.sourceButton;

@@ -11,6 +11,7 @@ import {
 } from "../api.js";
 import { Badge, Button, ConfirmDeleteButton, DrawerShell, Input, Select, Textarea } from "../ui/index.js";
 import { pushToast } from "../toast.js";
+import MemoryChecksPanel from "./MemoryChecksPanel.jsx";
 
 const ENTRY_TYPES = ["fact", "rule", "contract", "decision", "gotcha", "handbook-step", "note"];
 const LAYER_LABELS = { global: "Global", project: "Project", domain: "Domain", handbook: "Handbook" };
@@ -136,6 +137,7 @@ export default function MemoryManager({
     for (const sc of visibleScopes) {
       if (layer !== "all" && sc.scopeType !== layer) continue;
       for (const it of sc.items || []) {
+        if (it.type === "check") continue; // shown in the Self-checks panel
         const st = it.status || "active";
         if (statusFilter !== "all" && st !== statusFilter) continue;
         if (entryType !== "all" && (it.type || "fact") !== entryType) continue;
@@ -322,6 +324,7 @@ export default function MemoryManager({
 
   return (
     <div className="space-y-4" data-memory-manager="v1">
+      <MemoryChecksPanel scopes={visibleScopes} project={project} onRefresh={onRefresh} />
       {/* Over-limit warning banner (no silent eviction) */}
       {overLimitScopes.length > 0 && (
         <div className="mem-warn-banner p-3 rounded flex items-start gap-2.5 text-xs">
@@ -547,7 +550,7 @@ export default function MemoryManager({
                 onValueChange={setEntryType}
                 options={[
                   { value: "all", label: "Type: All" },
-                  ...ENTRY_TYPES.map((t) => ({ value: t, label: t })),
+                  ...ENTRY_TYPES.map((t) => ({ value: t, label: t === "check" ? "check (self-check)" : t })),
                 ]}
               />
             </div>
@@ -639,7 +642,7 @@ export default function MemoryManager({
             </p>
             <div className="space-y-2">
               {handbooks.map((hb) => {
-                const steps = (hb.items || []).filter((it) => (it.status || "active") === "active");
+                const steps = (hb.items || []).filter((it) => (it.status || "active") === "active" && it.type !== "check");
                 return (
                   <div key={hb.id} className="mem-entry-card p-3 rounded space-y-1.5" data-handbook={hb.id}>
                     <div className="flex items-center justify-between gap-2">
