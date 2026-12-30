@@ -70,4 +70,8 @@ export function mountMissions(app, engine, { ciGate = null } = {}) {
   app.post("/api/missions/:id/mailbox", wrap((req) => engine.postMailbox(req.params.id, req.body || {}, "ui")));
   app.post("/api/missions/:id/stop", wrap((req) => ({ ok: true, mission: engine.stop(req.params.id, "ui") })));
   app.post("/api/missions/:id/resume", wrap((req) => ({ ok: true, mission: engine.resume(req.params.id, req.body || {}, "ui") })));
+  app.patch("/api/missions/:id/workers/:workerId", wrap((req) => ({
+    ok: true,
+    mission: engine.assignWorkerNode(req.params.id, req.params.workerId, req.body?.topologyNodeId ?? req.body?.nodeId ?? null),
+  })));
 }

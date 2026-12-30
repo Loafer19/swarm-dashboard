@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   Activity, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bot, ClipboardList, Database, Folder, FolderGit2, Layers, LayoutDashboard, Search, SlidersHorizontal, Workflow, Check, ChevronDown, ChevronUp, Clock, Coins, Copy, Cpu, Flag, ExternalLink, GitBranch, GitMerge, GitPullRequest, Hand, HeartPulse, Lock, Mail, Play, Plus, RefreshCw, RotateCcw, Send, ShieldCheck, Sparkles, Square, X,
 } from "lucide-react";
-import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, listTopologies, listWorkers, missionIsArchived, MISSIONS_LIST_PATH, promoteMemory, runMissionGate } from "../api.js";
+import { api, clearFinishedMissions, deleteMission, listMemoryScopes, listProjects, listRepos, assignMissionWorkerNode, listTopologies, listWorkers, missionIsArchived, MISSIONS_LIST_PATH, promoteMemory, runMissionGate } from "../api.js";
 import LiveRunPanel from "./LiveRunPanel.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList, fmtBytes } from "../ui/ArtifactList.jsx";
@@ -11,6 +11,7 @@ import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import { useCiGate, CiGateBadge, ciGateBlocks } from "../ui/CiGate.jsx";
 import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
+import { parentsOf } from "./topologyMatrixModel.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
@@ -1829,6 +1830,8 @@ export default function MissionsPanel({
   const detailSeq = useRef(0);
   const [selectedId, setSelectedId] = useState(initialMissionId || null);
   const [selectedWorker, setSelectedWorker] = useState(null);
+  const [missionTopo, setMissionTopo] = useState(null);
+  const [assigningNode, setAssigningNode] = useState(false);
   const [supervisorOpen, setSupervisorOpen] = useState(false);
   const [workerGroup, setWorkerGroup] = useState(null);
   const [newOpen, setNewOpen] = useState(false);
@@ -2086,6 +2089,35 @@ export default function MissionsPanel({
     if (selectedDetail?.id === selectedId) return selectedDetail;
     return missions.find((m) => m.id === selectedId) || null;
   }, [missions, selectedDetail, selectedId]);
+
+  useEffect(() => {
+    const tid = shown?.topologyId;
+    if (!tid) { setMissionTopo(null); return; }
+    let alive = true;
+    listTopologies().then((r) => {
+      if (!alive) return;
+      const found = (r?.topologies || []).find((t) => t.id === tid) || null;
+      setMissionTopo(found);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [shown?.topologyId]);
+
+  const handleAssignWorkerNode = async (workerId, nextNodeId) => {
+    if (!shown?.id || !workerId) return;
+    setAssigningNode(true);
+    try {
+      const res = await assignMissionWorkerNode(shown.id, workerId, nextNodeId === "__auto__" ? null : nextNodeId);
+      if (res?.mission) {
+        setSelectedDetail(res.mission);
+        setMissions((prev) => prev.map((x) => (x.id === res.mission.id ? summarizeMission(res.mission) : x)));
+      }
+      pushToast({ ok: true, text: nextNodeId === "__auto__" ? "Cleared explicit node assignment" : "Assigned worker to topology node" });
+    } catch (ex) {
+      pushToast({ ok: false, text: ex?.message || "Failed to assign node" });
+    } finally {
+      setAssigningNode(false);
+    }
+  };
 
   const liveSelectedWorker = useMemo(() => {
     if (!selectedWorker || !shown) return null;
@@ -2593,6 +2625,26 @@ export default function MissionsPanel({
               Agent: <span className="text-white/85">{liveSelectedWorker.agentName || "worker"}</span>
               {liveSelectedWorker.issueIdentifier ? " · " + liveSelectedWorker.issueIdentifier : ""}
             </div>
+            {missionTopo && (
+              <label className="pb-field" data-worker-node-picker="1">
+                <span>Topology node (branch memory & handbook)</span>
+                <Select
+                  ariaLabel="Worker topology node"
+                  disabled={assigningNode}
+                  value={liveSelectedWorker.topologyNodeId || "__auto__"}
+                  onValueChange={(v) => handleAssignWorkerNode(liveSelectedWorker.id, v)}
+                  options={[
+                    { value: "__auto__", label: "Auto (match by agent/role)" },
+                    ...(missionTopo.nodes || [])
+                      .filter((n) => n.kind === "agent")
+                      .map((n) => {
+                        const parents = parentsOf(missionTopo, n.id).map((id) => missionTopo.nodes.find((x) => x.id === id)?.label).filter(Boolean);
+                        return { value: n.id, label: (parents.length ? parents.join(", ") + " → " : "") + n.label + " (" + (n.role || "worker") + ")" };
+                      }),
+                  ]}
+                />
+              </label>
+            )}
             {liveSelectedWorker.error && (
               <div className="p-2.5 rounded-md bg-red-500/10 border border-red-500/30 mono text-[11px] text-red-300">
                 {liveSelectedWorker.error}

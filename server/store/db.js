@@ -643,6 +643,7 @@ const KNOWN_STORE_FILES = [
   "local-agents.json",
   "worker-drains.json",
   "topologies.json",
+  "roles.json",
   "budgets.json",
   "plugins.json",
   "adapter-mode.json",

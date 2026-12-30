@@ -11,6 +11,7 @@ import { mountPlaybooks } from "./playbooks.js";
 import { mountMissions } from "./missions.js";
 import { mountMemoryScopes } from "./memory-scopes.js";
 import { mountTopologies } from "./topologies.js";
+import { mountRoles } from "./roles.js";
 import { mountPlugins } from "./plugins.js";
 import { mountLocal } from "./local.js";
 import { mountWorkers } from "./workers.js";
@@ -25,7 +26,7 @@ import { attachSnapshotSeq } from "./snapshot-sync.js";
 import { readSyncSince, syncHead } from "../store/sync-log.js";
 import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
-export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers, checkSuggestions = null }) {
+export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, roles = null, projects, triggers, checkSuggestions = null }) {
   const ciGate = missions ? createCiGate({ missions, projects }) : null;
   registerCiGate(ciGate);
   mountAuth(app);
@@ -59,6 +60,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (missions) mountMetrics(app, { missions, projects, ciGate });
   if (memoryScopes) mountMemoryScopes(app, memoryScopes, { retro: memoryRetro, missions, checkSuggestions, projects });
   if (topologies) mountTopologies(app, topologies);
+  if (roles) mountRoles(app, roles);
   if (missions) mountArtifacts(app, missions);
   if (projects) mountProjects(app, projects);
   if (triggers) mountTriggersApi(app, triggers);

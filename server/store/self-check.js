@@ -1,3 +1,4 @@
+import { workerBaseType } from "./roles.js";
 import { checklistLinesFor, reportIds } from "./memory-checks.js";
 // Worker self-check before review.
 // ONE shared checklist used by coding-worker prompts (check, fix, report a SELF-CHECK block)
@@ -266,7 +267,7 @@ const CODE_RE = /(\bimplement|\bfix\b|\bbuild\b|\badd\b|\bchange\b|refactor|pull
 
 // Which workers go through the self-check. Coders only; skip reviewer/researcher/qa and report-only tasks.
 export function selfCheckApplies(w, m = null) {
-  if (!w || (w.role || "coder") !== "coder") return false;
+  if (!w || workerBaseType(w) !== "code") return false;
   const text = String(w.title || "") + "\n" + String(w.prompt || "");
   if (REPORT_ONLY_RE.test(text) && !CODE_RE.test(text)) return false;
   if (m && REPORT_ONLY_RE.test(String(m.title || "")) && !CODE_RE.test(String(m.title || "") + "\n" + text)) return false;
@@ -274,7 +275,7 @@ export function selfCheckApplies(w, m = null) {
 }
 
 export function isReviewerLike(w) {
-  return Boolean(w) && w.role === "reviewer";
+  return Boolean(w) && workerBaseType(w) === "review";
 }
 
 // Keep the checklist and footer when the task body is too long.

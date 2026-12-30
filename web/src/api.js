@@ -162,3 +162,18 @@ export async function downloadBackup() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
+
+// Unified roles registry
+export const listRoles = () => api("/api/roles");
+export const getRole = (id) => api("/api/roles/" + encodeURIComponent(id));
+export const createRole = (body) => api("/api/roles", { method: "POST", body: JSON.stringify(body) });
+export const updateRole = (id, body) => api("/api/roles/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(body) });
+export const deleteRole = (id) => api("/api/roles/" + encodeURIComponent(id), { method: "DELETE" });
+export const ensureRoleHandbook = (id) => api("/api/roles/" + encodeURIComponent(id) + "/handbook", { method: "POST" });
+
+// Explicit worker -> topology node assignment
+export const assignMissionWorkerNode = (missionId, workerId, topologyNodeId) =>
+  api("/api/missions/" + encodeURIComponent(missionId) + "/workers/" + encodeURIComponent(workerId), {
+    method: "PATCH",
+    body: JSON.stringify({ topologyNodeId: topologyNodeId || null }),
+  });

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Bot, Pause, Play, Plus, Settings } from "lucide-react";
 import {
-  api, createLocalAgent, deleteLocalAgent, localAgents as fetchLocalAgents, localStatus,
+  api, createLocalAgent, deleteLocalAgent, listRoles, localAgents as fetchLocalAgents, localStatus,
   setLocalAdapter, updateLocalAgent,
 } from "../api.js";
 import { ago, fmtCost, fmtDur, fmtNum, statusColor } from "../App.jsx";
@@ -26,7 +26,7 @@ const CLI_OPTIONS = [
 
 const EMPTY_FORM = {
   name: "",
-  role: "engineer",
+  role: "coder",
   cli: "grok",
   customCommand: "",
   repoPath: "",
@@ -88,6 +88,8 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
     enabled: localConfig.enabled !== false,
   } : { ...EMPTY_FORM }));
   const [rtBusy, setRtBusy] = useState(false);
+  const [roles, setRoles] = useState([]);
+  useEffect(() => { listRoles().then((r) => setRoles(r?.roles || [])).catch(() => {}); }, []);
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -280,7 +282,19 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
                     <Input value={form.name} onChange={setField("name")} placeholder="Frontend" className="mt-1" />
                   </label>
                   <label className="block text-xs text-white/60">Role
-                    <Input value={form.role} onChange={setField("role")} placeholder="engineer" className="mt-1" />
+                    <div className="mt-1">
+                      <Select
+                        ariaLabel="Agent role"
+                        value={form.role || "coder"}
+                        onValueChange={(role) => setForm((prev) => ({ ...prev, role }))}
+                        options={(() => {
+                          const cur = form.role || "coder";
+                          const opts = roles.map((r) => ({ value: r.id, label: r.name + " · " + r.baseType }));
+                          if (cur && !opts.some((o) => o.value === cur)) opts.unshift({ value: cur, label: cur });
+                          return opts.length ? opts : [{ value: cur, label: cur }];
+                        })()}
+                      />
+                    </div>
                   </label>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

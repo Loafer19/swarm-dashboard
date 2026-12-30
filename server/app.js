@@ -25,6 +25,7 @@ import { createMemoryScopes } from "./store/memory-scopes.js";
 import { createMemoryRetro } from "./store/memory-retro.js";
 import { createCheckSuggestions } from "./store/check-suggestions.js";
 import { createTopologies } from "./store/topologies.js";
+import { createRoles } from "./store/roles.js";
 import { createProjects } from "./store/projects.js";
 import { createTriggers } from "./store/triggers.js";
 import { authed } from "./routes/auth.js";
@@ -59,11 +60,13 @@ const playbooks = createPlaybooks({ memory, refresh: (b) => runtime.refresh(b) }
 runtime.setPlaybooks(playbooks);
 const memoryScopes = createMemoryScopes();
 const topologies = createTopologies();
+const roles = createRoles({ memoryScopes });
+roles.migrate({ topologies, localCli: getRegistry().local, memoryScopes });
 const projects = createProjects({ memoryScopes, topologies });
 getRegistry().local?.setProjects?.(projects);
 const memoryRetro = createMemoryRetro({ memoryScopes, projects });
 const checkSuggestions = createCheckSuggestions({ memoryScopes, projects });
-const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, memoryRetro, projects, checkSuggestions });
+const missions = createMissions({ memory, refresh: (b) => runtime.refresh(b), topologies, memoryScopes, memoryRetro, projects, checkSuggestions, roles });
 projects.setMissions(missions);
 playbooks.setMissions?.(missions);
 playbooks.setProjects?.(projects);
@@ -100,6 +103,7 @@ const MUTATION_ENTITIES = [
   [/^\/api\/memory/, "memory"],
   [/^\/api\/workers/, "workers"],
   [/^\/api\/topologies/, "topology"],
+  [/^\/api\/roles/, "role"],
   [/^\/api\/budgets/, "budget"],
   [/^\/api\/playbooks/, "playbook"],
   [/^\/api\/playbook-runs/, "playbook_run"],
@@ -128,7 +132,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers, checkSuggestions });
+mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, roles, projects, triggers, checkSuggestions });
 // The removed /healthz must not fall through to the SPA (which would answer 200 with HTML).
 app.all(/^\/healthz\/?$/i, (_req, res) => res.status(404).type("text/plain").send("Not found"));
 const dist = path.join(__dirname, "..", "web", "dist");

@@ -4,6 +4,7 @@
 //   warn  - approve allowed, UI/Telegram show a warning (default)
 //   block - approve refused with 409 while any PR check is failing or pending
 import { pullStates as defaultPullStates } from "./github-prs.js";
+import { workerBaseType } from "./roles.js";
 
 export const CI_GATE_MODES = ["off", "warn", "block"];
 export const DEFAULT_CI_GATE = "warn";
@@ -17,7 +18,7 @@ const PR_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\
 
 export function missionPrUrls(m) {
   if (!m) return [];
-  const urls = [m.prUrl, ...(m.workers || []).filter((w) => w.role !== "reviewer").map((w) => w.prUrl)]
+  const urls = [m.prUrl, ...(m.workers || []).filter((w) => workerBaseType(w) !== "review").map((w) => w.prUrl)]
     .map((u) => String(u || "").trim().replace(/\/$/, ""))
     .filter((u) => PR_RE.test(u));
   return [...new Set(urls)].slice(0, 10);
