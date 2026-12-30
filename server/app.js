@@ -66,6 +66,7 @@ projects.setMissions(missions);
 playbooks.setMissions?.(missions);
 playbooks.setProjects?.(projects);
 memoryScopes.setMissions(missions);
+memory.listCommentNodes = listNodes;
 const triggers = createTriggers({ memory, missions, playbooks, projects });
 missions.setTriggers?.(triggers);
 playbooks.setTriggers?.(triggers);

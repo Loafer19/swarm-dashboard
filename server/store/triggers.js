@@ -2,6 +2,7 @@
 // Persisted in SQLite (triggers + trigger_runs + meta.triggers_paused).
 import crypto from "node:crypto";
 import { openDatabase, databaseTransaction } from "./db.js";
+import { createPrReviewComments } from "./pr-review-comments.js";
 import {
   DEFAULT_TZ,
   isValidTimeZone,
@@ -168,6 +169,7 @@ function normalizeTriggerInput(input = {}, existing = null) {
           .map((r) => ({ path: String(r.path).trim().slice(0, 120), value: String(r.value ?? "").trim().slice(0, 200) }))
       : [];
     webhook = {
+      githubComments: (raw.githubComments ?? existing?.webhook?.githubComments) === true,
       secret,
       rateLimitPerMin,
       filter: {
@@ -244,6 +246,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
   let playbooksRef = playbooks;
   let projectsRef = projects;
   let timer = null;
+  let prComments = null;
 
   // Per-trigger in-memory sliding window for webhook rate limiting (triggerId -> number[] timestamps)
   const rateWindows = new Map();
@@ -467,7 +470,15 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     return run;
   }
 
-  function executeTrigger(trigger, {
+  function executeTrigger(trigger, options = {}) {
+    const run = executeTriggerInner(trigger, options);
+    if (prComments && options.githubComment && trigger.webhook?.githubComments === true) {
+      prComments.record(trigger, run, options.payload, options.delivery || "");
+    }
+    return run;
+  }
+
+  function executeTriggerInner(trigger, {
     fireKind = trigger.kind,
     payload = null,
     event = null,
@@ -475,6 +486,8 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     chainIds = [],
     sourceEvent = null,
     ignoreGuards = false,
+    githubComment = false,
+    delivery = "",
   } = {}) {
     const ts = nowIso();
     const baseRun = {
@@ -511,7 +524,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
           if (q.length >= MAX_QUEUE_PER_TRIGGER) {
             return recordResult(trigger, { ...baseRun, status: "skipped", reason: "queue_full" });
           }
-          q.push({ fireKind, payload, event, chainDepth, chainIds, sourceEvent });
+          q.push({ fireKind, payload, event, chainDepth, chainIds, sourceEvent, githubComment, delivery });
           queues.set(trigger.id, q);
           return recordResult(trigger, { ...baseRun, status: "queued", reason: "concurrency_queue" });
         }
@@ -626,6 +639,8 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       fireKind: "webhook",
       payload,
       sourceEvent: String(eventHeader).slice(0, 80),
+      githubComment: t.webhook?.githubComments === true && String(headers["x-github-event"] || "").toLowerCase() === "pull_request",
+      delivery: String(headers["x-github-delivery"] || "").slice(0, 120),
     });
     return { ok: true, status: run.status, reason: run.reason, run };
   }
@@ -774,8 +789,17 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     return fired;
   }
 
+  prComments = createPrReviewComments({
+    db,
+    projects: { get: (id) => projectsRef?.get(id) },
+    missions: { get: (id) => missionsRef.get(id) },
+    getTriggers: readAllRaw,
+    getNodes: () => memory.listCommentNodes?.() || [],
+  });
+
   function boot() {
     if (timer) return;
+    prComments.start();
     // Initial check shortly after boot (respects lastScheduledSlot so restarts don't double-fire).
     setTimeout(() => { try { tickCron(); } catch {} }, 1500).unref?.();
     timer = setInterval(() => { try { tickCron(); } catch {} }, Math.max(2000, tickMs));
@@ -783,6 +807,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
   }
 
   function stop() {
+    prComments?.stop();
     if (timer) { clearInterval(timer); timer = null; }
   }
 
