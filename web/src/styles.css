@@ -4586,7 +4586,29 @@ button.kpi-tile:hover {
 /* Worker self-check chip + expandable claims list */
 .msn-worker-slot { display: flex; flex-direction: column; min-width: 0; }
 .msn-worker-slot > .msn-worker-row { flex: 1; }
-.msn-selfcheck { margin-top: 4px; min-width: 0; }
+.msn-worker-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.msn-worker-card:has(> .msn-worker-row:hover) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--surface-2) 90%, transparent);
+}
+.msn-worker-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.msn-worker-card > .msn-worker-row,
+.msn-worker-card > .msn-worker-row:hover,
+.msn-worker-card > .msn-worker-row.selected {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.msn-worker-card > .msn-worker-row { flex: 0 0 auto; }
+.msn-selfcheck { margin: 0 12px 10px; padding-top: 8px; border-top: 1px solid var(--border); min-width: 0; }
 .msn-selfcheck-chip {
   display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none;
   font-size: 10px; padding: 2px 7px; border-radius: 999px; max-width: 100%;
@@ -4602,16 +4624,16 @@ button.kpi-tile:hover {
 .msn-selfcheck[open] .msn-selfcheck-caret { transform: rotate(180deg); }
 .msn-selfcheck-nudged { opacity: 0.75; }
 .msn-selfcheck-list {
-  list-style: none; margin: 4px 0 0; padding: 6px 8px; border-radius: var(--radius-sm, 6px);
-  border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  list-style: none; margin: 8px 0 0; padding: 0;
   display: flex; flex-direction: column; gap: 3px; font-size: 11px;
 }
-.msn-selfcheck-item { display: grid; grid-template-columns: 14px minmax(0, auto) auto; gap: 2px 6px; align-items: baseline; color: var(--text); }
-.msn-selfcheck-mark { text-align: center; }
+.msn-selfcheck-item { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 6px; align-items: baseline; color: var(--text); padding: 2px 0; }
+.msn-selfcheck-name { grid-column: 2; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
+.msn-selfcheck-mark { grid-column: 1; grid-row: 1; text-align: center; }
 .msn-sc-pass .msn-selfcheck-mark { color: #34d399; }
 .msn-sc-fail .msn-selfcheck-mark, .msn-sc-fail .msn-selfcheck-status { color: #f87171; }
 .msn-sc-na .msn-selfcheck-mark, .msn-sc-missing .msn-selfcheck-mark { opacity: 0.55; }
-.msn-selfcheck-status { font-size: 10px; opacity: 0.7; }
+.msn-selfcheck-status { grid-column: 3; grid-row: 1; text-align: right; white-space: nowrap; font-size: 10px; opacity: 0.7; }
 .msn-selfcheck-evidence { grid-column: 2 / -1; font-size: 10.5px; color: color-mix(in srgb, var(--text) 62%, transparent); overflow-wrap: anywhere; }
 .msn-selfcheck-note { font-size: 10px; margin-top: 2px; color: color-mix(in srgb, var(--text) 50%, transparent); }
 [data-theme="paper"] .msn-selfcheck-pass .msn-selfcheck-chip, [data-theme="anime"] .msn-selfcheck-pass .msn-selfcheck-chip { color: #0f7a4d; border-color: rgba(15, 122, 77, 0.45); background: rgba(15, 122, 77, 0.08); }

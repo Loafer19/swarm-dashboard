@@ -1067,7 +1067,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
               const sel = selectedWorkerId === w.id;
               const attempts = Math.max(1, Number(w.iteration || 1));
               return (
-                <div key={w.id} className="msn-worker-slot">
+                <div key={w.id} className={"msn-worker-slot" + (w.selfCheck || w.selfCheckPending ? " msn-worker-card" + (sel ? " selected" : "") : "")}>
                 <button
                   type="button"
                   onClick={() => onSelectWorker(w)}
