@@ -422,29 +422,41 @@ export function createPrReviewComments({
     let held = false;
     while (!held) {
       try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
         const fd = fs.openSync(file, "wx");
         fs.writeFileSync(fd, String(process.pid));
         fs.closeSync(fd);
         held = true;
       } catch (e) {
-        if (e.code === "ENOENT") return fn();
-        if (e.code !== "EEXIST") throw e;
-        try {
-          const pid = Number(fs.readFileSync(file, "utf8"));
-          if (pid && pid !== process.pid) {
-            try { process.kill(pid, 0); }
-            catch { fs.unlinkSync(file); continue; }
-          }
-          if (Date.now() - fs.statSync(file).mtimeMs > 60000) fs.unlinkSync(file);
-        } catch {}
-        if (Date.now() - started > 20000) break;
+        if (e.code !== "EEXIST" && e.code !== "ENOENT") throw e;
+        if (e.code === "EEXIST") {
+          try {
+            const pid = Number(fs.readFileSync(file, "utf8"));
+            if (pid && pid !== process.pid) {
+              try { process.kill(pid, 0); }
+              catch (err) {
+                if (err && err.code === "ESRCH") {
+                  fs.unlinkSync(file);
+                  continue;
+                }
+              }
+            } else if (Date.now() - fs.statSync(file).mtimeMs > 60000) {
+              // Unreadable or own leftover lock. Do not steal a live holder.
+              fs.unlinkSync(file);
+              continue;
+            }
+          } catch {}
+        }
+        if (Date.now() - started > 20000) return undefined;
         await new Promise((r) => setTimeout(r, 40));
       }
     }
     try { return await fn(); }
     finally {
       if (held) {
-        try { fs.unlinkSync(file); } catch {}
+        try {
+          if (Number(fs.readFileSync(file, "utf8")) === process.pid) fs.unlinkSync(file);
+        } catch {}
       }
     }
   }
@@ -582,28 +594,9 @@ export function createPrReviewComments({
     }
   }
 
-  async function reconcileDuplicates(key) {
-    const rec = load().records[key];
-    if (!rec || rec.blocked || !rec.commentId) return;
-    const marked = await findMarked(rec);
-    if (marked.length < 2) return;
-    const keep = marked.find((c) => c.id === rec.commentId) || marked[marked.length - 1];
-    const d = desired(rec);
-    const body = renderComment(rec, d.mission, d.state, context(rec.projectId));
-    if (keep.body !== body) {
-      await gh(["api", "--method", "PATCH", "repos/" + rec.repo + "/issues/comments/" + keep.id, "--input", "-"], JSON.stringify({ body }));
-    }
-    await dropExtraMarkers(rec, keep.id);
-    if (keep.id !== rec.commentId) {
-      const cur = load();
-      if (cur.records[key]) {
-        cur.records[key].commentId = keep.id;
-        save(cur);
-      }
-    }
-  }
-
   let ticking = false;
+  let bootReconcile = true;
+  const reconciledAt = new Map();
   function tick() {
     if (ticking) return chain;
     ticking = true;
@@ -617,7 +610,11 @@ export function createPrReviewComments({
             const d = desired(rec);
             const wanted = d.state + (rec.skippedNotice ? "|skipped" : "");
             if (!rec.pending && rec.published === wanted) {
-              await withCommentLock(() => reconcilePublished(key));
+              const last = reconciledAt.get(key) || 0;
+              if (bootReconcile || Date.now() - last > 5 * 60 * 1000) {
+                const ran = await withCommentLock(async () => { await reconcilePublished(key); return true; });
+                if (ran) reconciledAt.set(key, Date.now());
+              }
               continue;
             }
             if (rec.failedState && rec.failedState !== wanted) {
@@ -634,6 +631,7 @@ export function createPrReviewComments({
         }
       } finally {
         ticking = false;
+        bootReconcile = false;
       }
     });
   }

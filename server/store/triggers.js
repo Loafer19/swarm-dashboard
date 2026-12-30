@@ -862,15 +862,11 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
 
 function storedMission(id) {
   if (!id) return null;
-  try {
-    openDatabase();
-    const raw = readJson("missions.json", []);
-    const hot = Array.isArray(raw) ? raw.find((m) => m && m.id === id) : null;
-    if (hot) return hot;
-    return readMissionArchive().find((m) => m && m.id === id) || null;
-  } catch {
-    return null;
-  }
+  openDatabase();
+  const raw = readJson("missions.json", []);
+  const hot = Array.isArray(raw) ? raw.find((m) => m && m.id === id) : null;
+  if (hot) return hot;
+  return readMissionArchive().find((m) => m && m.id === id) || null;
 }
 
   prComments = createPrReviewComments({
