@@ -6,7 +6,7 @@ import MemoryManager from "./MemoryManager.jsx";
 import { TopologyCards } from "./TopologyExplain.jsx";
 import {
   cloneTopology, createMemoryScope, createTopology, deleteMemoryScope, deleteTopology,
-  listMemoryScopes, listTopologies, updateMemoryScope, updateTopology,
+  listMemoryScopes, listRoles, listTopologies, localAgents as fetchLocalAgents, updateMemoryScope, updateTopology,
 } from "../api.js";
 import {
   AccessLegend, AccessMatrix, AddButton, HandbookPopover, LinkLegend, MobileAgents, RoleIcon, ScopeIcon,
@@ -42,6 +42,8 @@ function MemoryScopesTab({ scopes, setScopes }) {
 export default function TopologyStudio({ onLaunchMission }) {
   const [topologies, setTopologies] = useState([]);
   const [scopes, setScopes] = useState([]);
+  const [roles, setRoles] = useState([]);
+  const [agents, setAgents] = useState([]);
   const [draft, setDraft] = useState(null);
   const [savedSnap, setSavedSnap] = useState("");
   const [selected, setSelected] = useState(null);
@@ -73,11 +75,13 @@ export default function TopologyStudio({ onLaunchMission }) {
     let cancel = false;
     (async () => {
       try {
-        const [t, s] = await Promise.all([listTopologies(), listMemoryScopes()]);
+        const [t, s, r, a] = await Promise.all([listTopologies(), listMemoryScopes(), listRoles().catch(() => ({ roles: [] })), fetchLocalAgents().catch(() => ({ agents: [] }))]);
         if (cancel) return;
         const list = t.topologies || [];
         setTopologies(list);
         setScopes(s.scopes || []);
+        setRoles(r?.roles || []);
+        setAgents(a?.agents || []);
         if (list[0]) adopt(list[0]);
       } catch (err) { pushToast({ ok: false, text: err.message }); }
     })();
@@ -419,11 +423,40 @@ export default function TopologyStudio({ onLaunchMission }) {
                     <>
                       <label className="pb-field">
                         <span>Role</span>
-                        <Input value={selectedNode.role || ""} onChange={(e) => patchNode(selectedNode.id, { role: e.target.value })} aria-label="Node role" />
+                        <Select
+                          ariaLabel="Node role"
+                          value={selectedNode.role || "worker"}
+                          onValueChange={(roleId) => {
+                            const found = roles.find((r) => r.id === roleId);
+                            patchNode(selectedNode.id, {
+                              role: roleId,
+                              ...(found?.modelTier ? { modelTier: found.modelTier } : {}),
+                            });
+                          }}
+                          options={(() => {
+                            const cur = selectedNode.role || "worker";
+                            const list = roles.map((r) => ({ value: r.id, label: r.name + " · " + r.baseType }));
+                            if (cur && !list.some((o) => o.value === cur)) list.unshift({ value: cur, label: cur });
+                            return list.length ? list : [{ value: cur || "worker", label: cur || "worker" }];
+                          })()}
+                        />
                       </label>
                       <label className="pb-field">
-                        <span>Agent id (optional)</span>
-                        <Input value={selectedNode.agentId || ""} onChange={(e) => patchNode(selectedNode.id, { agentId: e.target.value || undefined })} aria-label="Agent id" />
+                        <span>Assigned agent (optional)</span>
+                        <Select
+                          ariaLabel="Assigned agent"
+                          value={selectedNode.agentId || "__any__"}
+                          onValueChange={(v) => patchNode(selectedNode.id, { agentId: v === "__any__" ? undefined : v })}
+                          options={(() => {
+                            const cur = selectedNode.agentId || "";
+                            const opts = [
+                              { value: "__any__", label: "Any agent matching role" },
+                              ...agents.map((ag) => ({ value: ag.id, label: ag.name + (ag.role ? " (" + ag.role + ")" : "") })),
+                            ];
+                            if (cur && !opts.some((o) => o.value === cur)) opts.push({ value: cur, label: cur });
+                            return opts;
+                          })()}
+                        />
                       </label>
                       <label className="pb-field">
                         <span>Model tier</span>
