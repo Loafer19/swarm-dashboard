@@ -48,23 +48,69 @@ function proseOnly(text) {
 // Reuse review blockers and add explicitly prioritised findings.
 export function extractFindings(text) {
   const lines = [];
-  let fence = false, skip = false;
+  let fence = false, skip = false, examples = false, detail = false;
+  const rated = (s) => /^\[?P[0-4]\]?(?:$|[\s:.—–-])/i.test(
+    s.trim().replace(/^(?:[-*+•]|\d+[.)]|#{1,6})\s+/, "").replace(/\*\*|__/g, ""));
+  const verification = /^(?:self[- ]?checks?|checks?|checked|verification|verified|contract check|confirmed against|summary|examples?|evidence)(?=$|[^\p{L}])/iu;
+  const sections = /^(?:blockers?|blocking issues|findings|non[- ]?blocking|optional|suggestions?|блокери|блокуючі зауваження|блокуючі проблеми|неблокуюч\p{L}*)(?=$|[^\p{L}])/iu;
+
   for (const raw of String(text || "").replace(/\r\n?/g, "\n").split("\n")) {
     const line = raw.trim();
     if (/^(?:\x60{3,}|~{3,})/.test(line)) { fence = !fence; continue; }
     if (fence || /^\s*\{"type"/.test(line) || line.startsWith(">")) continue;
     const p = line.replace(/^#{1,6}\s+/, "").replace(/\*\*|__/g, "");
-    if ((/^#{1,6}\s/.test(line) || /^\*\*[^*]+\*\*:?$/.test(line) || (/^[^\s*+-].*:$/.test(line) && !/^\d+[.)]\s/.test(line))) && !/^\[?P[0-4]\]?\s*[:.—–-]/i.test(p)) {
-      skip = /^(?:self[- ]?checks?|checks?|checked|verification|verified|contract check|confirmed against|summary|examples?|evidence)(?=$|[^\p{L}])/iu.test(p);
-      if (skip) { lines.push("## Checks"); continue; }
+    const boldOnly = /^\*\*[^*]+\*\*:?$/.test(line);
+    const section = /^#{1,6}\s/.test(line) ? !rated(line) :
+      (boldOnly && (verification.test(p) || sections.test(p))) ||
+      (sections.test(p) && /:$/.test(p));
+    if (section) {
+      skip = verification.test(p);
+      examples = false;
+      detail = false;
+      lines.push(raw);
+      continue;
     }
-    if (skip || (/^\s+/.test(raw) && /^(?:[-*+•]|\d+[.)])\s/.test(line)) || /^(?: {4}|\t)/.test(raw)) continue;
-    lines.push(raw);
+    if (skip) continue;
+
+    const nested = /^\s+/.test(raw) && /^(?:[-*+•]|\d+[.)])\s/.test(line);
+    if (nested) continue;
+    if (rated(line)) {
+      examples = false;
+      detail = false;
+    } else {
+      const label = p.replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
+      if (verification.test(label) && /:$/.test(label) && !/^(?:[-*+•]|\d+[.)])\s/.test(line)) {
+        examples = true;
+        lines.push("");
+        continue;
+      }
+      if (/^(?:impact|suggested fix(?:es)?|fix|recommendation|explanation)(?:\s*[:.—–-]|\s*$)/i.test(label)) {
+        detail = true;
+        lines.push("");
+        continue;
+      }
+      if (/^(?:[-*+•]|\d+[.)])\s/.test(line) || /^\*\*/.test(line)) {
+        if (!/^\*\*Confirmed/i.test(line)) detail = false;
+      }
+      if (examples || detail) {
+        // Plain detail paragraphs end at a blank line; examples end at the next explicit finding.
+        if (!line) detail = false;
+        continue;
+      }
+    }
+    if (/^(?: {4}|\t)/.test(raw)) {
+      // Keep indented descriptions, but not indented code that starts its own finding.
+      const previous = lines.findLast((x) => x.trim()) || "";
+      if (rated(line) || !previous || /^#{1,6}\s/.test(previous.trim())) continue;
+      lines.push(line);
+    } else lines.push(raw);
   }
-  const candidates = extractReviewBlockers(lines.join("\n"));
+
+  // Prioritised findings are read once below; the shared parser supplies unlabelled blockers.
+  const candidates = extractReviewBlockers(lines.join("\n")).filter((x) => !rated(x));
   for (let i = 0; i < lines.length; i++) {
+    if (!rated(lines[i])) continue;
     const item = lines[i].trim().replace(/^(?:[-*+•]|\d+[.)]|#{1,6})\s+/, "");
-    if (!/^\[?P[0-4]\]?(?:$|[\s:.—–-])/i.test(item.replace(/\*\*|__/g, ""))) continue;
     let finding = item;
     // Some findings put only the location on the priority line and the description below it.
     let j = i + 1;
@@ -72,20 +118,21 @@ export function extractFindings(text) {
     if (short && !lines[j]?.trim()) j++;
     for (; j < lines.length; j++) {
       const next = lines[j].trim();
-      if (!next || /^(?:[-*+•]\s|\d+[.)]\s|#|\*\*P[0-4]|P[0-4]\b|impact\s*:|suggested fix\s*:|fix\s*:)/i.test(next)) break;
+      if (!next || /^(?:[-*+•]\s|\d+[.)]\s|#)/.test(next) || rated(next) || (/^\*\*/.test(next) && !/^\*\*Confirmed/i.test(next))) break;
       finding += " " + next;
     }
     candidates.push(finding);
   }
+
   const out = [];
   for (const c of candidates) {
     const l = String(c).trim().replace(/^#{1,6}\s+/, "").replace(/\*\*|__/g, "")
       .replace(/^\[?P[0-4]\]?\s*(?:[:—–-]\s*)?/i, "").replace(/^(?:blocker|blocking)\s*[:—–-]\s*/i, "").trim();
-    if (/^(?:impact|suggested fix|fix|recommendation|minor|nit|optional)\s*[:.]/i.test(l)) continue;
+    if (/^(?:minor|nit|optional)\s*[:.]/i.test(l)) continue;
     if (/^["“«].*["”»](?:\s*(?:→|->|=>).*)?$/.test(l)) continue;
     if ((proseOnly(l).match(/\p{L}{3,}/gu) || []).filter((w) => !/^(?:null|undefined|true|false|confirmed|none|and|also)$/i.test(w)).length < 2) continue;
     const f = l.slice(0, 300);
-    if (!out.some((x) => x.startsWith(f) || f.startsWith(x))) out.push(f);
+    if (!out.includes(f)) out.push(f);
   }
   return out.slice(0, 12);
 }

@@ -166,6 +166,11 @@ async function afterRestart(dir) {
   const repeated = sug.recordReview(regression(61, "Request changes\n\n## Non-blocking\n\n**P2** — `server/store/other.js:9`. `storedMission` catches every error, including a busy SQLite read, and returns `null`."));
   check("a repeated finding in another file creates a suggestion", repeated.length === 1 && repeated[0].count === 2);
 
+
+  check("findings resume after examples but stay out of verification sections", JSON.stringify(extractFindings("Request changes\n## Blockers\n**P1** Pagination cursor is dropped on the second page.\nConfirmed against the PR file:\n- `input → null`\n**P1** Invoice recipient is replaced during export.\n## Checks\nNotes:\n- **P1** Invitation expires before delivery.\n")) === "[\"Pagination cursor is dropped on the second page.\",\"Invoice recipient is replaced during export.\"]");
+  check("impact and suggested fixes do not change finding categories", JSON.stringify(extractFindings("Request changes\n## Blockers\n**P1** Webhook signature comparison is not constant time.\nImpact: the tests never cover this branch.\nSuggested fix: add a regression test.\n**P2** `server/orders.js:4`. Confirmed.\n\n    Invoice recipient is replaced during export.")) === "[\"Webhook signature comparison is not constant time.\",\"`server/orders.js:4`. Confirmed. Invoice recipient is replaced during export.\"]");
+  check("distinct findings with a shared prefix remain separate", JSON.stringify(extractFindings("Request changes\n## Blockers\n- P1: Pagination cursor is dropped\n- P1: Pagination cursor is dropped after the filter changes")) === "[\"Pagination cursor is dropped\",\"Pagination cursor is dropped after the filter changes\"]");
+
   // Delete every handbook check, including all default checks, through the real store.
   const { workerSelfCheckBlock, reviewerSelfCheckBlock, parseSelfCheck, mergeFollowUpSelfCheck, needsNudge } = await import("../../server/store/self-check.js");
   const { expectedChecks, isDefaultResolution } = await import("../../server/store/memory-checks.js");
