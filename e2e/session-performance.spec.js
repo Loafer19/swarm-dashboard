@@ -130,6 +130,9 @@ test("3D graph updates statuses in place and rebuilds for added or removed agent
     state.issues[0].status = "in_progress";
     send();
     await expect(page.locator(".node-label.mini")).toHaveText("T-1");
+    state.issues[0].identifier = "T-2";
+    send();
+    await expect(page.locator(".node-label.mini")).toHaveText("T-2");
     state.runs = [];
     send();
     await expect(page.locator(".node-label.mini")).toHaveCount(0);

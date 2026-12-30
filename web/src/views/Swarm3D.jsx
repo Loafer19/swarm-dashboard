@@ -279,11 +279,12 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       p: state.projects.map((p) => [p.id, p.name]),
       a: state.agents.map((a) => [a.id, a.name, a.reportsTo, a.currentIssue?.projectId, a.projectIds]),
       i: state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).map((i) => [i.id, i.assigneeAgentId, i.projectId, i.parentId]),
-      h: flows.map((h) => h.id),
+      r: state.relations.filter((r) => r.type === "blocks").map((r) => [r.issueId, r.relatedIssueId]),
+      h: flows.map((h) => [h.id, h.fromAgentId, h.toAgentId, h.kind, h.issueId, h.issueIdentifier, h.title, h.at]),
     });
     const visualSig = JSON.stringify({
       a: state.agents.map((a) => [a.status, agentSubtitle(a), Math.round(heatOf(a) * 4)]),
-      i: state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).slice(0, 80).map((i) => [i.status, runningIssues.has(i.id)]),
+      i: state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).slice(0, 80).map((i) => [i.status, runningIssues.has(i.id), i.identifier]),
     });
     if (sig === w.signature) {
       if (visualSig !== w.visualSig) {
@@ -495,6 +496,11 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         if (on !== lastRunning) {
           setRunning(on);
           lastRunning = on;
+        }
+        if (issueLabel) {
+          const identifier = String(issue.identifier || "");
+          const name = issueLabel.element.querySelector(".nm");
+          if (name && name.textContent !== identifier) name.textContent = identifier;
         }
         if (issueEdge) issueEdge.active = on;
       });
