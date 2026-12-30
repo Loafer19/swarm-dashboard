@@ -1,8 +1,20 @@
 import { test, expect } from "@playwright/test";
 
-async function open(page, view) {
+test.beforeEach(async ({ page }) => {
   const login = await page.request.post("/api/login", { data: { password: process.env.E2E_PASSWORD || "e2e-pass" } });
   expect(login.ok()).toBeTruthy();
+  await page.goto("/?view=projects");
+  const modal = page.locator('[data-onboarding="1"]');
+  await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  // Onboarding appears on the first visit and stays dismissed for later tests.
+  await modal.waitFor({ state: "visible", timeout: 2000 }).catch(() => {});
+  if (await modal.isVisible()) {
+    await modal.locator('[data-ob-skip="1"]').click();
+    await expect(modal).toBeHidden();
+  }
+});
+
+async function open(page, view) {
   await page.goto("/?view=" + view);
 }
 
