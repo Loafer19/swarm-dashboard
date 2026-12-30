@@ -15,6 +15,8 @@ export const ENTRY_TYPES = new Set(["fact", "rule", "contract", "decision", "got
 export const ENTRY_STATUSES = new Set(["active", "stale", "superseded"]);
 
 export const MEMORY_SOFT_LIMIT = Math.max(20, Number(process.env.SWARM_MEMORY_SOFT_LIMIT || 200));
+// Standing guidance and decisions remain until the owner edits or replaces them.
+export const PERMANENT_MEMORY_TYPES = new Set(["rule", "contract", "decision", "check", "handbook-step"]);
 export const MEMORY_STALE_MISSIONS = Math.max(2, Number(process.env.SWARM_MEMORY_STALE_MISSIONS || 10));
 
 const SEED_AT = "2026-12-27T00:00:00.000Z";
@@ -114,6 +116,7 @@ export function cleanItem(raw, scopeCtx = {}) {
     status,
     supersededBy: status === "superseded" && raw.supersededBy ? String(raw.supersededBy).slice(0, 80) : null,
     staleReason: status === "stale" && raw.staleReason ? String(raw.staleReason).slice(0, 200) : null,
+    unusedMissions: Number.isInteger(raw.unusedMissions) && raw.unusedMissions >= 0 ? raw.unusedMissions : 0,
     useCount: Math.max(0, Number(raw.useCount || 0) || 0),
     lastUsedAt: raw.lastUsedAt || null,
     lastUsedMissionSeq: raw.lastUsedMissionSeq != null && Number.isFinite(Number(raw.lastUsedMissionSeq))
@@ -390,6 +393,8 @@ export function createMemoryScopes() {
     }
     let changed = (raw?.version || 1) < 2;
     scopes = stored.map(normalizeScope).filter(Boolean);
+    // Legacy counters were global across projects. Start fresh without changing any entry's status.
+    if (stored.some((s) => Array.isArray(s?.items) && s.items.some((it) => it && !Number.isInteger(it.unusedMissions)))) changed = true;
     if (!scopes.some((s) => s.id === "global")) {
       scopes.unshift(globalScope());
       changed = true;
@@ -524,7 +529,16 @@ export function createMemoryScopes() {
       s.items = patch.items
         .map((raw) => {
           const prev = raw?.id ? existingById.get(raw.id) : null;
-          return cleanItem(prev ? { ...prev, ...raw } : raw, ctx);
+          const next = cleanItem(prev ? { ...prev, ...raw, unusedMissions: prev.unusedMissions } : (raw && typeof raw === "object" ? { ...raw, unusedMissions: 0 } : raw), ctx);
+          if (next && prev) {
+            const fields = ["key", "text", "type", "tags", "enabled", "projectId", "author", "source"];
+            const edited = fields.some((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k]));
+            if ((next.status === "active" && (edited || prev.status !== "active"))
+              || (edited && next.status === "stale" && prev.status === "stale")) resetMemoryAging(next);
+          } else if (next) {
+            resetMemoryAging(next);
+          }
+          return next;
         })
         .filter(Boolean);
     }
@@ -605,6 +619,7 @@ export function createMemoryScopes() {
       if (payload.author) dup.author = normalizeAuthor(payload.author);
       if (payload.source) dup.source = { ...dup.source, ...normalizeSource(payload.source) };
       if (payload.projectId) dup.projectId = String(payload.projectId).slice(0, 80);
+      resetMemoryAging(dup);
       dup.updatedAt = nowIso();
       dup.seeded = false;
       s.updatedAt = dup.updatedAt;
@@ -679,6 +694,8 @@ export function createMemoryScopes() {
     if (patch.projectId !== undefined) it.projectId = patch.projectId ? String(patch.projectId).slice(0, 80) : null;
     if (patch.author) it.author = normalizeAuthor(patch.author);
     if (patch.source) it.source = { ...it.source, ...normalizeSource(patch.source) };
+    const edited = ["key", "text", "type", "tags", "enabled", "projectId", "author", "source"].some((k) => patch[k] != null || (k === "projectId" && patch[k] === null));
+    if (patch.status === "active" || (edited && patch.status !== "stale" && patch.status !== "superseded")) resetMemoryAging(it);
     it.updatedAt = nowIso();
     s.updatedAt = it.updatedAt;
     save();
@@ -716,6 +733,7 @@ export function createMemoryScopes() {
       projectId: payload.projectId || old.projectId || s.projectId || null,
       status: "active",
       tags: payload.tags ? normalizeTags(payload.tags) : old.tags,
+      unusedMissions: 0,
       lastUsedMissionSeq: missionSeq,
       seeded: false,
     }, ctx);
@@ -763,6 +781,7 @@ export function createMemoryScopes() {
       const it = (s.items || []).find((x) => x.id === entryId);
       if (!it) continue;
       it.useCount = (Number(it.useCount || 0) || 0) + 1;
+      it.unusedMissions = 0;
       it.lastUsedAt = nowIso();
       it.lastUsedMissionSeq = missionSeq;
       save();
@@ -779,29 +798,74 @@ export function createMemoryScopes() {
     return null;
   }
 
-  function recordMissionCompleted(missionId = null) {
+  function resetMemoryAging(it) {
+    it.unusedMissions = 0;
+    it.lastUsedMissionSeq = missionSeq;
+  }
+
+  // Automatic prompt injection is not a use: prompts can include unrelated padding entries.
+  // Only an explicit memory read, an edit or reactivation resets an entry's aging counter.
+  function recordMissionCompleted(missionId = null, context = null) {
     const all = load();
     missionSeq += 1;
     let staled = 0;
-    for (const s of all) {
-      if (s.id === "global" || s.scopeType === "handbook") continue;
-      for (const it of s.items || []) {
-        if (it.status !== "active" || it.seeded) continue;
-        const lastSeq = it.lastUsedMissionSeq != null ? it.lastUsedMissionSeq : 0;
-        if (missionSeq - lastSeq >= MEMORY_STALE_MISSIONS) {
-          it.status = "stale";
-          it.staleReason = `Unused for ${missionSeq - lastSeq} missions`;
-          it.updatedAt = nowIso();
-          staled++;
-          appendMemoryEvent({
-            event: "stale",
-            scopeId: s.id,
-            entryId: it.id,
-            key: it.key,
-            actor: "hygiene",
-            missionId,
-            detail: it.staleReason,
-          });
+    const mission = context?.mission || null;
+    const projects = Array.isArray(context?.projects) ? context.projects : [];
+    const projectIds = new Set((Array.isArray(mission?.projectIds) ? mission.projectIds : []).map(String));
+    const missionScopes = new Set();
+    if (mission?.projectScopeId) {
+      missionScopes.add(String(mission.projectScopeId));
+      for (const p of projects) {
+        if (p?.memoryScopeId === mission.projectScopeId) projectIds.add(String(p.id));
+      }
+      const direct = all.find((s) => s.id === mission.projectScopeId);
+      if (direct?.projectId) projectIds.add(String(direct.projectId));
+    }
+    for (const p of projects) {
+      if (p?.memoryScopeId && projectIds.has(String(p.id))) missionScopes.add(String(p.memoryScopeId));
+    }
+    const contextScopes = new Set((context?.scopeIds || []).map(String));
+
+    if (mission) {
+      for (const s of all) {
+        if (s.id === "global" || s.scopeType === "global" || s.scopeType === "handbook") continue;
+        const bindings = new Set(projects.filter((p) => p?.memoryScopeId === s.id).map((p) => String(p.id)));
+        if (s.projectId) bindings.add(String(s.projectId));
+        for (const it of s.items || []) {
+          if (it.status !== "active" || it.seeded || PERMANENT_MEMORY_TYPES.has(it.type)) continue;
+
+          let counts;
+          const projectBound = bindings.size > 0 || Boolean(it.projectId);
+          if (bindings.size) {
+            counts = missionScopes.has(String(s.id)) || [...bindings].some((id) => projectIds.has(id));
+            if (s.scopeType === "domain") counts = counts && contextScopes.has(String(s.id));
+          } else if (it.projectId) {
+            counts = projectIds.has(String(it.projectId));
+            if (s.scopeType === "domain") counts = counts && contextScopes.has(String(s.id));
+          } else {
+            counts = missionScopes.has(String(s.id)) || contextScopes.has(String(s.id));
+          }
+          if (!counts) continue;
+
+          it.unusedMissions = (Number(it.unusedMissions) || 0) + 1;
+          if (it.unusedMissions >= MEMORY_STALE_MISSIONS) {
+            it.status = "stale";
+            const detail = projectBound || (s.scopeType === "project" && missionScopes.has(String(s.id)))
+              ? "completed missions of this project"
+              : "completed missions that had this memory scope in context";
+            it.staleReason = "Not read for " + it.unusedMissions + " " + detail;
+            it.updatedAt = nowIso();
+            staled++;
+            appendMemoryEvent({
+              event: "stale",
+              scopeId: s.id,
+              entryId: it.id,
+              key: it.key,
+              actor: "hygiene",
+              missionId,
+              detail: it.staleReason,
+            });
+          }
         }
       }
     }
