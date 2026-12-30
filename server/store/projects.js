@@ -5,6 +5,7 @@ import { readJson, writeJson } from "./data-dir.js";
 import { openDatabase, readMissionArchive } from "./db.js";
 import { sanitizeAgentEnvMap } from "./agent-env.js";
 import { healthChecksAllowPrivate, probeHealthUrl } from "../runtime/health-url.js";
+import { normalizeCiGate } from "./ci-gate.js";
 
 const FILE = "projects.json";
 const HEALTH_TTL_MS = 60_000;
@@ -349,13 +350,13 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
 
   function list() {
     if (seeding) return [];
-    return copy(load());
+    return copy(load()).map((p) => ({ ...p, ciGate: normalizeCiGate(p.ciGate) }));
   }
 
   function get(id) {
     const found = load().find((p) => p.id === id);
     if (!found) bad("project not found", 404);
-    return copy(found);
+    return { ...copy(found), ciGate: normalizeCiGate(found.ciGate) };
   }
 
   function create(body = {}) {
@@ -376,6 +377,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       icon: String(body.icon || "folder").trim().slice(0, 32) || "folder",
       environments: cleanEnvs(body.environments),
       agentEnv: sanitizeAgentEnvMap(body.agentEnv),
+      ciGate: normalizeCiGate(body.ciGate),
       createdAt: now,
       updatedAt: now,
     };
@@ -401,6 +403,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     if (body.icon !== undefined) found.icon = String(body.icon || "folder").trim().slice(0, 32) || "folder";
     if (body.environments !== undefined) found.environments = cleanEnvs(body.environments);
     if (body.agentEnv !== undefined) found.agentEnv = sanitizeAgentEnvMap(body.agentEnv);
+    if (body.ciGate !== undefined) found.ciGate = normalizeCiGate(body.ciGate);
     found.updatedAt = nowIso();
     save();
     return copy(found);

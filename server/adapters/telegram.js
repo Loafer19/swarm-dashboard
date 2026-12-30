@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import { readJson, writeJson } from "../store/data-dir.js";
 import { createProjectsPanel } from "./telegram-panel.js";
+import { getCiGate, ciGateTelegramLine } from "../store/ci-gate.js";
 import { ICONS, BOT_COMMANDS as UI_BOT_COMMANDS, buildReplyKeyboard, buildRemoveKeyboard, matchReplyKeyboardText, buildChatMenuButton, buildTriggerFireCard, buildHelpCard, footerRow, pagerRow as uiPagerRow, btn as uiBtn, urlBtn as uiUrlBtn, statusDot } from "./telegram-ui.js";
 import { webhookAuthError } from "../runtime/telegram-webhook.js";
 
@@ -1198,6 +1199,10 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     if (prUrl) {
       lines.push("🔀 PR: <a href=\"" + esc(prUrl) + "\">" + esc(prNumMatch ? "#" + prNumMatch[1] : prUrl) + "</a>");
     }
+    if (m.status === "waiting_human") {
+      const ciLine = ciGateTelegramLine(getCiGate()?.peek?.(m.id));
+      if (ciLine) lines.push(ciLine);
+    }
     if ((m.fileLockConflicts || []).length) {
       lines.push("⚠️ File lock conflicts: <b>" + m.fileLockConflicts.length + "</b>");
     }
@@ -1273,6 +1278,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     const cfg = effective();
     if (!cfg.enabled || !cfg.token || !cfg.chatId) return false;
     if (!cfg.alerts.gates || isMuted(cfg)) return false;
+    try { await getCiGate()?.evaluate?.(m.id); } catch { /* CI status is optional */ }
     const card = buildMissionCard(m, { isEscalation: true });
     try {
       await send(cfg.chatId, card.html, buttons(card.rows), missionCtx(m));
@@ -2086,6 +2092,20 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
           }
           note = "Refreshed";
         } else if (["approve", "reject", "stop", "resume"].includes(decision)) {
+          if (decision === "approve" && getCiGate()) {
+            // CI gate: block refuses, warn asks for a second tap within 2 minutes.
+            const gate = await getCiGate().evaluate(missionId).catch(() => null);
+            if (gate?.blocked) {
+              const e = new Error("CI " + gate.ci + ": approval blocked by the project CI gate");
+              throw e;
+            }
+            const key = chatId + ":" + missionId;
+            if (gate?.warn && !(tgGateConfirm.get(key) > Date.now() - 120000)) {
+              tgGateConfirm.set(key, Date.now());
+              throw new Error("CI " + gate.ci + ": tap Approve again within 2 min to approve anyway");
+            }
+            tgGateConfirm.delete(key);
+          }
           const m = decision === "approve"
             ? missions.approve(missionId, "Approved via Telegram", "telegram")
             : decision === "reject"
@@ -2378,6 +2398,8 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     }
     polling = false;
   }
+
+  const tgGateConfirm = new Map(); // chatId:missionId -> first Approve tap while CI warn
 
   const projectsPanel = createProjectsPanel({
     getState, projects, missions, playbooks, triggers, nodes, budgets,

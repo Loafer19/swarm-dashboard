@@ -413,6 +413,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   const [color, setColor] = useState(project.color || COLORS[0]);
   const [memoryScopeId, setMemoryScopeId] = useState(project.memoryScopeId || "");
   const [defaultTopologyId, setDefaultTopologyId] = useState(project.defaultTopologyId || "");
+  const [ciGate, setCiGate] = useState(project.ciGate || "warn");
   const [envs, setEnvs] = useState(() => (project.environments || []).map((e) => ({ ...e })));
   const [agentEnvRows, setAgentEnvRows] = useState(() => Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
   const [busy, setBusy] = useState(false);
@@ -430,6 +431,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
     setColor(project.color || COLORS[0]);
     setMemoryScopeId(project.memoryScopeId || "");
     setDefaultTopologyId(project.defaultTopologyId || "");
+    setCiGate(project.ciGate || "warn");
     setEnvs((project.environments || []).map((e) => ({ ...e })));
     setAgentEnvRows(Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
     setErr("");
@@ -458,6 +460,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
         color,
         memoryScopeId: memoryScopeId || null,
         defaultTopologyId: defaultTopologyId || null,
+        ciGate,
         environments: envs,
         agentEnv: Object.fromEntries(agentEnvRows.map((r) => [String(r.key || "").trim(), String(r.value ?? "")]).filter(([k]) => k)),
       });
@@ -526,6 +529,20 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
           </label>
         </div>
       </section>
+
+      <section className="glass p-4 space-y-3" data-project-ci-gate="1">
+        <div>
+          <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">CI gate before approval</div>
+          <p className="text-[11px] text-white/45 mt-0.5">When a mission waits for approval with a linked PR, show its GitHub checks. Warn asks for a second click; Block refuses approval while checks are failing or pending.</p>
+        </div>
+        <div className="glass p-0.5 inline-flex" role="group" aria-label="CI gate mode">
+          {[["off", "Off"], ["warn", "Warn"], ["block", "Block"]].map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setCiGate(id)} aria-pressed={ciGate === id} data-ci-gate-option={id} className={"h-7 px-3 rounded mono text-[11px] " + (ciGate === id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{label}</button>
+          ))}
+        </div>
+        <div className="mono text-[10px] text-white/40">Saved with “Save changes”. Default: Warn.</div>
+      </section>
+
 
       <section className="glass p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
