@@ -352,7 +352,7 @@ function bestByLabel(candidates, label) {
   return best;
 }
 
-export function resolveAgentNode(topology, actor = {}) {
+export function resolveAgentNode(topology, actor = {}, trace = null) {
   const nodes = (topology?.nodes || []).filter((n) => n.kind === "agent");
   if (!nodes.length) return null;
   // 1. Explicit topology node assignment
@@ -369,20 +369,20 @@ export function resolveAgentNode(topology, actor = {}) {
   if (agentId) {
     const byAgent = nodes.filter((n) => n.agentId && String(n.agentId).trim() === agentId);
     if (byAgent.length) {
-      if (!role) return bestByLabel(byAgent, label);
+      if (!role) { if (trace) trace.candidates = byAgent; return bestByLabel(byAgent, label); }
       const roleCompat = byAgent.filter((n) => {
         const nr = norm(n.role);
         return !nr || nr === role || nr === "worker";
       });
-      if (roleCompat.length) return bestByLabel(roleCompat, label);
+      if (roleCompat.length) { if (trace) trace.candidates = roleCompat; return bestByLabel(roleCompat, label); }
       const hasRoleNode = nodes.some((n) => norm(n.role) === role || norm(n.label) === role);
-      if (!hasRoleNode) return bestByLabel(byAgent, label);
+      if (!hasRoleNode) { if (trace) trace.candidates = byAgent; return bestByLabel(byAgent, label); }
     }
   }
   // 3. Role match, disambiguated by label when multiple nodes share a role
   if (role) {
     const matches = nodes.filter((n) => norm(n.role) === role || norm(n.label) === role);
-    if (matches.length) return bestByLabel(matches, label);
+    if (matches.length) { if (trace) trace.candidates = matches; return bestByLabel(matches, label); }
   }
   if (label) {
     const hit = nodes.find((n) => norm(n.label) === label || norm(n.role) === label);
@@ -395,9 +395,9 @@ export function resolveAgentNode(topology, actor = {}) {
   }
   if (actor.kind === "worker" || /coder|reviewer|qa|researcher|worker|builder|backend|frontend/.test(role)) {
     const exact = role ? nodes.filter((n) => norm(n.role) === role || norm(n.label).includes(role)) : [];
-    if (exact.length) return bestByLabel(exact, label);
+    if (exact.length) { if (trace) trace.candidates = exact; return bestByLabel(exact, label); }
     const generic = nodes.filter((n) => /worker|pool|builder/.test(norm(n.role) + " " + norm(n.label)));
-    if (generic.length) return bestByLabel(generic, label);
+    if (generic.length) { if (trace) trace.candidates = generic; return bestByLabel(generic, label); }
   }
   return null;
 }
@@ -444,6 +444,107 @@ export function hasPeerEdge(topology, fromActor, toActor) {
   return (topology.edges || []).some(
     (e) => e.kind === "peer" && ((e.from === a.id && e.to === b.id) || (e.from === b.id && e.to === a.id)),
   );
+}
+
+export function controlParents(topology, nodeId) {
+  const out = [];
+  for (const e of topology?.edges || []) {
+    if (e.kind !== "control" || e.to !== nodeId) continue;
+    const p = (topology.nodes || []).find((n) => n.kind === "agent" && n.id === e.from);
+    if (p && !out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+const BRANCH_IGNORE = new Set([
+  "slave", "slaves", "lead", "leads", "master", "worker", "workers", "team", "node", "nodes",
+  "npc", "npcs", "agent", "agents", "the", "and", "for", "of", "to", "in", "on", "supervisor",
+  "pool", "builder", "builders", "coder", "reviewer", "review", "task", "with", "fix", "add",
+]);
+const BRANCH_ALIAS = new Map(Object.entries({
+  front: "frontend", frontend: "frontend", fe: "frontend", ui: "frontend",
+  "фронт": "frontend", "фронтенд": "frontend", "фронтенду": "frontend",
+  back: "backend", backend: "backend", be: "backend",
+  "бек": "backend", "бекенд": "backend", "бекенду": "backend",
+}));
+
+function branchTokens(text) {
+  const normalized = String(text || "").toLowerCase()
+    .replace(/front[\s_-]*end/g, "frontend")
+    .replace(/back[\s_-]*end/g, "backend");
+  const out = new Set();
+  for (const raw of normalized.match(/[\p{L}\p{N}]+/gu) || []) {
+    const t = BRANCH_ALIAS.get(raw) || raw;
+    if (t.length >= 2 && !/^\d+$/.test(t) && !BRANCH_IGNORE.has(t)) out.add(t);
+  }
+  return out;
+}
+
+function nodeAccessKey(topology, node, ctx) {
+  const byId = new Map((topology.nodes || []).map((n) => [n.id, n]));
+  const keys = new Set();
+  for (const e of topology.edges || []) {
+    if (e.kind !== "memory" || (e.from !== node.id && e.to !== node.id)) continue;
+    const other = byId.get(e.from === node.id ? e.to : e.from);
+    if (other?.kind !== "memory") continue;
+    keys.add((resolveScopeId(other, ctx) || other.id) + ":" + (e.access === "RW" ? "RW" : "R"));
+  }
+  return [...keys].sort().join("|");
+}
+
+// Only for newly spawned workers: stored assignments of existing workers stay unchanged.
+export function resolveSpawnNode(topology, actor = {}, ctx = {}, fallbackHint = "") {
+  if (!topology) return { node: null, ambiguous: [] };
+  const trace = {};
+  let legacy = resolveAgentNode(topology, actor, trace);
+  let candidates = trace.candidates || [];
+  // A role such as "backend" can partially match a lead's label ("Backend - Slave 0").
+  // Send the worker to that lead's worker nodes instead of granting the lead's memory access.
+  const role = norm(actor.role);
+  const explicit = (topology.nodes || []).some((n) => n.kind === "agent" && (n.id === (actor.nodeId || actor.topologyNodeId || actor.id)));
+  if (!explicit && role && candidates.length && !actor.agentId) {
+    const partialLead = (n) => norm(n.role) !== role && norm(n.label) !== role && /lead/.test(norm(n.role));
+    const mapped = candidates.flatMap((n) => {
+      if (!partialLead(n)) return [n];
+      const children = (topology.edges || []).filter((e) => e.kind === "control" && e.from === n.id)
+        .map((e) => (topology.nodes || []).find((x) => x.kind === "agent" && x.id === e.to))
+        .filter((x) => x && /worker|pool|builder/.test(norm(x.role)));
+      return children.length ? children : [n];
+    });
+    candidates = [...new Set(mapped)];
+    if (candidates.length && candidates.includes(legacy) === false) legacy = candidates[0];
+  }
+  if (candidates.length <= 1) return { node: legacy, ambiguous: [] };
+  const finish = (list, chosen) => {
+    const access = new Set(list.map((n) => nodeAccessKey(topology, n, ctx)));
+    return { node: chosen, ambiguous: access.size > 1 ? list : [] };
+  };
+  const sets = [false, true].map((deep) => candidates.map((n) => {
+    const seen = new Set([n.id]);
+    const parents = [];
+    const queue = [...controlParents(topology, n.id)];
+    while (queue.length) {
+      const p = queue.shift();
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      parents.push(p);
+      if (deep) queue.push(...controlParents(topology, p.id));
+    }
+    return branchTokens([n.label, ...parents.map((p) => p.label)].join(" "));
+  }));
+  for (const input of [branchTokens(String(actor.role || "") + " " + String(actor.label || "")), branchTokens(fallbackHint)]) {
+    for (const level of sets) {
+      const scores = level.map((s) => [...input].filter((t) => s.has(t)).length);
+      const max = Math.max(...scores);
+      if (max > 0 && scores.some((v) => v < max)) {
+        const best = candidates.filter((_, i) => scores[i] === max);
+        return finish(best, best[0]);
+      }
+    }
+  }
+  const own = candidates.filter((n) => actor.label && norm(n.label) === norm(actor.label));
+  if (own.length === 1) return { node: own[0], ambiguous: [] };
+  return finish(candidates, legacy);
 }
 
 export function resolveModelConfig(topology, actor = {}, { roles = null } = {}) {

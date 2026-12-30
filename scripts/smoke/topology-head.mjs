@@ -206,19 +206,21 @@ try {
   r = await api("POST", "/api/topologies/preset-mesh-pair/clone", {});
   assert.equal(r.body.topology.headNodeId, "agent-watchdog", "clone of a legacy topology stores its effective head");
 
-  // Two generic worker nodes with the same name: current behaviour, left for the roles change.
+  // Two generic worker nodes with the same name are distinguished by their parent branches when spawning.
   const twins = structuredClone(presets["preset-hierarchy"]);
   twins.nodes.find((n) => n.id === "agent-be-workers").label = "npc's";
   twins.nodes.find((n) => n.id === "agent-fe-workers").label = "npc's";
-  const access = (actor) => describeNodeLinks(twins, resolveAgentNode(twins, actor)).memories.map((m) => m.scopeId + ":" + m.access).sort();
+  const { resolveSpawnNode } = await import("../../server/store/topologies.js");
+  const access = (actor) => describeNodeLinks(twins, resolveSpawnNode(twins, actor).node).memories.map((m) => m.scopeId + ":" + m.access).sort();
   for (const role of ["coder", "reviewer", "qa", "researcher"]) {
     const front = { kind: "worker", role, label: "Frontend login page" };
-    assert.equal(resolveAgentNode(twins, front).id, "agent-be-workers", role + " falls into the first generic worker node");
-    assert.deepEqual(resolveModelConfig(twins, front).nodeId, "agent-be-workers");
+    assert.equal(resolveSpawnNode(twins, front).node.id, "agent-fe-workers", role + " resolves to the Front worker node");
+    assert.equal(resolveModelConfig(twins, { ...front, nodeId: "agent-fe-workers" }).nodeId, "agent-fe-workers");
   }
-  assert.deepEqual(access({ kind: "worker", role: "coder", label: "Frontend login page" }), ["domain-qa:R", "mission:RW"], "Front worker gets Backend domain memory");
+  assert.deepEqual(access({ kind: "worker", role: "coder", label: "Frontend login page" }), ["domain-ui:R", "mission:RW"], "Front worker gets Front domain memory");
+  assert.equal(resolveSpawnNode(twins, { kind: "worker", role: "coder", label: "Improve the app" }).ambiguous.length, 2);
   assert.deepEqual(access({ kind: "worker", role: "coder", label: "Frontend login page", nodeId: "agent-fe-workers" }), ["domain-ui:R", "mission:RW"], "explicit node id selects Front");
-  console.log("npc's resolution: Front workers without an explicit node resolve to the first (Backend) worker node");
+  console.log("npc's resolution: Front workers without an explicit node resolve to the Front worker node");
 
   // Check entries in handbooks are self-checks, not supervisor memory text; duplicate attachment stays single.
   const handbook = { id: "handbook-coder", scopeType: "handbook", role: "coder", items: [

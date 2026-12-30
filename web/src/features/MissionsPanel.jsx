@@ -11,6 +11,7 @@ import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import { useCiGate, CiGateBadge, ciGateBlocks } from "../ui/CiGate.jsx";
 import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
+import { parentsOf } from "./topologyMatrixModel.js";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
@@ -2636,7 +2637,10 @@ export default function MissionsPanel({
                     { value: "__auto__", label: "Auto (match by agent/role)" },
                     ...(missionTopo.nodes || [])
                       .filter((n) => n.kind === "agent")
-                      .map((n) => ({ value: n.id, label: n.label + " (" + (n.role || "worker") + ")" })),
+                      .map((n) => {
+                        const parents = parentsOf(missionTopo, n.id).map((id) => missionTopo.nodes.find((x) => x.id === id)?.label).filter(Boolean);
+                        return { value: n.id, label: (parents.length ? parents.join(", ") + " → " : "") + n.label + " (" + (n.role || "worker") + ")" };
+                      }),
                   ]}
                 />
               </label>

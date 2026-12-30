@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { readJson, writeJson } from "./data-dir.js";
 import { openDatabase, readMissionArchive, writeMissionArchive } from "./db.js";
 import { buildAgentEnv } from "./agent-env.js";
-import { describeNodeLinks, resolveAgentNode, resolveHeadNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
+import { describeNodeLinks, resolveAgentNode, resolveHeadNode, hasPeerEdge, resolveModelConfig, resolveSpawnNode, controlParents } from "./topologies.js";
 import { workerBaseType, defaultRoles, slugifyRole } from "./roles.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
@@ -2168,7 +2168,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return null;
   }
 
-  function spawnWorker(m, spec, action = null) {
+  const rejectedNodeTurns = new WeakSet();
+  const countedNodeTurns = new WeakSet();
+  function spawnWorker(m, spec, action = null, strictNode = false) {
     const workers = m.workers || [];
     const topo = lookupTopology(m.topologyId);
     const requestedNodeId = spec.nodeId || spec.topologyNodeId || null;
@@ -2214,13 +2216,48 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const poolIds = m.workerAgentIds?.length ? new Set(m.workerAgentIds) : null;
     const poolAgents = poolIds ? agents.filter((a) => poolIds.has(a.id)) : agents;
     const explicitAgentId = spec.agentId || explicitNode?.agentId || null;
-    const modelCfg = resolveModelConfig(topo, {
+    const spawnActor = {
       nodeId: explicitNode?.id || requestedNodeId || null,
       ...(explicitAgentId ? { agentId: explicitAgentId } : {}),
       kind: "worker",
       role,
       label: spec.title || "",
-    }, { roles });
+    };
+    let choice = { node: null, ambiguous: [] };
+    if (topo && !explicitNode) {
+      choice = resolveSpawnNode(topo, spawnActor, { projectScopeId: m.projectScopeId, missionId: m.id }, m.domain || "");
+      // A review follows the branch of the worker it reviews.
+      const reviewed = choice.ambiguous.length && spec.parentWorkerId
+        ? workers.find((x) => x.id === spec.parentWorkerId) : null;
+      const inherited = reviewed?.topologyNodeId
+        ? choice.ambiguous.find((n) => n.id === reviewed.topologyNodeId) : null;
+      if (inherited) choice = { node: inherited, ambiguous: [] };
+      if (choice.ambiguous.length && strictNode) {
+        const options = choice.ambiguous.map((n) => {
+          const parents = controlParents(topo, n.id);
+          return n.id + (parents.length ? " (" + parents.map((p) => oneLine(p.label, 40)).join(", ") + ")" : "");
+        }).join("; ");
+        const msg = "Server rejected " + (action || "spawn_worker") + " " + JSON.stringify(oneLine(spec.title || role, 80))
+          + ": ambiguous topology node with different memory access. No worker started. Retry with nodeId set to one of: " + options + ".";
+        mergeBlackboard(m, { findings: [msg] }, "server");
+        recordDecision(m, { action: "ambiguous_node", summary: "Rejected ambiguous topology node: " + oneLine(spec.title || role, 60), reason: msg });
+        m._ambiguousNodeMessage = msg;
+        rejectedNodeTurns.add(m);
+        const cycles = Array.isArray(m._ambiguousNodeCycles) ? m._ambiguousNodeCycles : [];
+        if (!countedNodeTurns.has(m)) cycles.push(m.cycle || 0);
+        countedNodeTurns.add(m);
+        m._ambiguousNodeCycles = cycles;
+        // Give the supervisor two later turns to correct itself, then stop and ask a human.
+        if (cycles.length >= 3) {
+          m._needsDecision = false;
+          escalateToHuman(m, msg, "Supervisor repeatedly spawned workers without a valid topology node");
+        } else {
+          m._needsDecision = true;
+        }
+        return null;
+      }
+    }
+    const modelCfg = resolveModelConfig(topo, choice.node ? { ...spawnActor, nodeId: choice.node.id } : spawnActor, { roles });
     const resolvedNode = modelCfg.nodeId && topo
       ? (topo.nodes || []).find((n) => n.kind === "agent" && n.id === modelCfg.nodeId) || null
       : null;
@@ -2269,6 +2306,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       lockConflicts: [],
     };
 
+    if (strictNode && !rejectedNodeTurns.has(m)) {
+      delete m._ambiguousNodeMessage;
+      delete m._ambiguousNodeCycles;
+    }
     if (m.adapterMode === "demo") {
       const scale = demoScale();
       const baseSec = baseType === "review" ? 3.5 : baseType === "test" ? 4.5 : 5.5;
@@ -2510,6 +2551,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   async function executeActions(m, decision) {
+    countedNodeTurns.delete(m);
+    rejectedNodeTurns.delete(m);
     const actions = Array.isArray(decision?.actions) ? decision.actions : [];
     if (!actions.length && decision?.summary) {
       recordDecision(m, { action: "observe", summary: decision.summary });
@@ -2519,7 +2562,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (!ACTIVE_MISSION.has(m.status) || m.status === "waiting_human") break;
       const type = String(act?.type || "").toLowerCase();
       if (type === "spawn_worker") {
-        spawnWorker(m, act);
+        spawnWorker(m, act, null, true);
       } else if (type === "steer_worker") {
         steerWorker(m, act.workerId, act.message, act.reason).catch(() => {});
       } else if (type === "retry_worker") {
@@ -2533,7 +2576,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           parentWorkerId: target?.id || null,
           prompt: (act.prompt || "Review the work and verify tests/edge cases.") + (target?.output ? "\n\nWorker output:\n" + target.output.slice(-1500) : ""),
           reason: act.reason || "Quality review gate",
-        });
+        }, null, true);
       } else if (type === "write_memory") {
         writeMemory(m, act, actorFromAction(m, act));
       } else if (type === "send_peer_message") {
@@ -2550,6 +2593,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       } else if (type === "escalate_to_human") {
         escalateToHuman(m, act.question, act.reason);
         return;
+      } else if (type === "complete" && rejectedNodeTurns.has(m)) {
+        recordDecision(m, { action: "observe", summary: "Completion skipped: a worker was rejected because its topology node is ambiguous" });
       } else if (type === "complete") {
         if (m.requireIntegrationGate !== false) {
           const ctx = collectGateContext(m);
@@ -2630,6 +2675,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     ];
     if (m._gateFeedback) prLines.push("GATE FEEDBACK: " + oneLine(JSON.stringify(m._gateFeedback.conflicts || m._gateFeedback.summary || ""), 400));
     if (m._repetition?.stagnantCycles) prLines.push("PROGRESS: no new commits/PR/worker state change for " + m._repetition.stagnantCycles + " supervisor cycle(s).");
+    if (m._ambiguousNodeMessage) prLines.push("SERVER REJECTED NODE: " + m._ambiguousNodeMessage);
     const blocked = (m.decisions || []).filter((d) => d.action === "skip_duplicate").slice(-3);
     for (const d of blocked) prLines.push("SERVER BLOCKED: " + oneLine(d.reason || d.summary, 300));
 
@@ -2667,6 +2713,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             id: n.id,
             label: n.label,
             role: n.role || "worker",
+            parent: controlParents(topo, n.id).map((p) => ({ id: p.id, label: p.label })),
             agentId: n.agentId || null,
             memories: links.memories.map((mem) => mem.label + " [" + mem.access + "]"),
           };
