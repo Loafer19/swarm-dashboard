@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { BookOpen, Check, ClipboardCheck, FolderGit2, Layers, Pencil, Plus, Power, Trash2, X } from "lucide-react";
-import { Button, ConfirmDeleteButton, Input, Select, Textarea } from "../ui/index.js";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Check, ClipboardCheck, FlaskConical, FolderGit2, Layers, ListChecks, Loader2, MonitorSmartphone, Pencil, Plus, Power, RotateCcw, Settings, ShieldCheck, Target, Trash2, X, Scissors } from "lucide-react";
+import { LoadError } from "../ui/LoadError.jsx";
+import { Button, ConfirmDeleteButton, Hint, Input, Select, Textarea } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 
 const api = async (url, opts = {}) => {
@@ -11,6 +12,7 @@ const api = async (url, opts = {}) => {
 };
 
 const SCOPE_ICON = { handbook: BookOpen, project: FolderGit2, domain: Layers, global: Layers };
+const CHECK_ICON = { goal: Target, scope: Scissors, edge: RotateCcw, security: ShieldCheck, checks: FlaskConical, config: Settings, ui: MonitorSmartphone };
 const SCOPE_LABEL = { handbook: "Handbook", project: "Project", domain: "Domain", global: "Global" };
 
 function ScopeChip({ type, name, globs }) {
@@ -25,6 +27,8 @@ function ScopeChip({ type, name, globs }) {
 // Self-check items live in memory scopes. Add, edit, disable here; suggestions from reviews are accepted or rejected.
 export default function MemoryChecksPanel({ scopes = [], project = null, onRefresh = null }) {
   const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const request = useRef(0);
   const [busy, setBusy] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addScope, setAddScope] = useState("");
@@ -34,13 +38,21 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
   const [showOff, setShowOff] = useState(false);
 
   const load = useCallback(async () => {
+    const id = ++request.current;
     try {
       const qs = project?.id ? "?projectId=" + encodeURIComponent(project.id) : "";
-      setData(await api("/api/memory-checks" + qs));
-    } catch {
+      const body = await api("/api/memory-checks" + qs);
+      if (id !== request.current) return;
+      setData(body);
+      setError(null);
+    } catch (ex) {
+      if (id !== request.current) return;
       setData(null);
+      setError(ex.message || "Request failed");
     }
   }, [project?.id]);
+
+  const retry = () => { setError(null); load(); };
 
   useEffect(() => { load(); }, [load, scopes]);
 
@@ -68,6 +80,24 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
   const appliedN = resolved?.applied?.length || 0;
   const overN = resolved?.overCap?.length || 0;
   const suggestions = data?.suggestions || [];
+  const domainN = resolved?.conditional?.length || 0;
+  const counted = [...(resolved?.applied || []), ...(resolved?.overCap || [])];
+  const breakdown = new Map();
+  for (const c of counted) {
+    const key = c.scopeId || c.scopeType;
+    const prev = breakdown.get(key);
+    if (prev) prev.n++;
+    else breakdown.set(key, { name: c.scopeName || SCOPE_LABEL[c.scopeType] || "Checks", n: 1 });
+  }
+  const capHelp = (
+    <div data-memory-checks-help="1">
+      <div>Active checks one coding task gets{!project ? ". Projects are not added together: the project with the most checks is shown" : " in this project"}.</div>
+      {[...breakdown.entries()].map(([key, v]) => <div key={key}>{v.name}: {v.n}</div>)}
+      {domainN > 0 && <div>+{domainN} domain {domainN === 1 ? "check" : "checks"}: added only when the task changes matching files{appliedN + overN + domainN > cap ? ", which can exceed the cap" : ""}.</div>}
+      {overN > 0 && <div>{overN} {overN === 1 ? "check is" : "checks are"} over the cap.</div>}
+      <div>Limit: {cap}. The first {cap} are required; the rest are listed as over cap. Disabled checks are not counted.</div>
+    </div>
+  );
 
   const toggle = async (c) => {
     setBusy(c.id);
@@ -123,7 +153,22 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
     } catch (ex) { pushToast({ ok: false, text: ex.message }); } finally { setBusy(null); }
   };
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <section className="glass p-4 space-y-3 mchk-panel" data-memory-checks="1" aria-busy={!error}>
+        <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent flex items-center gap-1.5">
+          <ClipboardCheck size={12} /> Self-checks
+        </div>
+        {error ? (
+          <LoadError title="self-checks" message={error} onRetry={retry} compact />
+        ) : (
+          <div className="flex items-center gap-2 text-xs text-white/50" role="status" data-memory-checks-loading="1">
+            <Loader2 size={14} className="animate-spin" /> Loading checks…
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="glass p-4 space-y-3 mchk-panel" data-memory-checks="1">
@@ -132,13 +177,17 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
           <ClipboardCheck size={12} /> Self-checks · {checks.filter((c) => c.enabled !== false).length}
         </div>
         <div className="flex items-center gap-2">
-          <span
-            className={"mchk-cap mono" + (overN ? " is-over" : "")}
-            title={"Applied per task: handbook + project + matching domain checks, first " + cap + " in fixed order. Domain checks that depend on files not yet known are conditional and not counted."}
-            data-memory-checks-cap={appliedN + "/" + cap}
-          >
-            {appliedN}/{cap} per task{overN ? " · " + overN + " over cap" : ""}
-          </span>
+          <Hint content={capHelp} align="end">
+            <button
+              type="button"
+              className={"mchk-cap mono" + (overN ? " is-over" : "")}
+              data-memory-checks-cap={appliedN + "/" + cap}
+            >
+              {appliedN}/{cap} per task
+              {domainN > 0 && <span className="inline-flex items-center gap-0.5 ml-1.5" aria-label={domainN + " conditional domain checks"}>· <Layers size={10} />+{domainN}</span>}
+              {overN ? " · " + overN + " over cap" : ""}
+            </button>
+          </Hint>
           {offCount > 0 && (
             <button type="button" className="mono text-[10px] text-white/50 hover:text-accent" onClick={() => setShowOff((v) => !v)} data-action="toggle-off-checks">
               {showOff ? "hide off" : offCount + " off"}
@@ -185,9 +234,14 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
         {visible.map((c) => {
           const off = c.enabled === false || (c.status || "active") !== "active";
           const over = resolved?.overCap?.some((x) => x.entryId === c.id);
+          const CheckIcon = (c.defaultCheck && CHECK_ICON[c.checkId]) || ListChecks;
           return (
             <li key={c.scopeId + ":" + c.id} className={"mchk-item" + (off ? " is-off" : "")} data-memory-check={c.checkId} data-check-scope={c.scopeId} data-check-enabled={off ? "0" : "1"}>
-              <span className="mchk-id mono" title={c.defaultCheck ? "Default" : "Custom"}>{c.checkId}</span>
+              <Hint content={(c.defaultCheck ? "Default" : "Custom") + " · report id: " + c.checkId} side="top">
+                <span className="mchk-id" aria-label={(c.defaultCheck ? "Default check " : "Custom check ") + c.checkId}>
+                  <CheckIcon size={15} />
+                </span>
+              </Hint>
               <div className="mchk-body min-w-0">
                 {editId === c.id ? (
                   <div className="flex flex-col gap-1.5 items-stretch">

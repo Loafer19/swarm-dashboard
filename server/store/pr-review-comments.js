@@ -1,6 +1,9 @@
 // Optional server-side GitHub comments for PR review triggers.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
+import { dataDir } from "./data-dir.js";
 
 const KEY = "pr_review_comments";
 const MAX_LEN = 6000;
@@ -379,41 +382,112 @@ export function createPrReviewComments({
     }
   }
 
-  async function findExisting(rec) {
+  async function findMarked(rec) {
     // Only trust a marker written by the hub's own GitHub account.
     if (!viewer) viewer = String(await gh(["api", "user", "--jq", ".login"])).trim();
     if (!viewer) throw new Error("GitHub account unavailable");
     const marker = markerFor(rec.repo, rec.number);
+    const found = [];
     for (let page = 1; page <= 20; page++) {
       const list = JSON.parse(await gh(["api", "--method", "GET", "repos/" + rec.repo + "/issues/" + rec.number + "/comments?per_page=100&page=" + page]));
       if (!Array.isArray(list)) throw new Error("unexpected GitHub response");
-      const found = list.find((c) => String(c.body || "").includes(marker) && String(c.user?.login || "").toLowerCase() === viewer.toLowerCase());
-      if (found) return found;
-      if (list.length < 100) return null;
+      for (const c of list) {
+        if (String(c.body || "").includes(marker) && String(c.user?.login || "").toLowerCase() === viewer.toLowerCase()) found.push(c);
+      }
+      if (list.length < 100) return found;
     }
     throw new Error("too many comments");
+  }
+
+  async function findExisting(rec) {
+    const found = await findMarked(rec);
+    return found[0] || null;
+  }
+
+  async function dropExtraMarkers(rec, keepId) {
+    const marked = await findMarked(rec);
+    for (const c of marked) {
+      if (c.id === keepId) continue;
+      try {
+        await gh(["api", "--method", "DELETE", "repos/" + rec.repo + "/issues/comments/" + c.id]);
+      } catch (e) {
+        if (e.status !== 404 && e.status !== 410) throw e;
+      }
+    }
+  }
+
+  async function withCommentLock(fn) {
+    const file = path.join(dataDir(), "pr-review-comments.lock");
+    const started = Date.now();
+    let held = false;
+    while (!held) {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const fd = fs.openSync(file, "wx");
+        fs.writeFileSync(fd, String(process.pid));
+        fs.closeSync(fd);
+        held = true;
+      } catch (e) {
+        if (e.code !== "EEXIST" && e.code !== "ENOENT") throw e;
+        if (e.code === "EEXIST") {
+          try {
+            const pid = Number(fs.readFileSync(file, "utf8"));
+            if (pid && pid !== process.pid) {
+              try { process.kill(pid, 0); }
+              catch (err) {
+                if (err && err.code === "ESRCH") {
+                  fs.unlinkSync(file);
+                  continue;
+                }
+              }
+            } else if (Date.now() - fs.statSync(file).mtimeMs > 60000) {
+              // Unreadable or own leftover lock. Do not steal a live holder.
+              fs.unlinkSync(file);
+              continue;
+            }
+          } catch {}
+        }
+        if (Date.now() - started > 20000) return undefined;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+    try { return await fn(); }
+    finally {
+      if (held) {
+        try {
+          if (Number(fs.readFileSync(file, "utf8")) === process.pid) fs.unlinkSync(file);
+        } catch {}
+      }
+    }
   }
 
   async function write(rec, body) {
     const input = JSON.stringify({ body });
     const patch = (id) => gh(["api", "--method", "PATCH", "repos/" + rec.repo + "/issues/comments/" + id, "--input", "-"], input);
+    let id = null;
     if (rec.commentId) {
       try {
         await patch(rec.commentId);
-        return rec.commentId;
+        id = rec.commentId;
       } catch (e) {
         if (e.status !== 404 && e.status !== 410) throw e;
         rec.commentId = null;
       }
     }
-    const found = await findExisting(rec);
-    if (found) {
-      if (found.body !== body) await patch(found.id);
-      return found.id;
+    if (!id) {
+      const found = await findExisting(rec);
+      if (found) {
+        if (found.body !== body) await patch(found.id);
+        id = found.id;
+      }
     }
-    const created = JSON.parse(await gh(["api", "--method", "POST", "repos/" + rec.repo + "/issues/" + rec.number + "/comments", "--input", "-"], input));
-    if (!created?.id) throw new Error("GitHub did not return a comment id");
-    return created.id;
+    if (!id) {
+      const created = JSON.parse(await gh(["api", "--method", "POST", "repos/" + rec.repo + "/issues/" + rec.number + "/comments", "--input", "-"], input));
+      if (!created?.id) throw new Error("GitHub did not return a comment id");
+      id = created.id;
+    }
+    await dropExtraMarkers(rec, id);
+    return id;
   }
 
   function desired(rec) {
@@ -430,6 +504,10 @@ export function createPrReviewComments({
   }
 
   async function syncOne(key) {
+    return withCommentLock(() => syncOneLocked(key));
+  }
+
+  async function syncOneLocked(key) {
     const rec = load().records[key];
     if (!rec || (rec.retryAt && Date.now() < rec.retryAt)) return;
     const persist = (patch) => {
@@ -495,7 +573,30 @@ export function createPrReviewComments({
     });
   }
 
+  async function reconcilePublished(key) {
+    const rec = load().records[key];
+    if (!rec || rec.blocked || !rec.commentId) return;
+    const marked = await findMarked(rec);
+    const keep = marked.find((c) => c.id === rec.commentId) || marked[marked.length - 1];
+    if (!keep) return;
+    const d = desired(rec);
+    const body = renderComment(rec, d.mission, d.state, context(rec.projectId));
+    if (keep.body !== body) {
+      await gh(["api", "--method", "PATCH", "repos/" + rec.repo + "/issues/comments/" + keep.id, "--input", "-"], JSON.stringify({ body }));
+    }
+    if (marked.length > 1) await dropExtraMarkers(rec, keep.id);
+    if (keep.id !== rec.commentId) {
+      const cur = load();
+      if (cur.records[key]) {
+        cur.records[key].commentId = keep.id;
+        save(cur);
+      }
+    }
+  }
+
   let ticking = false;
+  let bootReconcile = true;
+  const reconciledAt = new Map();
   function tick() {
     if (ticking) return chain;
     ticking = true;
@@ -508,7 +609,14 @@ export function createPrReviewComments({
             if (rec.final && !rec.pending && Date.now() - rec.updatedAt > 24 * 3600 * 1000) continue;
             const d = desired(rec);
             const wanted = d.state + (rec.skippedNotice ? "|skipped" : "");
-            if (!rec.pending && rec.published === wanted) continue;
+            if (!rec.pending && rec.published === wanted) {
+              const last = reconciledAt.get(key) || 0;
+              if (bootReconcile || Date.now() - last > 5 * 60 * 1000) {
+                const ran = await withCommentLock(async () => { await reconcilePublished(key); return true; });
+                if (ran) reconciledAt.set(key, Date.now());
+              }
+              continue;
+            }
             if (rec.failedState && rec.failedState !== wanted) {
               const cur = load();
               Object.assign(cur.records[key], { retryAt: 0, rounds: 0, abandoned: false, failedState: null, pending: true });
@@ -523,6 +631,7 @@ export function createPrReviewComments({
         }
       } finally {
         ticking = false;
+        bootReconcile = false;
       }
     });
   }
