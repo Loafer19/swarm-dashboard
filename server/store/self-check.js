@@ -38,7 +38,12 @@ function planIds(res) {
 }
 
 // Coding worker: check, fix, then report the block.
+function emptyChecklist(res) {
+  return Boolean(res) && !(res.applied || []).length && !(res.conditional || []).length;
+}
+
 export function workerSelfCheckBlock(res = null) {
+  if (emptyChecklist(res)) return "SELF-CHECK: no checks are configured.";
   return [
     "SELF-CHECK BEFORE YOU FINISH (reviewers rejected most recent work for missed criteria, restart/error paths and checks that did not exercise the real behaviour):",
     ...planLines(res),
@@ -67,7 +72,9 @@ function fmtItem(i) {
 
 // Reviewer: same checklist + worker claims to verify.
 export function reviewerSelfCheckBlock(claims = [], res = null) {
-  const lines = [
+  const lines = emptyChecklist(res)
+    ? ["REVIEW CHECKLIST: no checks are configured."]
+    : [
     "REVIEW CHECKLIST (the same list coding workers self-check before review):",
     ...planLines(res),
   ];
@@ -97,14 +104,19 @@ function normStatus(raw) {
 function normId(raw, ids = null) {
   const s = String(raw || "").toLowerCase().replace(/[*_`\[\]()#]/g, " ").trim();
   if (!s) return null;
-  if (ids) {
-    const first = s.split(/[\s:—–-]+/).filter(Boolean)[0];
-    const exact = ids.find((x) => x.id === s || x.id === first);
-    if (exact) return exact.id;
-    const custom = ids.filter((x) => !IDS.includes(x.id)).sort((a, b) => b.id.length - a.id.length)
-      .find((x) => s.startsWith(x.id) && !/[a-z0-9]/.test(s.charAt(x.id.length)));
-    if (custom) return custom.id;
-  }
+  // Full ids win over prefixes; among matching prefixes the longest expected id wins.
+  const known = (ids || SELF_CHECK_ITEMS).filter((x) => x && x.id).slice()
+    .sort((a, b) => String(b.id).length - String(a.id).length);
+  const exact = known.find((x) => String(x.id).toLowerCase() === s);
+  if (exact) return exact.id;
+  const prefixed = known.find((x) => {
+    const id = String(x.id).toLowerCase();
+    return s.startsWith(id) && /^[\s:—–|]/.test(s.slice(id.length));
+  });
+  if (prefixed) return prefixed.id;
+  // An unknown hyphenated id must not overwrite a default that shares its prefix.
+  const token = s.split(/[\s:|]+/).filter(Boolean)[0] || "";
+  if (/[a-z0-9]-+[a-z0-9]/.test(token)) return null;
   const first = s.split(/[\s:—–-]+/).filter(Boolean)[0];
   if (ALIASES[first]) return ALIASES[first];
   for (const [k, v] of Object.entries(ALIASES)) if (s.startsWith(k)) return v;
@@ -195,7 +207,7 @@ function parseLine(line, ids = null) {
 
 // Returns { status: "pass"|"fail"|"incomplete"|"missing", items: [...], reported: n }
 export function parseSelfCheck(text, expected = null) {
-  const ids = Array.isArray(expected) && expected.length ? expected.map((x) => (typeof x === "string" ? { id: x } : x)) : null;
+  const ids = Array.isArray(expected) ? expected.map((x) => (typeof x === "string" ? { id: x } : x)) : null;
   const raw = String(text || "");
   if (!raw.trim()) return summarize([], ids);
   const t = raw.split("\n").filter((l) => !/^\s*\{"type"/.test(l)).join("\n");
@@ -234,7 +246,10 @@ function summarize(items, ids = null) {
   const required = ids ? ids.filter((x) => !x.conditional).map((x) => x.id) : IDS;
   const order = new Map(all.map((id, i) => [id, i]));
   const sorted = items.filter((i) => order.has(i.id)).slice().sort((a, b) => order.get(a.id) - order.get(b.id));
-  if (!sorted.length) return { status: "missing", items: [], reported: 0, passed: 0, failed: 0 };
+  if (!sorted.length) {
+    if (ids && !required.length) return { status: "pass", items: [], reported: 0, passed: 0, failed: 0, missingIds: [] };
+    return { status: "missing", items: [], reported: 0, passed: 0, failed: 0 };
+  }
   const failed = sorted.filter((i) => i.status === "fail").length;
   const passed = sorted.filter((i) => i.status === "pass").length;
   const missingIds = required.filter((id) => !sorted.some((i) => i.id === id));
@@ -295,6 +310,6 @@ export function mergeFollowUpSelfCheck(previous, output, expected = null) {
   if (parsed.status === "missing") return previous;
   const byId = new Map((previous.items || []).map((i) => [i.id, i]));
   for (const i of parsed.items) byId.set(i.id, i);
-  const ids = Array.isArray(expected) && expected.length ? expected.map((x) => (typeof x === "string" ? { id: x } : x)) : null;
+  const ids = Array.isArray(expected) ? expected.map((x) => (typeof x === "string" ? { id: x } : x)) : null;
   return summarize([...byId.values()], ids);
 }

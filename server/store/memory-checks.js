@@ -149,7 +149,7 @@ export function resolveChecks({ scopes = [], projectScopeIds = [], files = null,
   }
 
   // Memory written before this feature and never loaded through the store: fall back to the built-in list.
-  if (!sawAnyDefault && !(scopes || []).some((s) => s.scopeType === "handbook" && (s.items || []).some((it) => it.type === "check"))) {
+  if (!sawAnyDefault && !(scopes || []).some((s) => s.scopeType === "handbook" && (s.checksInitialized || (s.items || []).some((it) => it.type === "check")))) {
     for (const d of DEFAULT_CHECKS) {
       required.push({ id: d.id, entryId: "mi_check_" + d.id, text: d.label + " — " + d.hint, scopeId: "handbook-coder", scopeName: "Coder Handbook", scopeType: "handbook", defaultCheck: true, fileGlobs: [], createdAt: null });
     }
