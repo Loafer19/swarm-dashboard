@@ -1,5 +1,5 @@
 // Live snapshot loop: Paperclip when a database is configured, sandbox otherwise.
-import crypto from "node:crypto";
+import { recordSnapshot } from "./snapshot-json.js";
 import { tickDemo, materializeDemo, demoLogs } from "../adapters/demo.js";
 import { loadPaperclipState, fetchLogs, emptyState } from "../adapters/paperclip.js";
 import { getActiveAdapter, adapterMeta } from "../adapters/registry.js";
@@ -158,10 +158,8 @@ export function createRuntime(memory, demoStore) {
     try {
       const s = applyAdapter(applyCheckSuggestions(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState())))));
       memory.lastError = null;
-      const h = crypto.createHash("sha1").update(JSON.stringify({ ...s, generatedAt: 0 })).digest("hex");
-      const changed = h !== memory.stateHash;
+      const changed = recordSnapshot(memory, s);
       memory.state = s;
-      memory.stateHash = h;
       if (broadcast && changed) memory.sendAll({ type: "state", state: memory.state });
       if (broadcast) await pushLogs();
       if (broadcast && changed && memory.telegram) memory.telegram.onState(memory.state).catch(() => {});

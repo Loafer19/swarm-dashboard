@@ -1,4 +1,5 @@
 let snapshotObserver = null;
+export const pollEtag = new WeakMap();
 
 // sync.js registers here to avoid a circular import.
 export function setSnapshotObserver(observer) {
@@ -18,8 +19,12 @@ export async function api(path, opts = {}) {
   const token = observer ? observer.begin() : null;
   try {
     const r = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+    const data = r.status === 304 ? { notModified: true } : await r.json().catch(() => ({}));
+    if (!r.ok && r.status !== 304) throw new Error(data.error || ("HTTP " + r.status));
+    if (path === "/api/state?slim=1" && r.ok && data && typeof data === "object") {
+      const etag = r.headers?.get("ETag");
+      if (etag) pollEtag.set(data, etag);
+    }
     if (observer) {
       const header = r.headers?.get("X-Sync-Seq");
       observer.loaded(header != null ? header : data?.syncSeq);

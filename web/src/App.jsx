@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Rocket, Hexagon, Inbox, LayoutGrid, ListChecks, Plus, Radio, Server, Settings, Shield, Workflow, Waypoints, Zap } from "lucide-react";
+import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Rocket, Hexagon, Inbox, LayoutGrid, ListChecks, LoaderCircle, Plus, Radio, RefreshCw, Server, Settings, Shield, Workflow, Waypoints, Zap } from "lucide-react";
 import ProjectsView from "./views/ProjectsView.jsx";
 import MemoryView from "./views/MemoryView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
@@ -16,7 +16,7 @@ import OnboardingModal, { GettingStartedCard, onboardingDismissed, setOnboarding
 import AttentionInbox from "./features/AttentionInbox.jsx";
 import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
-import { api, listProjects, listWorkers } from "./api.js";
+import { api, listProjects, listWorkers, pollEtag } from "./api.js";
 import { pushToast, subscribeToast } from "./toast.js";
 import { emitWsMessage, isWsLive, onWsMessage, setWsLive } from "./wsBus.js";
 import { noteWsMessage } from "./sync.js";
@@ -237,6 +237,8 @@ function resolveInitialNav(link) {
 export default function App() {
   useTheme(); // re-render the tree (and inline status colors) when the theme changes
   const [session, setSession] = useState(null);
+  const [sessionError, setSessionError] = useState(false);
+  const [sessionAttempt, setSessionAttempt] = useState(0);
   const [state, setState] = useState(null);
   const [logs, setLogs] = useState([]);
   const [wsState, setWsState] = useState("connecting");
@@ -299,7 +301,29 @@ export default function App() {
   paletteEnabledRef.current = paletteEnabled;
   useEffect(() => { if (!paletteEnabled) setPalette(false); }, [paletteEnabled]);
 
-  useEffect(() => { api("/api/session").then(setSession).catch(() => setSession({ authRequired: false, authed: true })); }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    let alive = true;
+    const timer = setTimeout(() => controller.abort(), 10000);
+    (async () => {
+      try {
+        const r = await fetch("/api/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        if (r.status === 401) {
+          if (alive) setSession({ authRequired: true, authed: false });
+          return;
+        }
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const data = await r.json();
+        if (!data || typeof data.authed !== "boolean") throw new Error("Invalid session response");
+        if (alive) setSession(data);
+      } catch {
+        if (alive) setSessionError(true);
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    return () => { alive = false; clearTimeout(timer); controller.abort(); };
+  }, [sessionAttempt]);
   // First visit: open the onboarding guide unless it was completed on the server or dismissed in this browser.
   useEffect(() => {
     if (!session?.authed || onboardingDismissed()) return;
@@ -526,7 +550,21 @@ export default function App() {
       if (!closed && !gotState) api("/api/state?slim=1").then((s) => { if (!closed && !gotState) setState(s); }).catch(() => {});
     }, 1500);
     void initial;
-    const poll = setInterval(() => { if (wsRef.current?.readyState !== 1) api("/api/state?slim=1").then(setState).catch(() => {}); }, 5000);
+    let cachedPoll = null;
+    let polling = false;
+    const poll = setInterval(() => {
+      if (closed || polling || wsRef.current?.readyState === 1) return;
+      polling = true;
+      const etag = cachedPoll && stateRef.current === cachedPoll.data ? cachedPoll.etag : null;
+      const headers = { "content-type": "application/json" };
+      if (etag) headers["X-Swarm-State"] = etag;
+      api("/api/state?slim=1", { headers, cache: "no-store" }).then((next) => {
+        if (closed) return;
+        if (next?.notModified) return;
+        cachedPoll = next && pollEtag.get(next) ? { data: next, etag: pollEtag.get(next) } : null;
+        setState(next);
+      }).catch(() => {}).finally(() => { polling = false; });
+    }, 5000);
     return () => { closed = true; clearTimeout(initial); clearInterval(poll); wsRef.current?.close(); };
   }, [session?.authed, loadLogs]);
 
@@ -615,7 +653,23 @@ export default function App() {
     seenRef.current = ids;
   }, [state, notifyOn, attention]);
 
-  if (!session) return null;
+  if (!session) return (
+    <div className="h-full flex items-center justify-center">
+      {sessionError ? (
+        <Panel className="p-8 w-full max-w-[360px] mx-3 space-y-4" role="alert">
+          <div className="mono text-accent tracking-[0.3em] text-xs">SWARM CONTROL</div>
+          <h1 className="text-xl font-semibold">Server unreachable</h1>
+          <Button variant="primary" size="md" className="w-full" onClick={() => { setSessionError(false); setSessionAttempt((n) => n + 1); }}>
+            <RefreshCw size={14} strokeWidth={1.75} /> Retry
+          </Button>
+        </Panel>
+      ) : (
+        <div role="status" className="flex items-center gap-2 mono text-xs text-white/60">
+          <LoaderCircle size={16} strokeWidth={1.75} className="animate-spin motion-reduce:animate-none" /> Loading…
+        </div>
+      )}
+    </div>
+  );
   if (!session.authed) return <Login onOk={() => setSession({ ...session, authed: true })} />;
 
   const k = view?.kpis;

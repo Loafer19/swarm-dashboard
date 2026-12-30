@@ -39,6 +39,13 @@ export function attachSnapshotSeq(app) {
               };
               return snapshotTransaction(stamp);
             };
+            if (route.path === "/api/state") {
+              res.stampSnapshot = (send) => snapshotTransaction(() => {
+                const now = syncHead();
+                res.setHeader("X-Sync-Seq", String(synchronous ? now : Math.min(start, now)));
+                return send();
+              });
+            }
             return handler.call(this, req, res, next);
           });
         } finally {
