@@ -124,6 +124,8 @@ export default function TopologyStudio({ onLaunchMission }) {
   const persistLocal = (topo) => {
     setTopologies((prev) => prev.map((t) => (t.id === topo.id ? topo : t)));
     adopt(topo);
+    // Saving the same topology should not undo positions the user just dragged.
+    if (draftRef.current?.id === topo.id) setManual(manual);
   };
 
   const save = async () => {
@@ -357,6 +359,7 @@ export default function TopologyStudio({ onLaunchMission }) {
           <div className="topo-inspector-tabs" role="tablist" aria-label="Inspector">
             <button type="button" role="tab" aria-selected={inspectorTab === "node"} className={inspectorTab === "node" ? "on" : ""} onClick={() => setInspectorTab("node")} data-inspector-tab="node">Node & Links</button>
             <button type="button" role="tab" aria-selected={inspectorTab === "scopes"} className={inspectorTab === "scopes" ? "on" : ""} onClick={() => setInspectorTab("scopes")} data-inspector-tab="scopes">Memory Scopes</button>
+            <button type="button" className="tm-del" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings" title="Close settings">×</button>
           </div>
           {inspectorTab === "scopes" ? (
             <MemoryScopesTab scopes={scopes} setScopes={setScopes} />

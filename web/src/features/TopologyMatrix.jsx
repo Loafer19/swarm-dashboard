@@ -261,7 +261,7 @@ export function TopologyChart({ draft, selectedId, hover, onHover, onSelect, onM
             aria-label={a.label + ", " + (a.role || "agent") + (headId === a.id ? ", head" : "")}
             title={a.label + " · " + (a.role || "agent") + " · " + (a.modelTier || "balanced")}
             onPointerDown={(e) => onPointerDown(e, a)}
-            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(a.id); } }}
+            onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelect(a.id); } }}
             onMouseEnter={() => onHover({ type: "agent", id: a.id })}
             onMouseLeave={() => onHover(null)}
           >
@@ -367,8 +367,8 @@ export function AccessMatrix({ draft, selectedId, hover, onHover, onSelect, onCy
                   <span className="tm-role"><RoleIcon role={a.role} /></span>
                   <span className="nm">{a.label}</span>
                   {headId === a.id && <HeadMark compact />}
-                  <HandbookButton books={books} onOpen={onOpenHandbook} />
                 </button>
+                <HandbookButton books={books} onOpen={onOpenHandbook} />
               </th>
               {mems.map((m) => {
                 const access = accessOf(draft.edges, a.id, m.id);
@@ -524,7 +524,7 @@ export function HandbookPopover({ pop, onClose }) {
           <header><BookOpen size={13} aria-hidden="true" /><strong>{b.name}</strong></header>
           {b.description && <p className="desc">{b.description}</p>}
           <ul>
-            {(b.items || []).filter((it) => (it.status || "active") === "active").map((it) => <li key={it.id}>{it.text}</li>)}
+            {(b.items || []).filter((it) => (it.status || "active") === "active" && !it.removed && !(it.type === "check" && it.enabled === false)).map((it) => <li key={it.id}>{it.type === "check" ? "Check: " : ""}{it.text}</li>)}
           </ul>
         </section>
       ))}

@@ -311,9 +311,8 @@ function agentIds(nodes) {
 // Validate an explicit headNodeId from a client. Empty/null means "pick the default".
 function checkHead(value, nodes) {
   if (value == null || value === "") return null;
-  const id = String(value).slice(0, 80);
-  if (!agentIds(nodes).has(id)) bad("headNodeId must be an agent node of this topology");
-  return id;
+  if (typeof value !== "string" || !agentIds(nodes).has(value)) bad("headNodeId must be an agent node of this topology");
+  return value;
 }
 
 // Exactly one head whenever the topology has agents. A head that was deleted is replaced
@@ -479,6 +478,15 @@ export function createTopologies() {
 
   function update(id, patch = {}) {
     const t = find(id);
+    // Validate the head before changing anything: a rejected update must not alter the topology.
+    if (patch.headNodeId !== undefined) {
+      const next = patch.nodes || patch.edges
+        ? cleanGraph({ nodes: patch.nodes || t.nodes, edges: patch.edges || t.edges }).nodes
+        : t.nodes;
+      const asked = patch.headNodeId;
+      const deletedCurrent = typeof asked === "string" && asked !== "" && asked === t.headNodeId && !agentIds(next).has(asked);
+      if (!deletedCurrent) checkHead(asked, next);
+    }
     if (patch.name != null) {
       const name = String(patch.name).trim().slice(0, 80);
       if (!name) bad("name is required");
@@ -496,7 +504,7 @@ export function createTopologies() {
     if (patch.headNodeId !== undefined || patch.nodes || t.headNodeId) {
       let wanted = t.headNodeId || null;
       if (patch.headNodeId !== undefined) {
-        const asked = patch.headNodeId == null || patch.headNodeId === "" ? null : String(patch.headNodeId).slice(0, 80);
+        const asked = patch.headNodeId == null || patch.headNodeId === "" ? null : patch.headNodeId;
         // The stored head was deleted in this same save: pick a replacement instead of failing.
         if (asked && !agentIds(t.nodes).has(asked) && asked === t.headNodeId) wanted = null;
         else wanted = checkHead(patch.headNodeId, t.nodes);
@@ -529,7 +537,7 @@ export function createTopologies() {
       builtin: false,
       nodes: copy(src.nodes),
       edges: copy(src.edges),
-      ...(src.headNodeId ? { headNodeId: src.headNodeId } : {}),
+      ...(resolveHeadNode(src) ? { headNodeId: resolveHeadNode(src).id } : {}),
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };

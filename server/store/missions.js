@@ -1069,7 +1069,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return tag + "\n" + title + "\n" + body;
   }
 
-  function resolveScopesForActor(m, actor, textHint = "") {
+  // Callers that identify the supervisor only by role (memory tools, writes, peer messages)
+  // still act as the node stored on the mission.
+  function withSupervisorNode(m, actor) {
+    if (!actor || !(actor.kind === "supervisor" || actor.role === "supervisor")) return actor;
+    const topo = lookupTopology(m.topologyId);
+    if (!topo) return actor;
+    if (actor.nodeId && (topo.nodes || []).some((n) => n.kind === "agent" && n.id === actor.nodeId)) return actor;
+    const nodeId = supervisorNodeFor(m, topologies);
+    return nodeId ? { ...actor, nodeId } : actor;
+  }
+
+  function resolveScopesForActor(m, inputActor, textHint = "") {
+    const actor = withSupervisorNode(m, inputActor);
     const topo = lookupTopology(m.topologyId);
     let described = null;
     if (topo) {
@@ -1134,7 +1146,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return id === "mission" || id === "blackboard" || id === m.id;
   }
 
-  function accessOn(m, actor, scopeId) {
+  function accessOn(m, inputActor, scopeId) {
+    const actor = withSupervisorNode(m, inputActor);
     const topo = lookupTopology(m.topologyId);
     if (!topo) return isMissionScopeId(scopeId, m) ? "RW" : null;
     const described = describeNodeLinks(topo, resolveAgentNode(topo, actor), { projectScopeId: m.projectScopeId, missionId: m.id });
@@ -1774,7 +1787,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!raw) return { kind: "worker", role: "", label: "" };
     const w = (m.workers || []).find((x) => x.id === raw || normStr(x.title) === normStr(raw));
     if (w) return { kind: "worker", role: w.role, label: w.title, nodeId: w.topologyNodeId || null };
-    return { kind: raw === "supervisor" ? "supervisor" : "worker", role: raw, label: raw };
+    if (raw === "supervisor") return supervisorActor(m);
+    return { kind: "worker", role: raw, label: raw };
   }
 
   function sendPeerMessage(m, spec = {}, via = "supervisor") {
