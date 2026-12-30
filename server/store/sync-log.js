@@ -84,3 +84,25 @@ export function readSyncSince(since, limit = 1000) {
   const last = events.length ? events[events.length - 1].seq : from;
   return { reset: false, seq: head, events, more: last < head };
 }
+
+// Time-based retention: drop events older than `cutoffIso`. pruned_seq moves to
+// the highest deleted seq so clients holding an older seq get { reset: true }.
+export function pruneSyncEventsBefore(cutoffIso) {
+  const d = db();
+  const row = d.prepare("SELECT MAX(seq) AS m, COUNT(*) AS n FROM sync_events WHERE ts < ?").get(String(cutoffIso));
+  const n = Number(row?.n || 0);
+  if (!n || row?.m == null) return 0;
+  d.prepare("DELETE FROM sync_events WHERE ts < ?").run(String(cutoffIso));
+  // Everything below the oldest surviving seq is gone (or below head if empty).
+  const minLeft = d.prepare("SELECT MIN(seq) AS m FROM sync_events").get()?.m;
+  const gone = minLeft == null ? syncHead() : Number(minLeft) - 1;
+  const pruned = prunedSeq(d);
+  if (gone > pruned) d.prepare("UPDATE sync_meta SET value = ? WHERE key = 'pruned_seq'").run(gone);
+  return n;
+}
+
+export function syncEventStats() {
+  const d = db();
+  const row = d.prepare("SELECT COUNT(*) AS n, MIN(ts) AS oldest FROM sync_events").get();
+  return { count: Number(row?.n || 0), oldest: row?.oldest || null, head: syncHead(), prunedSeq: prunedSeq(d) };
+}

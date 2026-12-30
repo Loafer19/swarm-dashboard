@@ -32,6 +32,8 @@ import { handleWorkerUpgrade, refreshHubInventory, listNodes, setNodeDraining } 
 import { effectiveCompanyDailyBudget } from "./store/budgets.js";
 import { DAILY_BUDGET_USD } from "./config.js";
 import { openDatabase } from "./store/db.js";
+import { startRetention } from "./store/retention.js";
+import { createStabilityAlerts } from "./runtime/stability-alerts.js";
 
 const listenPlan = resolveListen();
 if (listenPlan.refuse) {
@@ -275,3 +277,5 @@ runtime.refresh(false);
 playbooks.boot();
 missions.boot();
 triggers.boot();
+startRetention({ missions, playbooks, local: getRegistry().local });
+createStabilityAlerts({ telegram: memory.telegram, missions, playbooks, local: getRegistry().local, triggers }).start();

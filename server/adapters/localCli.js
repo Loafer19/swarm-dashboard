@@ -1766,6 +1766,25 @@ async function prepareWorkspace(agent, runId) {
     }));
   }
 
+  function activeRunIds() {
+    return new Set(state.runs.filter((r) => ACTIVE.has(r.status)).map((r) => String(r.id)));
+  }
+
+  // Retention: trim stored results of finished local runs older than cutoffMs.
+  function pruneOldOutputs(cutoffMs) {
+    let n = 0;
+    for (const r of state.runs) {
+      if (ACTIVE.has(r.status) || r.outputsPrunedAt) continue;
+      const end = Date.parse(r.finishedAt || r.startedAt || r.createdAt || "");
+      if (!Number.isFinite(end) || end >= cutoffMs) continue;
+      if (typeof r.result === "string" && r.result.length > 2000) r.result = r.result.slice(0, 2000) + "\n" + "[output pruned by retention]";
+      r.outputsPrunedAt = new Date().toISOString();
+      n++;
+    }
+    if (n) flush();
+    return n;
+  }
+
   function peekRuns() {
     return state.runs.map(publicRun);
   }
@@ -1995,5 +2014,7 @@ async function prepareWorkspace(agent, runId) {
     deleteIssue,
     peekRuns,
     history,
+    pruneOldOutputs,
+    activeRunIds,
   });
 }

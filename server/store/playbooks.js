@@ -1815,6 +1815,24 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return { runs: loadRuns().slice(0, limit).map(decorate), mode: mode() };
   }
 
+  // Retention: trim step outputs and logs of finished runs older than cutoffMs.
+  function pruneOldOutputs(cutoffMs) {
+    let n = 0;
+    for (const r of loadRuns()) {
+      if (ACTIVE_RUN.has(r.status) || r.outputsPrunedAt) continue;
+      const end = Date.parse(r.finishedAt || r.startedAt || r.createdAt || "");
+      if (!Number.isFinite(end) || end >= cutoffMs) continue;
+      for (const s of r.steps || []) {
+        if (typeof s.output === "string" && s.output.length > 1000) s.output = s.output.slice(0, 1000) + "\n" + "[output pruned by retention]";
+        if (Array.isArray(s.logs) && s.logs.length) s.logs = [];
+      }
+      r.outputsPrunedAt = new Date().toISOString();
+      n++;
+    }
+    if (n) saveRuns();
+    return n;
+  }
+
   function boot() {
     loadPlaybooks();
     loadRuns();
@@ -1854,5 +1872,5 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return run.tgMessageId;
   }
 
-  return { setMissions, setProjects, setTriggers, list, get, create, update, remove, restoreDefaults, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, setTelegramMessage, stepLogs, boot, mode, pendingGates };
+  return { setMissions, setProjects, setTriggers, list, get, create, update, remove, restoreDefaults, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, pruneOldOutputs, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }
