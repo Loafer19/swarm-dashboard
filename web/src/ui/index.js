@@ -11,3 +11,4 @@ export { Panel } from "./Panel.jsx";
 export { TooltipProvider, Hint } from "./Tooltip.jsx";
 export { MenuPopover } from "./Popover.jsx";
 export { Toggle } from "./Switch.jsx";
+export { Segmented, ModelTierPicker, MODEL_TIERS } from "./Segmented.jsx";

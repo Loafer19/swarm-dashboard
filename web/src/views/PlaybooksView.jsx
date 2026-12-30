@@ -677,7 +677,7 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 }
 
 // ---------------- View ----------------
-export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null, tab: tabProp = null, onTabChange = null, editId = null, onEditChange = null }) {
+export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null, tab: tabProp = null, onTabChange = null, editId = null, onEditChange = null, onOpenMemory = null, retainedTopology = null }) {
   const [tabState, setTabState] = useState(initialTab === "topology" ? "topology" : "dag");
   const tab = tabProp || tabState;
   const setTab = (v) => { setTabState(v); onTabChange?.(v); };
@@ -889,7 +889,7 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
           )}
         </div>
         {tab === "topology" ? (
-          <TopologyStudio onLaunchMission={(topologyId) => onLaunchMission?.(topologyId)} />
+          <TopologyStudio onOpenMemory={onOpenMemory} retainedDraft={retainedTopology} onLaunchMission={(topologyId) => onLaunchMission?.(topologyId)} />
         ) : (<>
 
         <div className="pb-library-toolbar" data-playbook-toolbar="1">

@@ -44,10 +44,12 @@ export default function MemoryManager({
   onRefresh = null,
   showScopeCrud = false,
   initialLayer = null,
+  initialMemoryFilter = null,
   onOpenGlobalMemory = null,
   container = null,
 }) {
   const [layer, setLayer] = useState(() => initialLayer || (project ? "project" : "all"));
+  const [scopeFilter, setScopeFilter] = useState(initialMemoryFilter);
   const [entryType, setEntryType] = useState("all");
   const [statusFilter, setStatusFilter] = useState("active");
   const [query, setQuery] = useState("");
@@ -104,12 +106,13 @@ export default function MemoryManager({
 
   // Visible scopes: if inside a Project view, show linked project scope + global + domains + handbooks
   const visibleScopes = useMemo(() => {
-    if (!project) return scopes;
-    return scopes.filter((s) => {
+    const base = !project ? scopes : scopes.filter((s) => {
       if (s.scopeType === "project") return s.id === project.memoryScopeId || s.projectId === project.id;
       return true;
     });
-  }, [scopes, project]);
+    if (!scopeFilter) return base;
+    return base.filter((s) => scopeFilter.scopeId ? s.id === scopeFilter.scopeId : s.scopeType === scopeFilter.layer);
+  }, [scopes, project, scopeFilter]);
 
   const handbooks = useMemo(
     () => visibleScopes.filter((s) => s.scopeType === "handbook"),
@@ -220,6 +223,7 @@ export default function MemoryManager({
       setNewScopeGlobs("");
       setNewScopeDesc("");
       setNewScopeOpen(false);
+      setScopeFilter(null);
       await onRefresh?.();
     } catch (ex) {
       pushToast({ ok: false, text: ex.message });
@@ -322,9 +326,11 @@ export default function MemoryManager({
     [visibleScopes]
   );
 
+  const visibleRetro = scopeFilter ? retroList.filter((r) => visibleScopes.some((s) => s.id === r.targetScopeId)) : retroList;
+
   return (
     <div className="space-y-4" data-memory-manager="v1">
-      <MemoryChecksPanel scopes={visibleScopes} project={project} onRefresh={onRefresh} />
+      <MemoryChecksPanel scopes={visibleScopes} project={project} onRefresh={onRefresh} filteredScopeIds={scopeFilter ? visibleScopes.map((s) => s.id) : null} />
       {/* Over-limit warning banner (no silent eviction) */}
       {overLimitScopes.length > 0 && (
         <div className="mem-warn-banner p-3 rounded flex items-start gap-2.5 text-xs">
@@ -339,19 +345,19 @@ export default function MemoryManager({
       )}
 
       {/* Pending Post-Mission Retro Proposals */}
-      {retroList.length > 0 && (
+      {visibleRetro.length > 0 && (
         <section className="glass p-4 space-y-3 mem-retro-box" data-retro-queue="pending">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles size={14} className="text-accent" />
               <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">
-                Pending Retro Proposals ({retroList.length})
+                Pending Retro Proposals ({visibleRetro.length})
               </div>
             </div>
             <span className="mono text-[10px] text-white/45">Applied only after your approval</span>
           </div>
           <div className="space-y-1.5">
-            {(retroExpanded ? retroList : retroList.slice(0, 2)).map((p) => (
+            {(retroExpanded ? visibleRetro : visibleRetro.slice(0, 2)).map((p) => (
               <div key={p.id} className="mem-entry-card p-3 rounded space-y-2" data-retro-proposal={p.id}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -391,13 +397,13 @@ export default function MemoryManager({
                 </div>
               </div>
             ))}
-            {retroList.length > 2 && (
+            {visibleRetro.length > 2 && (
               <button
                 type="button"
                 onClick={() => setRetroExpanded((v) => !v)}
                 className="mono text-[11px] text-accent hover:underline pt-0.5"
               >
-                {retroExpanded ? "Show fewer proposals" : "Show all " + retroList.length + " pending proposals (" + (retroList.length - 2) + " more)"}
+                {retroExpanded ? "Show fewer proposals" : "Show all " + visibleRetro.length + " pending proposals (" + (retroList.length - 2) + " more)"}
               </button>
             )}
           </div>
@@ -533,9 +539,10 @@ export default function MemoryManager({
             </div>
             <div className="sm:col-span-2">
               <Select
-                value={layer}
-                onValueChange={setLayer}
+                value={scopeFilter ? "__filtered_scope__" : layer}
+                onValueChange={(v) => { setScopeFilter(null); setLayer(v === "__filtered_scope__" ? "all" : v); }}
                 options={[
+                  ...(scopeFilter ? [{ value: "__filtered_scope__", label: visibleScopes[0] && scopeFilter.scopeId ? visibleScopes[0].name : (LAYER_LABELS[scopeFilter.layer] || scopeFilter.layer) }] : []),
                   { value: "all", label: "Layer: All" },
                   { value: "global", label: "Global" },
                   { value: "project", label: "Project" },

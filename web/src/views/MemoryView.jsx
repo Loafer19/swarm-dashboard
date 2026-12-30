@@ -6,7 +6,7 @@ import { LoadError } from "../ui/LoadError.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
 import RolesManager from "../features/RolesManager.jsx";
 
-export default function MemoryView({ sub = "scopes", initialLayer = "all", initialRoleId = null, container = null }) {
+export default function MemoryView({ initialMemoryFilter = null, sub = "scopes", initialLayer = "all", initialRoleId = null, container = null }) {
   const [scopes, setScopes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -66,9 +66,11 @@ export default function MemoryView({ sub = "scopes", initialLayer = "all", initi
           />
         ) : (
           <MemoryManager
+            key={initialMemoryFilter ? (initialMemoryFilter.scopeId || initialMemoryFilter.layer) : "memory"}
             scopes={scopes}
             project={null}
-            initialLayer={initialLayer}
+            initialLayer={initialMemoryFilter ? "all" : initialLayer}
+            initialMemoryFilter={initialMemoryFilter}
             showScopeCrud
             onRefresh={loadScopes}
             container={container}

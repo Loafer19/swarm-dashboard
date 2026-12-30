@@ -7,14 +7,13 @@ import {
   ensureRoleHandbook, getRole, listRoles, updateRole,
 } from "../api.js";
 import {
-  Button, ConfirmDeleteButton, DrawerShell, Input,
+  Button, ConfirmDeleteButton, DrawerShell, Input, ModelTierPicker,
 } from "../ui/index.js";
 import { LoadError } from "../ui/LoadError.jsx";
 import { pushToast } from "../toast.js";
 import { BASE_TYPE_META, ROLE_ICON_MAP, RoleIcon, TIER_META } from "./roleIcons.jsx";
 
 const BASE_TYPE_LIST = ["code", "review", "research", "test"];
-const TIER_LIST = ["fast", "balanced", "reasoning"];
 const DEFAULT_COLORS = [
   "#38bdf8", "#a78bfa", "#34d399", "#f59e0b", "#f472b6",
   "#fb923c", "#c084fc", "#60a5fa", "#22d3ee", "#fb7185",
@@ -383,19 +382,7 @@ export default function RolesManager({ container = null, initialRoleId = null, o
 
             <div className="pb-field">
               <span>Model tier</span>
-              <div className="topo-seg" role="group" aria-label="Model tier">
-                {TIER_LIST.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={draft.modelTier === t ? "on" : ""}
-                    onClick={() => setDraft((d) => ({ ...d, modelTier: t }))}
-                    data-model-tier={t}
-                  >
-                    {TIER_META[t].label}
-                  </button>
-                ))}
-              </div>
+              <ModelTierPicker value={draft.modelTier} onValueChange={(modelTier) => setDraft((d) => ({ ...d, modelTier }))} />
             </div>
 
             <div className="pb-field">

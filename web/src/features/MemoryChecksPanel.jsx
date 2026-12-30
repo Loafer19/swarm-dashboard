@@ -25,7 +25,7 @@ function ScopeChip({ type, name, globs }) {
 }
 
 // Self-check items live in memory scopes. Add, edit, disable here; suggestions from reviews are accepted or rejected.
-export default function MemoryChecksPanel({ scopes = [], project = null, onRefresh = null }) {
+export default function MemoryChecksPanel({ scopes = [], project = null, onRefresh = null, filteredScopeIds = null }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const request = useRef(0);
@@ -70,7 +70,7 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
 
   const refreshAll = async () => { await Promise.all([load(), onRefresh?.()]); };
 
-  const checks = data?.checks || [];
+  const checks = (data?.checks || []).filter((c) => !filteredScopeIds || filteredScopeIds.includes(c.scopeId));
   const visible = checks.filter((c) => showOff || (c.enabled !== false && (c.status || "active") === "active"));
   const order = { handbook: 0, global: 1, project: 2, domain: 3 };
   visible.sort((a, b) => (order[a.scopeType] ?? 9) - (order[b.scopeType] ?? 9) || String(a.scopeId).localeCompare(String(b.scopeId)));
@@ -79,7 +79,7 @@ export default function MemoryChecksPanel({ scopes = [], project = null, onRefre
   const cap = data?.cap || 12;
   const appliedN = resolved?.applied?.length || 0;
   const overN = resolved?.overCap?.length || 0;
-  const suggestions = data?.suggestions || [];
+  const suggestions = (data?.suggestions || []).filter((s) => !filteredScopeIds || filteredScopeIds.includes(s.targetScopeId));
   const domainN = resolved?.conditional?.length || 0;
   const counted = [...(resolved?.applied || []), ...(resolved?.overCap || [])];
   const breakdown = new Map();
