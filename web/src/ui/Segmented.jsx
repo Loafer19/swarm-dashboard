@@ -22,7 +22,7 @@ export function Segmented({ ariaLabel, options, toggles = false, chips = false }
   };
 
   return (
-    <div className={"topo-seg" + (chips ? " sw-chips" : "")} role={toggles ? "group" : "radiogroup"} aria-label={ariaLabel}>
+    <div className={"topo-seg" + (chips ? " sw-chips glass" : "")} role={toggles ? "group" : "radiogroup"} aria-label={ariaLabel}>
       {options.map((o, i) => {
         const Icon = o.icon;
         const button = (
@@ -34,7 +34,7 @@ export function Segmented({ ariaLabel, options, toggles = false, chips = false }
             aria-checked={toggles ? undefined : Boolean(o.selected)}
             aria-pressed={toggles ? Boolean(o.selected) : undefined}
             tabIndex={toggles || i === focusable ? 0 : -1}
-            className={o.selected ? "on" : ""}
+            className={(o.selected ? "on" : "") + (chips ? " rounded-[4px]" : "")}
             onClick={() => { if (!chips || !o.selected) o.onSelect(); }}
             onKeyDown={(e) => onKeyDown(e, i)}
             data-value={o.value}

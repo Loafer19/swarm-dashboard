@@ -2113,15 +2113,19 @@ button.activity-group:hover {
 .topo-seg button { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 10px; padding: 3px 7px; cursor: pointer; }
 .topo-seg button.on { background: var(--accent); color: #0b0c10; font-weight: 700; }
 .topo-seg button:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
-.topo-seg.sw-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; width: 100%; border: 0; overflow: visible; border-radius: 0; flex-shrink: 1; }
-.topo-seg.sw-chips button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; max-width: 100%; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text); font-size: 12px; line-height: 1.2; white-space: nowrap; }
-.topo-seg.sw-chips button:hover:not(.on) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.topo-seg.sw-chips button.on { border-color: var(--accent); background: var(--accent); color: #0b0c10; font-weight: 700; }
-.topo-seg.sw-chips button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-[data-theme="cyberpunk"] .topo-seg.sw-chips button { border-radius: 0; }
+.topo-seg.sw-chips { display: grid; grid-template-columns: repeat(3, auto); align-items: stretch; align-self: flex-start; gap: 2px; padding: 2px; box-sizing: border-box; max-width: 100%; min-width: 0; width: auto; overflow: visible; flex-shrink: 1; border-radius: var(--radius-md); }
+.topo-seg.sw-chips button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; min-width: 0; max-width: 100%; padding: 3px 10px; border: 0; border-radius: 4px; background: transparent; color: color-mix(in srgb, var(--text) 72%, transparent); font-family: var(--font-mono); font-size: 12px; font-weight: 400; line-height: 1.2; white-space: nowrap; transform: none; transition: background-color 0.16s ease, color 0.16s ease; }
+.topo-seg.sw-chips button svg { flex-shrink: 0; }
+.topo-seg.sw-chips button:hover:not(.on) { background: color-mix(in srgb, var(--text-primary) 6%, transparent); color: var(--text); }
+.topo-seg.sw-chips button.on { background: var(--accent); color: #000000; font-weight: 400; }
+[data-theme="anime"] .topo-seg.sw-chips button { border-radius: 999px; }
+[data-theme="anime"] .topo-seg.sw-chips { border-radius: 16px; }
+[data-theme="anime"] .topo-seg.sw-chips button.on, [data-theme="paper"] .topo-seg.sw-chips button.on { color: #ffffff; }
+.topo-seg.sw-chips button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .tm-inspector .topo-link-card[data-selected-node] > .pb-field.tm-tier-field { grid-column: 1 / -1; }
 @media (max-width: 720px), (pointer: coarse) {
-  .topo-seg.sw-chips button, .tm-inspector .topo-seg.sw-chips button { flex: 1 1 auto; min-height: 44px; padding: 6px 9px; gap: 5px; }
+  .topo-seg.sw-chips { align-self: stretch; width: 100%; }
+  .topo-seg.sw-chips button, .tm-inspector .topo-seg.sw-chips button { min-height: 44px; padding: 6px 6px; gap: 5px; }
   .tm-inspector .topo-seg button { min-height: 36px; min-width: 30px; }
 }
 
@@ -4822,6 +4826,11 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 .tm-inspector .topo-link-card[data-selected-node] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); align-items: end; }
 .tm-inspector [data-selected-node] > * { grid-column: 1 / -1; min-width: 0; }
 .tm-inspector [data-selected-node] > .pb-field { grid-column: auto; }
+.tm-inspector .topo-link-card[data-selected-node] > .pb-field { align-self: start; justify-content: flex-start; }
+.tm-inspector .topo-link-card[data-selected-node] > .pb-field > span:first-child { line-height: 16px; margin: 0; padding: 0; }
+.tm-inspector .topo-link-card[data-selected-node] > .pb-field > .ui-input,
+.tm-inspector .topo-link-card[data-selected-node] > .pb-field > .ui-select { box-sizing: border-box; height: 36px; min-height: 36px; flex: 0 0 36px; margin: 0; }
+
 .tm-inspector-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
 .tm-inspector-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tm-inspector-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 6px 12px; }

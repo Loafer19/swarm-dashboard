@@ -2,6 +2,31 @@ import { test, expect } from "@playwright/test";
 
 let created = [];
 
+async function expectStableTiers(group) {
+  const measure = () => group.evaluate((g) => {
+    const origin = g.getBoundingClientRect();
+    return [...g.querySelectorAll('[role="radio"]')].map((b) => {
+      const r = b.getBoundingClientRect();
+      return {
+        x: Math.round((r.x - origin.x) * 10) / 10,
+        y: Math.round((r.y - origin.y) * 10) / 10,
+        width: Math.round(r.width * 10) / 10,
+        height: Math.round(r.height * 10) / 10,
+        fontWeight: getComputedStyle(b).fontWeight,
+      };
+    });
+  });
+  let baseline;
+  for (const name of ["Reasoning", "Balanced", "Fast"]) {
+    await group.getByRole("radio", { name }).click();
+    await expect(group.getByRole("radio", { name })).toHaveAttribute("aria-checked", "true");
+    const boxes = await measure();
+    expect(new Set(boxes.map((b) => b.y)).size).toBe(1);
+    if (baseline) expect(boxes).toEqual(baseline);
+    baseline = boxes;
+  }
+}
+
 async function openStudio(page, large = false) {
   const cookie = await page.request.post("/api/login", { data: { password: process.env.E2E_PASSWORD || "e2e-pass" } });
   expect(cookie.ok()).toBeTruthy();
@@ -211,6 +236,25 @@ test("model tier chips save the selected value in topology and roles editor", as
       expect(box.height).toBeGreaterThanOrEqual(44);
     }
   }
+  for (const width of mobile ? [390] : [1440, 1024]) {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ ...viewport, width });
+    await expectStableTiers(tiers);
+    const fields = await page.locator("[data-selected-node] > .pb-field:not(.tm-tier-field)").evaluateAll((els) => els.map((f) => {
+      const label = f.firstElementChild.getBoundingClientRect();
+      const control = f.querySelector(".ui-input, .ui-select").getBoundingClientRect();
+      return { label: label.top, top: control.top, height: control.height };
+    }));
+    expect(fields).toHaveLength(4);
+    for (const f of fields) {
+      expect(f.height).toBeCloseTo(fields[0].height, 0);
+      if (!mobile) {
+        expect(Math.abs(f.label - fields[0].label)).toBeLessThanOrEqual(1);
+        expect(Math.abs(f.top - fields[0].top)).toBeLessThanOrEqual(1);
+      }
+    }
+    await page.setViewportSize(viewport);
+  }
   await expectBelow(page);
   await page.locator('[data-action="save-topology"]').click();
   await expect(page.locator('[data-action="save-topology"]')).toBeDisabled();
@@ -222,6 +266,7 @@ test("model tier chips save the selected value in topology and roles editor", as
   await page.locator('[data-action="new-role"]').click();
   const roleTiers = page.locator("[data-role-editor]").getByRole("radiogroup", { name: "Model tier" });
   await expect(roleTiers.getByRole("radio")).toHaveCount(3);
+  await expectStableTiers(roleTiers);
   await roleTiers.getByRole("radio", { name: "Reasoning" }).click();
   await expect(roleTiers.getByRole("radio", { name: "Reasoning" })).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("ArrowLeft");

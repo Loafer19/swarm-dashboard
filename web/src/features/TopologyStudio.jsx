@@ -581,8 +581,6 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
                           />
                         </label>
                       )}
-                      {selectedNode.scopeType === "global" && <div className="mono text-[11px] text-white/50">Resolves to scopeId global.</div>}
-                      {selectedNode.scopeType === "mission" && <div className="mono text-[11px] text-white/50">Resolves to the mission blackboard.</div>}
                       {selectedNode.scopeType === "private" && (
                         <label className="pb-field">
                           <span>Private scope id</span>
