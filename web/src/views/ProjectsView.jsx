@@ -414,6 +414,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   const [memoryScopeId, setMemoryScopeId] = useState(project.memoryScopeId || "");
   const [defaultTopologyId, setDefaultTopologyId] = useState(project.defaultTopologyId || "");
   const [ciGate, setCiGate] = useState(project.ciGate || "warn");
+  const [selfCheck, setSelfCheck] = useState(project.selfCheck !== false);
   const [envs, setEnvs] = useState(() => (project.environments || []).map((e) => ({ ...e })));
   const [agentEnvRows, setAgentEnvRows] = useState(() => Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
   const [busy, setBusy] = useState(false);
@@ -432,6 +433,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
     setMemoryScopeId(project.memoryScopeId || "");
     setDefaultTopologyId(project.defaultTopologyId || "");
     setCiGate(project.ciGate || "warn");
+    setSelfCheck(project.selfCheck !== false);
     setEnvs((project.environments || []).map((e) => ({ ...e })));
     setAgentEnvRows(Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
     setErr("");
@@ -461,6 +463,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
         memoryScopeId: memoryScopeId || null,
         defaultTopologyId: defaultTopologyId || null,
         ciGate,
+        selfCheck,
         environments: envs,
         agentEnv: Object.fromEntries(agentEnvRows.map((r) => [String(r.key || "").trim(), String(r.value ?? "")]).filter(([k]) => k)),
       });
@@ -541,6 +544,19 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
           ))}
         </div>
         <div className="mono text-[10px] text-white/40">Saved with “Save changes”. Default: Warn.</div>
+      </section>
+
+      <section className="glass p-4 space-y-3" data-project-self-check="1">
+        <div>
+          <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Worker self-check before review</div>
+          <p className="text-[11px] text-white/45 mt-0.5">Coding workers check their diff against the reviewer's checklist, fix what fails, and report a SELF-CHECK block. If it is missing or has failures, the worker gets one follow-up, then the work goes to review. The reviewer sees the block as claims to verify.</p>
+        </div>
+        <div className="glass p-0.5 inline-flex" role="group" aria-label="Worker self-check">
+          {[[true, "On"], [false, "Off"]].map(([id, label]) => (
+            <button key={label} type="button" onClick={() => setSelfCheck(id)} aria-pressed={selfCheck === id} data-self-check-option={label.toLowerCase()} className={"h-7 px-3 rounded mono text-[11px] " + (selfCheck === id ? "bg-accent text-black font-bold" : "text-white/60 hover:text-white")}>{label}</button>
+          ))}
+        </div>
+        <div className="mono text-[10px] text-white/40">Saved with “Save changes”. Default: On.</div>
       </section>
 
 

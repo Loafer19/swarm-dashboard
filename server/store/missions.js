@@ -11,6 +11,9 @@ import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
+import {
+  workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, selfCheckApplies, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck,
+} from "./self-check.js";
 import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
 import { resolveArtifact, reportArtifactId, missionArtifacts } from "../routes/artifacts.js";
 import { buildSupervisorMemoryContext, buildWorkerMemoryContext, resolveActorScopes, supportsMemoryTools } from "./memory-context.js";
@@ -636,6 +639,17 @@ function decorateMission(m) {
     stdoutTail: "",
     stderrTail: "",
     lockConflicts: Array.isArray(w.lockConflicts) ? w.lockConflicts.slice(-20) : [],
+    selfCheck: w.selfCheck && typeof w.selfCheck === "object" ? {
+      status: w.selfCheck.status || "missing",
+      items: Array.isArray(w.selfCheck.items) ? w.selfCheck.items.slice(0, 12) : [],
+      passed: Number(w.selfCheck.passed || 0),
+      failed: Number(w.selfCheck.failed || 0),
+      reported: Number(w.selfCheck.reported || 0),
+      missingIds: Array.isArray(w.selfCheck.missingIds) ? w.selfCheck.missingIds : [],
+      nudged: Boolean(w.selfCheck.nudged),
+      at: w.selfCheck.at || null,
+    } : null,
+    selfCheckPending: Boolean(w.selfCheckNudges && (w._selfCheckNudgedIteration == null || w._selfCheckNudgedIteration === (w.iteration || 1)) && (ACTIVE_WORKER.has(w.status) || w.status === "stuck")),
   }));
   return {
     id: m.id,
@@ -1188,6 +1202,94 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     ].join("\n");
   }
 
+  // Project toggle (default on). Several projects: off if any linked project turned it off.
+  function selfCheckOn(m) {
+    if (!projectsRef) return true;
+    let ids = Array.isArray(m.projectIds) ? m.projectIds.map(String) : [];
+    try {
+      const inferred = projectsRef.inferProjectIdsForMission(m) || [];
+      if (inferred.length) ids = inferred.map(String);
+    } catch {}
+    for (const id of ids) {
+      let p = null;
+      try { p = projectsRef.get(id); } catch {}
+      if (p && p.selfCheck === false) return false;
+    }
+    return true;
+  }
+
+  // Coders this reviewer should see claims for: explicit parent first, else every finished coder.
+  function reviewClaims(m, reviewer) {
+    const workers = m.workers || [];
+    const parent = reviewer?.parentWorkerId ? workers.find((x) => x.id === reviewer.parentWorkerId) : null;
+    const list = parent ? [parent] : workers.filter((x) => x.role === "coder" && x.selfCheck);
+    return list.filter((x) => x.selfCheck).map((x) => ({ id: x.id, title: x.title, selfCheck: x.selfCheck }));
+  }
+
+  function storeSelfCheck(w, output, nudged) {
+    const prev = w.selfCheck && nudged ? w.selfCheck : null;
+    // After the follow-up keep earlier items that the second report did not replace.
+    const use = mergeFollowUpSelfCheck(prev, output);
+    w.selfCheck = {
+      status: use.status,
+      items: use.items,
+      reported: use.reported,
+      passed: use.passed,
+      failed: use.failed,
+      missingIds: use.missingIds || [],
+      nudged: Boolean(nudged || w.selfCheckNudges),
+      at: nowIso(),
+    };
+    return w.selfCheck;
+  }
+
+  // One follow-up to the same worker in its own worktree. Returns false if it could not be sent.
+  async function sendSelfCheckNudge(m, w, previousRun, allRuns) {
+    const adapter = getActiveAdapter();
+    const msg = nudgeMessage(w.selfCheck);
+    let woke;
+    try {
+      if (!w.agentId || typeof adapter.steerAgent !== "function"
+          || (m.adapterMode !== "local" && m.adapterMode !== "paperclip")
+          || (adapter.id && adapter.id !== m.adapterMode)) return false;
+      // Paperclip posts an issue comment and does not return the new run id.
+      if (m.adapterMode === "paperclip" && !w.issueId) return false;
+      woke = await adapter.steerAgent(w.agentId, msg, { issueId: w.issueId });
+    } catch (e) {
+      recordDecision(m, {
+        action: "self_check_nudge_failed",
+        targetWorkerId: w.id,
+        summary: "Self-check follow-up could not be sent to " + w.title + ": " + String(e.message || e).slice(0, 120),
+        reason: "Proceeding to review",
+      });
+      return false;
+    }
+    const previousIds = new Set([w.runId, previousRun?.id].filter(Boolean));
+    if (w.issueId) for (const r of allRuns || []) if (r.issueId === w.issueId) previousIds.add(r.id);
+    w._selfCheckFollowUp = {
+      iteration: w.iteration || 1,
+      issueId: w.issueId || null,
+      previousIds: [...previousIds],
+      previousOutput: String(w.output || ""),
+      awaitingRun: !(woke?.runId && !previousIds.has(woke.runId)),
+      completed: false,
+    };
+    w.runId = w._selfCheckFollowUp.awaitingRun ? null : woke.runId;
+    w.selfCheckNudges = (w.selfCheckNudges || 0) + 1;
+    w._selfCheckNudgedIteration = w.iteration || 1;
+    if (w.selfCheck) w.selfCheck.nudged = true;
+    w.status = "running";
+    w.finishedAt = null;
+    w.lastActivityAt = nowIso();
+    recordDecision(m, {
+      action: "self_check_nudge",
+      targetWorkerId: w.id,
+      summary: "Self-check follow-up sent to " + w.title + " (" + (w.selfCheck?.status || "missing") + ")",
+      reason: "Missing or failing SELF-CHECK block; one follow-up, then review",
+    });
+    return true;
+  }
+
   function buildWorkerPrompt(m, w) {
     const injected = renderMemoryInjection(m, {
       kind: "worker",
@@ -1208,7 +1310,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       : "";
     const mailBlock = deliverMailboxForWorker(m, w);
     const tierLine = "Model tier: " + (w.modelTier || "balanced") + (w.model ? " (" + w.model + ")" : "");
-    return [
+    const selfCheckBlock = !selfCheckOn(m) ? ""
+      : w.role === "reviewer" ? reviewerSelfCheckBlock(reviewClaims(m, w))
+      : selfCheckApplies(w, m) ? workerSelfCheckBlock() : "";
+    const body = [
       "Mission: " + m.title,
       "Goal: " + m.goal,
       ...(m.repoPath ? ["Repository: " + m.repoPath + (m.integrationGate?.baseRef ? " (baseRef: " + m.integrationGate.baseRef + ")" : "")] : []),
@@ -1226,9 +1331,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         "",
         "Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it with `gh pr create`.",
       ] : []),
-      "---",
-      "Mission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.",
-    ].join("\n").slice(0, 18000);
+    ].join("\n");
+    const footer = "---\nMission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.";
+    const cap = m.adapterMode === "paperclip" && selfCheckBlock ? 8000 : 18000;
+    if (!selfCheckBlock) return (body + "\n" + footer).slice(0, cap);
+    return fitSelfCheckPrompt(body, selfCheckBlock, footer, cap);
   }
 
   function workerMatchesOwner(w, owner) {
@@ -2819,6 +2926,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     let changed = false;
 
     const findRun = (item) => {
+      const follow = item._selfCheckFollowUp;
+      if (follow?.awaitingRun && follow.iteration === (item.iteration || 1) && follow.issueId === (item.issueId || null)) {
+        const next = allRuns.find((r) => follow.issueId && r.issueId === follow.issueId && !follow.previousIds.includes(r.id));
+        if (!next) return null;
+        item.runId = next.id;
+        follow.awaitingRun = false;
+        return next;
+      }
       if (item.runId) {
         const byId = allRuns.find((r) => r.id === item.runId);
         if (byId) return byId;
@@ -2959,7 +3074,34 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.status = "succeeded";
         w.finishedAt = nowIso();
         w.output = await readRunOutput(r, w);
+        const follow = w._selfCheckFollowUp;
+        const newSelfCheckOutput = w.output;
+        const hasPreviousSelfCheckOutput = follow && !follow.completed && follow.iteration === (w.iteration || 1);
+        if (hasPreviousSelfCheckOutput) {
+          w.output = mergeSelfCheckOutput(follow.previousOutput, w.output);
+          follow.completed = true;
+          delete follow.previousOutput;
+        }
         w.lastOutputLen = String(w.output || "").length;
+        if (selfCheckOn(m) && selfCheckApplies(w, m)) {
+          const nudged = (w.selfCheckNudges || 0) > 0 && w._selfCheckNudgedIteration === (w.iteration || 1);
+          const sc = storeSelfCheck(w, newSelfCheckOutput, nudged);
+          if (!nudged && needsNudge(sc)) {
+            // Hold the worker as running until the single follow-up finishes; the supervisor is not woken yet.
+            if (await sendSelfCheckNudge(m, w, r, allRuns)) {
+              changed = true;
+              continue;
+            }
+          }
+          if (nudged) {
+            recordDecision(m, {
+              action: "self_check",
+              targetWorkerId: w.id,
+              summary: "Self-check after follow-up for " + w.title + ": " + sc.status + " (" + sc.passed + " pass, " + sc.failed + " fail)",
+              reason: "Proceeding to review",
+            });
+          }
+        }
         const donePr = extractPrUrl(w.output, r.result);
         if (donePr) { w.prUrl = donePr; m.prUrl = donePr; }
         if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function") {
@@ -2983,6 +3125,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.finishedAt = nowIso();
         w.error = String(r.error || r.status || "failed").slice(0, 300);
         w.output = await readRunOutput(r, w);
+        const follow = w._selfCheckFollowUp;
+        if (follow && !follow.completed && follow.iteration === (w.iteration || 1)) {
+          w.output = mergeSelfCheckOutput(follow.previousOutput, w.output);
+          follow.completed = true;
+          delete follow.previousOutput;
+        }
         if (w.issueId && m.adapterMode !== "demo") closeAdapterIssue(m.adapterMode, w.issueId, "cancelled").catch(() => {});
         m._needsDecision = true;
         changed = true;
