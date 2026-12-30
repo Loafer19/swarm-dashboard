@@ -99,6 +99,7 @@ function blankTrigger() {
         maxWorkers: 5,
         autonomyPolicy: "guardrailed",
         requireIntegrationGate: true,
+        reviewOnly: false,
       },
       playbookId: "",
       taskText: "",
@@ -1073,6 +1074,20 @@ export default function TriggerEditor({
                         target: { ...p.target, missionTemplate: { ...p.target.missionTemplate, requireIntegrationGate: v } },
                       }))}
                       ariaLabel="Require integration gate"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="min-w-0">
+                      <span className="block text-xs text-white/70">Review-only mission</span>
+                      <span className="block text-xs text-white/70 mt-1">An existing PR in the goal is the subject, not a deliverable: no "PR ready" approval and no automatic completion.</span>
+                    </span>
+                    <Toggle
+                      checked={form.target.missionTemplate.reviewOnly === true}
+                      onCheckedChange={(v) => patch((p) => ({
+                        ...p,
+                        target: { ...p.target, missionTemplate: { ...p.target.missionTemplate, reviewOnly: v } },
+                      }))}
+                      ariaLabel="Review-only mission"
                     />
                   </div>
                 </div>

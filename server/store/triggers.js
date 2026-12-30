@@ -220,6 +220,7 @@ function normalizeTriggerInput(input = {}, existing = null) {
         maxWorkers: Math.round(clamp(mt.maxWorkers ?? 5, 1, 12, 5)),
         autonomyPolicy: policy,
         requireIntegrationGate: mt.requireIntegrationGate !== false,
+        reviewOnly: (mt.reviewOnly ?? existing?.target?.missionTemplate?.reviewOnly) === true,
       },
     };
   } else {
@@ -599,6 +600,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
           maxWorkers: mt.maxWorkers,
           autonomyPolicy: mt.autonomyPolicy,
           requireIntegrationGate: mt.requireIntegrationGate !== false,
+          reviewOnly: mt.reviewOnly === true,
           ...triggerMeta,
         });
         return recordResult(trigger, { ...baseRun, status: "fired", missionId: created.id });

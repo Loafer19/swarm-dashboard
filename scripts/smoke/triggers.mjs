@@ -286,6 +286,20 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
   assert.equal(s2.status, "skipped");
   assert.equal(s2.reason, "concurrency_skip");
 
+  // reviewOnly flag: stored on the trigger template and copied to the mission it creates.
+  const ro = eng2.create({
+    name: "Review only", kind: "webhook", concurrency: "allow",
+    target: { type: "mission", missionTemplate: { goal: "Review PR {{payload.number}}", reviewOnly: true } },
+  });
+  assert.equal(ro.target.missionTemplate.reviewOnly, true);
+  const roRun = hook(ro, { action: "opened", number: 20 });
+  assert.equal(missions.get(roRun.run.missionId).reviewOnly, true, "trigger reviewOnly reaches the mission");
+  const plain = eng2.create({ name: "Plain", kind: "webhook", target: { type: "mission", missionTemplate: { goal: "Do {{payload.number}}" } } });
+  assert.equal(plain.target.missionTemplate.reviewOnly, false);
+  const plainRun = hook(plain, { action: "opened", number: 21 });
+  assert.equal(missions.get(plainRun.run.missionId).reviewOnly, false);
+  const kept = eng2.update(ro.id, { name: "Review only renamed" });
+  assert.equal(kept.target.missionTemplate.reviewOnly, true, "update without the flag keeps reviewOnly");
   console.log("triggers overlap/queue smoke: ok");
 }
 
