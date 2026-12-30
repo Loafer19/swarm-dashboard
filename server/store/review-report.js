@@ -199,3 +199,35 @@ export function compactReview(review, max = 2400) {
   if (!blockers.length && rest) parts.push(clip(one(rest), Math.max(0, max - parts[0].length - 1)));
   return clip(parts.join(" "), max);
 }
+
+// The opening line of a mission goal declares a report-only audit, e.g. "Weekly REPORT ONLY audit of ...".
+export function isReportOnlyAudit(m) {
+  if (!m || m.reviewOnly === true) return false;
+  const first = String(m.goal || "").trim().split(/\r?\n/, 1)[0];
+  return /\breport[- ]only\b/i.test(first) && /\baudit\b/i.test(first);
+}
+
+export function auditReportOf(m) {
+  const done = new Set(["succeeded", "completed", "done"]);
+  const reports = (m?.workers || []).filter((w) => done.has(w.status)).map((w) => ({
+    w,
+    text: String(w.output || "").replace(/\r\n?/g, "\n").split("\n").filter((l) => !isNoise(l)).join("\n").trim(),
+  })).filter((x) => x.text);
+  if (!reports.length) return null;
+  return {
+    workerId: reports[reports.length - 1].w.id,
+    report: reports.length === 1
+      ? reports[0].text
+      : reports.map((x) => "# " + (x.w.title || x.w.id) + "\n\n" + x.text).join("\n\n"),
+  };
+}
+
+export function auditExcerpt(report, max = 1200) {
+  const text = String(report || "").trim();
+  if (text.length <= max) return { text, truncated: false };
+  let cut = text.slice(0, Math.max(0, max - 1));
+  const nl = cut.lastIndexOf("\n");
+  if (nl > max / 2) cut = cut.slice(0, nl);
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return { text: cut.trimEnd() + "…", truncated: true };
+}

@@ -2,6 +2,7 @@
 // Pure-ish: all data comes through injected deps, all Telegram I/O through injected helpers,
 // so handlers can be simulated without touching the real Bot API.
 import { readJson, writeJson } from "../store/data-dir.js";
+import { isReportOnlyAudit, auditExcerpt } from "../store/review-report.js";
 import {
   ICONS,
   esc,
@@ -52,6 +53,7 @@ export function aggregateEnvStatus(checks) {
 }
 
 function missionPr(m) {
+  if (isReportOnlyAudit(m)) return null;
   if (m?.prUrl) return m.prUrl;
   for (const w of Array.isArray(m?.workers) ? m.workers : []) if (w?.prUrl) return w.prUrl;
   return null;
@@ -562,6 +564,7 @@ export function createProjectsPanel(deps) {
       if (res) {
         lines.push("", ICONS.tasks + " <b>Result</b>");
         expandableQuote = String(res).replace(/[#*`]+/g, "").trim();
+        if (m.status === "done" && isReportOnlyAudit(m)) expandableQuote = auditExcerpt(res, 800).text;
       }
     }
 
@@ -577,7 +580,9 @@ export function createProjectsPanel(deps) {
     }
     const nav = [];
     if (pr) nav.push(urlBtn(ICONS.pr + " Open " + prLabel(pr), pr));
-    const ob = openBtn?.({ view: "missions", mission: m.id }, ICONS.open + " Open in Swarm");
+    const ob = m.status === "done" && isReportOnlyAudit(m) && m.result
+      ? openBtn?.({ view: "missions", mission: m.id }, ICONS.report + " Full report")
+      : openBtn?.({ view: "missions", mission: m.id }, ICONS.open + " Open in Swarm");
     if (ob) nav.push(ob);
     if (!ACTIVE.has(m.status)) {
       const fb = openBtn?.({ view: "missions", followup: m.id }, ICONS.followup + " Follow-up");
@@ -598,8 +603,13 @@ export function createProjectsPanel(deps) {
       buttons: rows,
       linkPreviewUrl: pr || "",
     });
+    let html = card.html;
+    if (m.status === "done" && isReportOnlyAudit(m) && m.result && ob?.url) {
+      const link = '<a href="' + esc(ob.url) + '">Full report</a>';
+      if (html.length + link.length + 1 <= 3900) html += "\n" + link;
+    }
     return {
-      text: card.html,
+      text: html,
       rows: card.rows,
       link_preview_options: card.link_preview_options,
       ctx: { type: "mission", missionId: m.id, label: m.title || m.id },
