@@ -463,6 +463,14 @@ try {
   assert.equal(pauseRes.status, 200);
   assert.equal(pauseRes.body.paused, true);
 
+  // Removed /healthz answers a plain 404 instead of the SPA with 200.
+  for (const p of ["/healthz", "/healthz/"]) {
+    const hz = await fetch(baseUrl + p);
+    assert.equal(hz.status, 404, p + " is 404");
+    assert.ok(!(hz.headers.get("content-type") || "").includes("text/html"), p + " is not HTML");
+  }
+  assert.equal((await fetch(baseUrl + "/api/health")).status, 200);
+
   console.log("triggers smoke: ok");
 } finally {
   if (srv?.child && srv.child.exitCode == null) srv.child.kill("SIGTERM");

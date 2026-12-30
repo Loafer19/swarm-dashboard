@@ -564,7 +564,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
                   <Button variant="ghost" size="sm" onClick={() => removeEnv(idx)} aria-label="Remove environment"><Trash2 size={12} /></Button>
                 </div>
               </div>
-              <Input value={env.healthzUrl} onChange={(e) => patchEnv(idx, { healthzUrl: e.target.value })} placeholder="https://app.example.com/healthz" className="mono" />
+              <Input value={env.healthzUrl} onChange={(e) => patchEnv(idx, { healthzUrl: e.target.value })} placeholder="https://app.example.com/api/health" className="mono" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Input value={env.externalId} onChange={(e) => patchEnv(idx, { externalId: e.target.value })} placeholder="External app ID (optional)" className="mono" />
                 <Input value={env.externalUrl} onChange={(e) => patchEnv(idx, { externalUrl: e.target.value })} placeholder="Provider dashboard URL (optional)" className="mono" />
