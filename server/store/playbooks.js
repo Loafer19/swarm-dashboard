@@ -8,6 +8,8 @@ import { readJson, writeJson } from "./data-dir.js";
 import { pool, pc, uuid, q, fetchLogs, PAPERCLIP_API_KEY } from "../adapters/paperclip.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { syncDemoStepLogs } from "./playbook-activity.js";
+import { resolveChecks, isDefaultResolution, expectedChecks } from "./memory-checks.js";
+import { extractFileHints } from "./memory-context.js";
 import { workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck } from "./self-check.js";
 import {
   MAX_FANOUT, DEFAULT_FANOUT, bad, clampNum, cleanFanout, cleanStepType, cleanMissionConfig, cleanGateConfig, cleanStepInputs,
@@ -1108,6 +1110,26 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   const PB_SKIP_RE = /review|рев|research|дослід|analy|аналіз|audit|аудит|plan|план|report|звіт|synth|gate|approv|merge|verify|qa|triage/i;
   const PB_CODE_RE = /cod|implement|fix|build|refactor|feature|develop|worker|ui\/ux|розроб|виправ|реаліз/i;
 
+  let memoryScopesRef = null;
+  function setMemoryScopes(ref) { memoryScopesRef = ref || null; }
+
+  // Same resolution as missions: handbook + project checks + domain checks matching files/hints.
+  function pbChecks(run, s, { afterWork = false } = {}) {
+    if (!memoryScopesRef) return null;
+    let scopeId = null;
+    try { scopeId = run.projectId ? projectsRef?.get(run.projectId)?.memoryScopeId || null : null; } catch {}
+    const deps = s && pbStepKind(s) === "reviewer" ? depsOf(run, s) : [];
+    const files = [];
+    for (const d of deps) for (const f of d?.diffSummary?.changedFiles || []) if (!files.includes(f)) files.push(f);
+    const res = resolveChecks({
+      scopes: memoryScopesRef.list(),
+      projectScopeIds: scopeId ? [scopeId] : [],
+      files: afterWork && files.length ? files : null,
+      hints: extractFileHints((run.task || "") + " " + (s?.prompt || "") + " " + deps.map((d) => d?.prompt || "").join(" ")),
+    });
+    return isDefaultResolution(res) ? null : res;
+  }
+
   function playbookSelfCheckOn(run) {
     if (!run.projectId || !projectsRef?.get) return true;
     try { return projectsRef.get(run.projectId)?.selfCheck !== false; } catch { return true; }
@@ -1139,7 +1161,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     const local = getActiveAdapter();
     if (run.mode !== "local" || !s.agentId || typeof local.steerAgent !== "function") return false;
     try {
-      const woke = await local.steerAgent(s.agentId, nudgeMessage(s.selfCheck), { issueId: s.issueId });
+      const woke = await local.steerAgent(s.agentId, nudgeMessage(s.selfCheck, pbChecks(run, s, { afterWork: true })), { issueId: s.issueId });
       const previousIds = [s.runId].filter(Boolean);
       if (s.issueId) for (const r of memory.state?.runs || []) if (r.issueId === s.issueId && !previousIds.includes(r.id)) previousIds.push(r.id);
       s._selfCheckAwaiting = null;
@@ -1165,14 +1187,16 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
       return false;
     }
     const nudged = (s.selfCheckNudges || 0) > 0;
-    const parsed = parseSelfCheck(s.output);
+    const res = pbChecks(run, s, { afterWork: true });
+    const expected = res ? expectedChecks(res) : null;
+    const parsed = parseSelfCheck(s.output, expected);
     const prev = s.selfCheck;
-    const use = nudged ? mergeFollowUpSelfCheck(prev, s.output) : parsed;
+    const use = nudged ? mergeFollowUpSelfCheck(prev, s.output, expected) : parsed;
     if (nudged && s._selfCheckPreviousOutput != null) {
       s.output = mergeSelfCheckOutput(s._selfCheckPreviousOutput, s.output);
       delete s._selfCheckPreviousOutput;
     }
-    s.selfCheck = { ...use, nudged, at: nowIso() };
+    s.selfCheck = { ...use, nudged, at: nowIso(), ...(expected ? { expected } : {}) };
     if (!nudged && needsNudge(s.selfCheck)) {
       const previousOutput = String(s.output || "");
       if (await pbSelfCheckNudge(run, s)) {
@@ -1198,8 +1222,8 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     delete s._selfCheckAwaiting;
     if (playbookSelfCheckOn(run)) {
       const kind = pbStepKind(s);
-      if (kind === "coder") s._selfCheckPrompt = workerSelfCheckBlock();
-      else if (kind === "reviewer") s._selfCheckPrompt = reviewerSelfCheckBlock(pbReviewerClaims(run, s));
+      if (kind === "coder") s._selfCheckPrompt = workerSelfCheckBlock(pbChecks(run, s));
+      else if (kind === "reviewer") s._selfCheckPrompt = reviewerSelfCheckBlock(pbReviewerClaims(run, s), pbChecks(run, s));
       if (s._selfCheckPrompt) s.prompt += "\n\n" + s._selfCheckPrompt;
     }
     s.startedAt = nowIso();
@@ -1991,5 +2015,5 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return run.tgMessageId;
   }
 
-  return { setMissions, setProjects, setTriggers, list, get, create, update, remove, restoreDefaults, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, pruneOldOutputs, setTelegramMessage, stepLogs, boot, mode, pendingGates };
+  return { setMissions, setProjects, setMemoryScopes, setTriggers, list, get, create, update, remove, restoreDefaults, duplicate, start, approve, reject, stop, listRuns, getRun, removeRun, clearFinishedRuns, pruneOldOutputs, setTelegramMessage, stepLogs, boot, mode, pendingGates };
 }

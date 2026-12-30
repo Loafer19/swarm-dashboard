@@ -34,7 +34,7 @@ export function supportsMemoryTools(adapterMode, agent = null) {
 }
 
 function activeItemsOf(scope) {
-  return (scope?.items || []).filter((it) => (it.status || "active") === "active");
+  return (scope?.items || []).filter((it) => (it.status || "active") === "active" && it.type !== "check");
 }
 
 function formatEntryLine(scope, it) {

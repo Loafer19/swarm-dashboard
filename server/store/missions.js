@@ -14,6 +14,9 @@ import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
 import {
   workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, selfCheckApplies, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck,
 } from "./self-check.js";
+import { resolveChecks, isDefaultResolution, expectedChecks } from "./memory-checks.js";
+import { extractFileHints } from "./memory-context.js";
+import { reviewerVerdict } from "./quality-metrics.js";
 import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
 import { resolveArtifact, reportArtifactId, missionArtifacts } from "../routes/artifacts.js";
 import { buildSupervisorMemoryContext, buildWorkerMemoryContext, resolveActorScopes, supportsMemoryTools } from "./memory-context.js";
@@ -648,6 +651,7 @@ function decorateMission(m) {
       missingIds: Array.isArray(w.selfCheck.missingIds) ? w.selfCheck.missingIds : [],
       nudged: Boolean(w.selfCheck.nudged),
       at: w.selfCheck.at || null,
+      expected: Array.isArray(w.selfCheck.expected) ? w.selfCheck.expected.slice(0, 40) : null,
     } : null,
     selfCheckPending: Boolean(w.selfCheckNudges && (w._selfCheckNudgedIteration == null || w._selfCheckNudgedIteration === (w.iteration || 1)) && (ACTIVE_WORKER.has(w.status) || w.status === "stuck")),
   }));
@@ -876,7 +880,7 @@ function viewPr(url, cwd) {
   });
 }
 
-export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null }) {
+export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null, checkSuggestions = null }) {
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
   let triggersRef = null;
@@ -1218,6 +1222,76 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return true;
   }
 
+  // Project memory scopes linked to the mission (mission scope + linked projects).
+  function missionProjectScopeIds(m) {
+    const ids = new Set();
+    if (m.projectScopeId) ids.add(String(m.projectScopeId));
+    let pids = Array.isArray(m.projectIds) ? m.projectIds.map(String) : [];
+    try {
+      const inferred = projectsRef?.inferProjectIdsForMission?.(m) || [];
+      if (inferred.length) pids = [...new Set([...pids, ...inferred.map(String)])];
+    } catch {}
+    for (const pid of pids) {
+      try {
+        const p = projectsRef?.get(pid);
+        if (p?.memoryScopeId) ids.add(String(p.memoryScopeId));
+      } catch {}
+    }
+    // Project scopes that point at a linked project by projectId.
+    try {
+      for (const sc of memoryScopes?.list?.() || []) {
+        if (sc.scopeType === "project" && sc.projectId && pids.includes(String(sc.projectId))) ids.add(sc.id);
+      }
+    } catch {}
+    return [...ids];
+  }
+
+  function missionHints(m, extra = "") {
+    return extractFileHints((m.title || "") + " " + (m.goal || "") + " " + extra);
+  }
+
+  function changedFilesOf(workers) {
+    const out = [];
+    for (const w of workers || []) for (const f of w.diffSummary?.changedFiles || []) if (f && !out.includes(f)) out.push(f);
+    return out;
+  }
+
+  // Checks for a coding worker. Before the work only hints are known; once its diff is known the
+  // changed files decide which domain checks apply.
+  function checksForCoder(m, w, { afterWork = false } = {}) {
+    if (!memoryScopes) return null;
+    const files = afterWork && Array.isArray(w.diffSummary?.changedFiles) && w.diffSummary.changedFiles.length ? w.diffSummary.changedFiles : null;
+    const res = resolveChecks({
+      scopes: memoryScopes.list(),
+      projectScopeIds: missionProjectScopeIds(m),
+      files,
+      hints: missionHints(m, (w.title || "") + " " + (w.prompt || "")),
+    });
+    return isDefaultResolution(res) ? null : res;
+  }
+
+  // Reviewer: same list as the reviewed coder(s). Changed files of those coders are known by now
+  // when the adapter reports diffs; otherwise the same hints the coder saw are used.
+  function checksForReviewer(m, reviewer) {
+    if (!memoryScopes) return null;
+    const workers = m.workers || [];
+    const parent = reviewer?.parentWorkerId ? workers.find((x) => x.id === reviewer.parentWorkerId) : null;
+    const coders = parent ? [parent] : workers.filter((x) => x.role === "coder");
+    const files = changedFilesOf(coders);
+    const extra = coders.map((c) => (c.title || "") + " " + (c.prompt || "")).join(" ") + " " + (reviewer?.prompt || "");
+    const res = resolveChecks({
+      scopes: memoryScopes.list(),
+      projectScopeIds: missionProjectScopeIds(m),
+      files: files.length ? files : null,
+      hints: missionHints(m, extra),
+    });
+    return isDefaultResolution(res) ? null : res;
+  }
+
+  function expectedFor(res) {
+    return res ? expectedChecks(res) : null;
+  }
+
   // Coders this reviewer should see claims for: explicit parent first, else every finished coder.
   function reviewClaims(m, reviewer) {
     const workers = m.workers || [];
@@ -1226,10 +1300,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return list.filter((x) => x.selfCheck).map((x) => ({ id: x.id, title: x.title, selfCheck: x.selfCheck }));
   }
 
-  function storeSelfCheck(w, output, nudged) {
+  function storeSelfCheck(w, output, nudged, expected = null) {
     const prev = w.selfCheck && nudged ? w.selfCheck : null;
     // After the follow-up keep earlier items that the second report did not replace.
-    const use = mergeFollowUpSelfCheck(prev, output);
+    const use = mergeFollowUpSelfCheck(prev, output, expected);
     w.selfCheck = {
       status: use.status,
       items: use.items,
@@ -1239,6 +1313,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       missingIds: use.missingIds || [],
       nudged: Boolean(nudged || w.selfCheckNudges),
       at: nowIso(),
+      ...(expected ? { expected } : {}),
     };
     return w.selfCheck;
   }
@@ -1246,7 +1321,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // One follow-up to the same worker in its own worktree. Returns false if it could not be sent.
   async function sendSelfCheckNudge(m, w, previousRun, allRuns) {
     const adapter = getActiveAdapter();
-    const msg = nudgeMessage(w.selfCheck);
+    const msg = nudgeMessage(w.selfCheck, w._selfCheckRes || null);
     let woke;
     try {
       if (!w.agentId || typeof adapter.steerAgent !== "function"
@@ -1311,8 +1386,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const mailBlock = deliverMailboxForWorker(m, w);
     const tierLine = "Model tier: " + (w.modelTier || "balanced") + (w.model ? " (" + w.model + ")" : "");
     const selfCheckBlock = !selfCheckOn(m) ? ""
-      : w.role === "reviewer" ? reviewerSelfCheckBlock(reviewClaims(m, w))
-      : selfCheckApplies(w, m) ? workerSelfCheckBlock() : "";
+      : w.role === "reviewer" ? reviewerSelfCheckBlock(reviewClaims(m, w), checksForReviewer(m, w))
+      : selfCheckApplies(w, m) ? workerSelfCheckBlock(checksForCoder(m, w)) : "";
     const body = [
       "Mission: " + m.title,
       "Goal: " + m.goal,
@@ -3083,9 +3158,26 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           delete follow.previousOutput;
         }
         w.lastOutputLen = String(w.output || "").length;
+        // Read the finished diff before the self-check, so domain checks are judged on the files actually changed.
+        if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function") {
+          try {
+            const diffRes = await adapter.getRunDiff(w.runId);
+            if (diffRes?.diffSummary) {
+              w.diffSummary = diffRes.diffSummary;
+              if (Array.isArray(diffRes.diffSummary.changedFiles) && diffRes.diffSummary.changedFiles.length) {
+                detectFileLockConflicts(m, w, diffRes.diffSummary.changedFiles);
+              }
+            }
+            if (diffRes?.branch) w.branch = diffRes.branch;
+            if (diffRes?.prUrl) { w.prUrl = diffRes.prUrl; m.prUrl = diffRes.prUrl; }
+            w._diffReadAtDone = true;
+          } catch {}
+        }
         if (selfCheckOn(m) && selfCheckApplies(w, m)) {
           const nudged = (w.selfCheckNudges || 0) > 0 && w._selfCheckNudgedIteration === (w.iteration || 1);
-          const sc = storeSelfCheck(w, newSelfCheckOutput, nudged);
+          const res = checksForCoder(m, w, { afterWork: true });
+          w._selfCheckRes = res;
+          const sc = storeSelfCheck(w, newSelfCheckOutput, nudged, expectedFor(res));
           if (!nudged && needsNudge(sc)) {
             // Hold the worker as running until the single follow-up finishes; the supervisor is not woken yet.
             if (await sendSelfCheckNudge(m, w, r, allRuns)) {
@@ -3104,7 +3196,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         }
         const donePr = extractPrUrl(w.output, r.result);
         if (donePr) { w.prUrl = donePr; m.prUrl = donePr; }
-        if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function") {
+        if (!w._diffReadAtDone && m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function") {
           try {
             const diffRes = await adapter.getRunDiff(w.runId);
             if (diffRes?.diffSummary) {
@@ -3115,6 +3207,13 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             }
             if (diffRes?.branch) w.branch = diffRes.branch;
             if (diffRes?.prUrl) { w.prUrl = diffRes.prUrl; m.prUrl = diffRes.prUrl; }
+          } catch {}
+        }
+        if (w.role === "reviewer" && checkSuggestions?.recordReview) {
+          try {
+            const parent = w.parentWorkerId ? (m.workers || []).find((x) => x.id === w.parentWorkerId) : null;
+            const coders = parent ? [parent] : (m.workers || []).filter((x) => x.role === "coder");
+            checkSuggestions.recordReview({ mission: m, reviewer: w, coders });
           } catch {}
         }
         if (w.issueId && m.adapterMode !== "demo") closeAdapterIssue(m.adapterMode, w.issueId, "done").catch(() => {});

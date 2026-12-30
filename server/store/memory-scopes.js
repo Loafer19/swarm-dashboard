@@ -5,11 +5,12 @@ import crypto from "node:crypto";
 import { readJson, writeJson } from "./data-dir.js";
 import { appendMemoryEvent, readMemoryEvents } from "./memory-events.js";
 import { createMemorySearchIndex } from "./memory-search.js";
+import { DEFAULT_CHECKS, uniqueCheckId } from "./memory-checks.js";
 
 const FILE = "memory-scopes.json";
 export const SCOPE_TYPES = new Set(["global", "project", "domain", "handbook"]);
 export const CREATABLE_SCOPE_TYPES = new Set(["project", "domain", "handbook"]);
-export const ENTRY_TYPES = new Set(["fact", "rule", "contract", "decision", "gotcha", "handbook-step", "note"]);
+export const ENTRY_TYPES = new Set(["fact", "rule", "contract", "decision", "gotcha", "handbook-step", "note", "check"]);
 export const ENTRY_STATUSES = new Set(["active", "stale", "superseded"]);
 
 export const MEMORY_SOFT_LIMIT = Math.max(20, Number(process.env.SWARM_MEMORY_SOFT_LIMIT || 200));
@@ -98,10 +99,11 @@ export function cleanItem(raw, scopeCtx = {}) {
   const createdAt = raw.createdAt || updatedAt;
   const status = ENTRY_STATUSES.has(raw.status) ? raw.status : "active";
   const seeded = raw.seeded === true || Boolean(scopeCtx.seeded && updatedAt === SEED_AT);
+  const type = inferEntryType(raw, scopeCtx.scopeType);
   return {
     id: String(raw.id || uid("mi")).slice(0, 80),
     key: String(raw.key || "note").trim().slice(0, 80) || "note",
-    type: inferEntryType(raw, scopeCtx.scopeType),
+    type,
     text,
     createdAt,
     updatedAt,
@@ -118,6 +120,13 @@ export function cleanItem(raw, scopeCtx = {}) {
       : null,
     tags: normalizeTags(raw.tags),
     seeded,
+    // Self-check items ("check"): stable report id, owner on/off switch, tombstone for a deleted default.
+    ...(type === "check" ? {
+      checkId: String(raw.checkId || raw.key || "check").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "check",
+      enabled: raw.enabled !== false,
+      ...(raw.removed === true ? { removed: true } : {}),
+      ...(raw.defaultCheck === true ? { defaultCheck: true } : {}),
+    } : {}),
   };
 }
 
@@ -331,8 +340,9 @@ function globToRegex(glob) {
   try { return new RegExp("(^|/)" + escaped + "$", "i"); } catch { return null; }
 }
 
-function decorateScope(s) {
+  function decorateScope(s) {
   const out = copy(s);
+  out.items = (out.items || []).filter((it) => !(it.type === "check" && it.removed));
   const activeCount = (out.items || []).filter((it) => (it.status || "active") === "active").length;
   out.activeCount = activeCount;
   out.softLimit = MEMORY_SOFT_LIMIT;
@@ -370,6 +380,7 @@ export function createMemoryScopes() {
     missionSeq = Number(raw?.missionSeq || 0) || 0;
     if (!stored) {
       scopes = defaultScopes();
+      ensureDefaultChecks(scopes);
       version++;
       save();
       return scopes;
@@ -398,9 +409,40 @@ export function createMemoryScopes() {
         changed = true;
       }
     }
+    if (ensureDefaultChecks(scopes)) changed = true;
     version++;
     if (changed) save();
     return scopes;
+  }
+
+  // The 7 built-in self-check items live in the Coder Handbook as "check" entries.
+  // Added once per id; an edited, disabled or deleted (tombstoned) default is never re-seeded.
+  function ensureDefaultChecks(list) {
+    const hb = list.find((s) => s.id === "handbook-coder")
+      || list.find((s) => s.scopeType === "handbook" && String(s.role || "") === "coder");
+    if (!hb) return false;
+    let added = false;
+    for (const d of DEFAULT_CHECKS) {
+      const id = "mi_check_" + d.id;
+      if ((hb.items || []).some((it) => it.id === id || (it.type === "check" && it.checkId === d.id && it.defaultCheck))) continue;
+      hb.items.push(cleanItem({
+        id,
+        key: d.id,
+        checkId: d.id,
+        type: "check",
+        text: d.label + " — " + d.hint,
+        createdAt: SEED_AT,
+        updatedAt: SEED_AT,
+        author: { kind: "seed", name: "Seed" },
+        status: "active",
+        enabled: true,
+        defaultCheck: true,
+        tags: ["self-check"],
+        seeded: true,
+      }, { scopeType: "handbook" }));
+      added = true;
+    }
+    return added;
   }
 
   function save() {
@@ -543,6 +585,7 @@ export function createMemoryScopes() {
       return copy({ ...dup, _deduped: true });
     }
 
+    if (payload.type === "check" && !payload.checkId) payload = { ...payload, checkId: uniqueCheckId(load(), payload.key, text) };
     const next = cleanItem({
       id: uid("mi"),
       key,
@@ -557,6 +600,7 @@ export function createMemoryScopes() {
       tags: payload.tags || [],
       lastUsedMissionSeq: missionSeq,
       seeded: false,
+      ...(payload.type === "check" ? { checkId: payload.checkId || null, enabled: payload.enabled !== false } : {}),
     }, ctx);
 
     s.items.push(next);
@@ -595,6 +639,7 @@ export function createMemoryScopes() {
         it.staleReason = patch.staleReason ? String(patch.staleReason).slice(0, 200) : "Marked stale";
       }
     }
+    if (it.type === "check" && patch.enabled !== undefined) it.enabled = patch.enabled !== false;
     if (patch.projectId !== undefined) it.projectId = patch.projectId ? String(patch.projectId).slice(0, 80) : null;
     if (patch.author) it.author = normalizeAuthor(patch.author);
     if (patch.source) it.source = { ...it.source, ...normalizeSource(patch.source) };
@@ -654,6 +699,16 @@ export function createMemoryScopes() {
 
   function removeItem(scopeId, itemId) {
     const s = find(scopeId);
+    const target = s.items.find((x) => x.id === itemId);
+    if (target && target.type === "check" && target.defaultCheck) {
+      // Keep a hidden tombstone so the deleted default is not seeded again after a restart.
+      target.removed = true;
+      target.enabled = false;
+      target.updatedAt = nowIso();
+      s.updatedAt = target.updatedAt;
+      save();
+      return { deleted: itemId, scope: decorateScope(s) };
+    }
     const before = s.items.length;
     s.items = s.items.filter((x) => x.id !== itemId);
     if (s.items.length === before) bad("memory entry not found", 404);

@@ -49,13 +49,14 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
     { key: "missions", label: "Mission escalations", items: attention?.missionEscalations || [] },
     { key: "gates", label: "Playbook gates", items: attention?.playbookGates || [] },
     { key: "approvals", label: "Approvals", items: attention?.approvals || [] },
+    { key: "checkSuggestions", label: "Check suggestions", items: attention?.checkSuggestions || [] },
     { key: "failed", label: "Failed runs", items: attention?.failedRuns || [] },
     { key: "blocked", label: "Blocked issues", items: attention?.blockedIssues || [] },
     { key: "errors", label: "Agents in error", items: attention?.errorAgents || [] },
     { key: "budget", label: "Budgets", items: attention?.budgetAlerts || [] },
   ];
   const visibleGroups = groups.filter((g) => {
-    if (activeFilter === "attention") return ["approvals", "gates", "missions"].includes(g.key);
+    if (activeFilter === "attention") return ["approvals", "gates", "missions", "checkSuggestions"].includes(g.key);
     if (activeFilter === "failed") return ["stuck", "failed", "errors"].includes(g.key);
     return true;
   });
@@ -122,6 +123,21 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
               </div>
               );
             })}
+            {g.key === "checkSuggestions" && g.items.map((sg) => (
+              <div key={sg.id} className="bg-black/30 rounded-md px-2.5 py-2 mchk-suggestion" data-inbox-check-suggestion={sg.id}>
+                <div className="flex items-center gap-1.5 text-xs min-w-0">
+                  <span className="mchk-sug-count mono" title="Reviews that requested changes for this reason">×{sg.count}</span>
+                  <span className="text-white/90 flex-1">{sg.text}</span>
+                </div>
+                <div className="mono text-[10px] text-white/45 mt-1 truncate" title={sg.example || ""}>
+                  → {sg.targetScopeName || sg.targetScopeId} · {sg.reasonLabel} · {ago(sg.createdAt)}
+                </div>
+                <div className="flex gap-1.5 mt-2">
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("accept-" + sg.id, "/api/memory-checks/suggestions/" + encodeURIComponent(sg.id) + "/accept", {})}>{busy === "accept-" + sg.id ? "…" : "Add check"}</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject-" + sg.id, "/api/memory-checks/suggestions/" + encodeURIComponent(sg.id) + "/reject", {})}>{busy === "reject-" + sg.id ? "…" : "Reject"}</Btn>
+                </div>
+              </div>
+            ))}
             {g.key === "approvals" && g.items.map((a) => (
               <div key={a.id} className="bg-black/30 rounded-md px-2.5 py-2">
                 <div className="text-xs text-white/85">{approvalText(a)}</div>

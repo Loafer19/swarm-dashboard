@@ -1,5 +1,7 @@
 // Memory scope REST (Memory v1): scopes, entries, BM25 search, memory_read, events, retro queue, and promote.
-export function mountMemoryScopes(app, store, { retro = null, missions = null } = {}) {
+import { resolveChecks, CHECK_SOFT_CAP } from "../store/memory-checks.js";
+
+export function mountMemoryScopes(app, store, { retro = null, missions = null, checkSuggestions = null, projects = null } = {}) {
   const wrap = (fn, status = 200) => (req, res) => {
     try {
       res.status(status).json(fn(req));
@@ -65,6 +67,61 @@ export function mountMemoryScopes(app, store, { retro = null, missions = null } 
       limit: req.query.limit ? Number(req.query.limit) : 100,
     }),
   })));
+
+  // Self-check items stored in memory: overview + resolved list for a project / files.
+  app.get("/api/memory-checks", wrap((req) => {
+    const scopes = store.list();
+    const checks = [];
+    for (const sc of scopes) for (const it of sc.items || []) {
+      if (it.type !== "check") continue;
+      checks.push({
+        ...it,
+        scopeId: sc.id,
+        scopeName: sc.name,
+        scopeType: sc.scopeType,
+        scopeRole: sc.role || null,
+        fileGlobs: sc.scopeType === "domain" ? (sc.fileGlobs || []) : [],
+      });
+    }
+    const projectId = req.query.projectId ? String(req.query.projectId) : null;
+    let projectScopeIds = [];
+    if (projectId) {
+      try { const p = projects?.get(projectId); if (p?.memoryScopeId) projectScopeIds.push(p.memoryScopeId); } catch {}
+      for (const sc of scopes) if (sc.scopeType === "project" && String(sc.projectId || "") === projectId) projectScopeIds.push(sc.id);
+    }
+    const files = req.query.files != null ? String(req.query.files).split(/[\n,]+/).map((x) => x.trim()).filter(Boolean) : null;
+    // Without a project: worst case across projects (handbook + global + that project's checks).
+    const candidates = [projectScopeIds];
+    let resolved = resolveChecks({ scopes, projectScopeIds: candidates[0], files, hints: [] });
+    if (!projectId) {
+      for (const sc of scopes.filter((x) => x.scopeType === "project")) {
+        const r = resolveChecks({ scopes, projectScopeIds: [sc.id], files, hints: [] });
+        if (r.total > resolved.total) resolved = r;
+      }
+      const base = resolveChecks({ scopes, projectScopeIds: [], files, hints: [] });
+      if (base.total > resolved.total) resolved = base;
+    }
+    return {
+      checks,
+      cap: CHECK_SOFT_CAP,
+      resolved: {
+        applied: resolved.applied,
+        overCap: resolved.overCap,
+        conditional: resolved.conditional,
+        total: resolved.total,
+        filesKnown: resolved.filesKnown,
+      },
+      suggestions: checkSuggestions ? checkSuggestions.list({ status: "pending" }) : [],
+    };
+  }));
+  app.post("/api/memory-checks/suggestions/:id/accept", wrap((req) => {
+    if (!checkSuggestions) { const e = new Error("suggestions unavailable"); e.status = 503; throw e; }
+    return { ok: true, ...checkSuggestions.accept(req.params.id, { actor: req.body?.actor || "owner", targetScopeId: req.body?.targetScopeId || null, text: req.body?.text || null }) };
+  }));
+  app.post("/api/memory-checks/suggestions/:id/reject", wrap((req) => {
+    if (!checkSuggestions) { const e = new Error("suggestions unavailable"); e.status = 503; throw e; }
+    return { ok: true, ...checkSuggestions.reject(req.params.id, { actor: req.body?.actor || "owner" }) };
+  }));
 
   // Post-mission retro queue
   app.get("/api/memory-scopes/retro", wrap((req) => ({

@@ -25,7 +25,7 @@ import { attachSnapshotSeq } from "./snapshot-sync.js";
 import { readSyncSince, syncHead } from "../store/sync-log.js";
 import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../store/memory-token.js";
 
-export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers }) {
+export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers, checkSuggestions = null }) {
   const ciGate = missions ? createCiGate({ missions, projects }) : null;
   registerCiGate(ciGate);
   mountAuth(app);
@@ -57,7 +57,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (playbooks) mountPlaybooks(app, playbooks);
   if (missions) mountMissions(app, missions, { ciGate });
   if (missions) mountMetrics(app, { missions, projects, ciGate });
-  if (memoryScopes) mountMemoryScopes(app, memoryScopes, { retro: memoryRetro, missions });
+  if (memoryScopes) mountMemoryScopes(app, memoryScopes, { retro: memoryRetro, missions, checkSuggestions, projects });
   if (topologies) mountTopologies(app, topologies);
   if (missions) mountArtifacts(app, missions);
   if (projects) mountProjects(app, projects);
