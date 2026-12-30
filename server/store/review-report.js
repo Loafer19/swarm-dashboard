@@ -23,6 +23,10 @@ function plain(line) {
     .trim();
 }
 
+function isHeadingLine(line) {
+  return /^\s{0,3}#{1,6}\s+/.test(String(line || ""));
+}
+
 function parseLine(raw, underVerdict = false) {
   const trimmed = String(raw || "").trim();
   if (!trimmed || trimmed.startsWith(">")) return null;
@@ -46,14 +50,15 @@ function parseLine(raw, underVerdict = false) {
   if (rest.includes("?") || /^\(.*\|.*\)$/.test(rest)) return null;
   if (/^[,]\s*(?:or|або)\b/i.test(rest)) return null;
   if (/^[,/|]\s*(?:approve|request changes)/i.test(rest)) return null;
+  const withNotes = /^with\s+(?:(?:only\s+)?(?:minor|optional|non[- ]blocking)\s+)?(?:comments|suggestions|findings|notes|nits)\b/i.test(rest);
   if (rest && !/^(?:[.!:;,—–([]|-)/.test(rest)) {
-    const withNotes = /^with\s+(?:(?:only\s+)?(?:minor|optional|non[- ]blocking)\s+)?(?:comments|suggestions|findings|notes|nits)\b/i.test(rest);
     if (!withNotes && !explicit) return null;
+    // "Verdict: Approve the deployment" is prose, not a verdict.
+    if (explicit && !withNotes) return null;
   }
-  if (/^[.\s:—–-]*/.test(rest)) {
-    const tail = rest.replace(/^[.\s:—–,-]+/, "");
-    if (/^(?:or|або|pending|only if|if|unless|after|once|not)\b/i.test(tail)) return null;
-  }
+  const tail = rest.replace(/^[.\s:—–,-]+/, "");
+  if (/^(?:or|або|pending|only if|if|unless|after|once|not)\b/i.test(tail)) return null;
+  if (/\b(?:if|unless|after|once|pending)\b/i.test(tail)) return null;
   const v = m[1].toLowerCase();
   return /^(?:approve|approved|схвалено)$/.test(v) ? "Approve" : "Request changes";
 }
@@ -75,6 +80,7 @@ const stripBullet = (l) => l.replace(/^(?:[-*+]|\d+[.)])\s+/, "");
 export function extractReviewBlockers(report) {
   const out = [];
   let inside = false;
+  let sawNone = false;
   for (const raw of String(report || "").split("\n")) {
     const line = raw.trim();
     if (!line) continue;
@@ -90,13 +96,15 @@ export function extractReviewBlockers(report) {
     if (priority) { out.push(stripBullet(line)); continue; }
     if (/^#{1,6}\s/.test(line) || /^(?:non[- ]?blocking|optional|suggestions?|checks|summary|неблокуюч\S*)\s*(?:findings|issues|comments)?\s*:?$/i.test(plain(line)) || /^(?:non[- ]?blocking|optional)\s*:/i.test(plain(line))) break;
     const item = stripBullet(line);
-    if (isNone(plain(item))) continue;
-    const prevPriority = out.length && /^\[?P[0-4]\]?(?:\b|\s)/.test(plain(out[out.length - 1]));
-    if (out.length && (/^\s{2,}/.test(raw) || prevPriority)) out[out.length - 1] += " " + line;
+    if (isNone(plain(item))) { sawNone = true; continue; }
+    const bullet = /^(?:[-*+]|\d+[.)])\s+/.test(line);
+    // Only indented continuation lines belong to the previous blocker.
+    if (out.length && !bullet && /^\s{2,}/.test(raw)) out[out.length - 1] += " " + line;
     else out.push(item);
   }
-  if (!out.length) {
+  if (!out.length && !sawNone) {
     for (const raw of String(report || "").split("\n")) {
+      if (/^(?:checks|summary)\b/i.test(plain(raw)) && /^\s*(?:#{1,6}|\*\*)/.test(raw)) break;
       if (/non[- ]?blocking/i.test(raw) && /^\s*(?:#{1,6}|\*\*)/.test(raw) && !/P[01]\b/.test(raw)) break;
       const item = stripBullet(raw.trim());
       if (/^\[?P[01]\]?(?:\b|\s)/.test(plain(item))) out.push(item);
@@ -130,20 +138,23 @@ export function extractReview(text) {
     if (LABEL.test(plain(l))) { underVerdict = true; continue; }
     const verdict = parseLine(l, underVerdict);
     underVerdict = false;
-    if (verdict) found.push({ index: i, verdict });
+    if (verdict) found.push({ index: i, verdict, heading: isHeadingLine(l) });
   }
-  if (!found.length) return null;
+  // A bare section heading such as "## Request changes" must not replace an earlier explicit verdict.
+  const explicitFound = found.filter((f) => !f.heading);
+  const chosen = explicitFound.length ? explicitFound : found;
+  if (!chosen.length) return null;
 
-  const verdictAt = new Set(found.map((f) => f.index));
+  const verdictAt = new Set(chosen.map((f) => f.index));
   const first = String(lines.find((l) => l.trim() && !isNoise(l)) || "").trim();
   const build = (k) => {
-    const { index, verdict } = found[k];
+    const { index, verdict } = chosen[k];
     const p = plain(lines[index]);
     const at = new RegExp(VERDICT, "i").exec(p);
     const rest = at ? p.slice(at.index + at[0].length).replace(/^[\s.:;—–,-]+/, "").trim() : "";
     const out = [verdict];
     if (rest) out.push("", rest);
-    const end = found[k + 1]?.index ?? lines.length;
+    const end = chosen[k + 1]?.index ?? lines.length;
     for (let i = index + 1; i < end; i++) {
       const l = lines[i];
       if (isNoise(l) || verdictAt.has(i)) break;
@@ -155,10 +166,10 @@ export function extractReview(text) {
       out.push(l);
     }
     if (!out.slice(1).some(isFindingHeading)) {
-      const from = k > 0 ? found[k - 1].index + 1 : 0;
+      const from = k > 0 ? chosen[k - 1].index + 1 : 0;
       const before = lines.slice(from, index);
       const start = before.findIndex(isFindingHeading);
-      if (start >= 0 && (!k || found[k - 1].verdict !== verdict)) {
+      if (start >= 0 && !k) {
         out.push("", ...before.slice(start).filter((l) => !isNoise(l) && !LABEL.test(plain(l))));
       }
     }
@@ -167,10 +178,10 @@ export function extractReview(text) {
   };
 
   // Use the final explicit verdict; if its duplicate lost the findings, use the preceding copy.
-  const last = found.length - 1;
+  const last = chosen.length - 1;
   const result = build(last);
   if (!result.blockers.length && result.verdict === "Request changes") {
-    for (let k = last - 1; k >= 0 && found[k].verdict === result.verdict; k--) {
+    for (let k = last - 1; k >= 0 && chosen[k].verdict === result.verdict; k--) {
       const prev = build(k);
       if (prev.blockers.length) return prev;
     }

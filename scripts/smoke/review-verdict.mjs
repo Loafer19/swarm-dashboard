@@ -139,7 +139,18 @@ async function run() {
       "> Approve", "\x60\x60\x60\nApprove\n\x60\x60\x60",
       "Approved the previous version", '{"type":"thinking","text":"Approve"}',
       "Verdict: Approve if CI passes", "",
+      "Verdict: Approve the deployment",
+      "Verdict: Approve the patch if the tests passed",
     ]) assert.equal(extractReview(s), null, s);
+    assert.equal(extractReview("Verdict: Approve with notes").verdict, "Approve");
+    const flipped = extractReview("PR #55: Request changes.\n\n## Blockers\n\n**P1** server/a.js:1 — bug\n\nPR #55: Approve.");
+    assert.equal(flipped.verdict, "Approve");
+    assert.deepEqual(flipped.blockers, []);
+    const none = extractReview("PR #55: Request changes.\n\n## Blockers\n\nNone\n\n## Checks\n\n**P1** server/a.js:10 — checked");
+    assert.deepEqual(none.blockers, []);
+    const split = extractReview("Request changes\n\n## Blockers\n\n**P1** server/a.js:10 — first\n- server/b.js:20 — second");
+    assert.equal(split.blockers.length, 2);
+    assert.equal(extractReview("PR #55: Approve.\n\n## Request changes\n").verdict, "Approve");
   });
 
   const makeTrigger = (reviewOnly = true, autonomyPolicy = "guardrailed") => triggers.create({
@@ -320,8 +331,29 @@ async function run() {
     assert.equal(rebooted.get(normal).status, "waiting_human");
   });
 
+  const failedVerdict = await startReviewer(makeTrigger());
+  finishWorker(failedVerdict, "PR #55: Request changes.\n\n## Blockers\n\n**P1** a.js:1 — bug", "failed", "interrupted by server restart");
+  await until(() => missions.get(failedVerdict).status !== "running", "failed reviewer verdict");
+  check("failed reviewer output with a verdict is kept", () => {
+    assert.equal(missions.get(failedVerdict).status, "done");
+    assert.equal(missions.get(failedVerdict).review.verdict, "Request changes");
+  });
+
+  const escalated = await startReviewer(makeTrigger());
+  finishWorker(escalated, "", "failed", "interrupted by server restart");
+  await until(() => supervisorRuns(escalated).length === 2, "escalation decision");
+  Object.assign(latest(escalated, true), { status: "succeeded", result: JSON.stringify({ summary: "escalate", actions: [{ type: "escalate_to_human", question: "Reviewer failed", reason: "interrupted" }] }) });
+  await until(() => missions.get(escalated).workers[0].iteration === 2, "retry after escalation");
+  check("escalation retries an interrupted reviewer once", () => {
+    assert.equal(missions.get(escalated).status, "running");
+  });
+  finishWorker(escalated, report);
+  await until(() => missions.get(escalated).status === "done", "escalated retry verdict");
+  check("retried reviewer after escalation finishes with its verdict", () => assert.equal(missions.get(escalated).review.verdict, "Request changes"));
+
   triggers.stop();
   comments.stop();
+
   console.log("review-verdict smoke passed (" + checks + " checks)");
   process.exit(0);
 }
