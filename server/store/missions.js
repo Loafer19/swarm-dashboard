@@ -363,7 +363,13 @@ function mergeLessons(m, value, via) {
     const obj = typeof raw === "object" && !Array.isArray(raw) ? raw : { text: typeof raw === "string" ? raw : "" };
     const text = typeof obj.text === "string" ? obj.text.trim() : "";
     if (!text) continue;
-    if (text.length > MAX_LESSON_CHARS) continue; // Never store a cut-off lesson.
+    const problem = memoryProblem(text, { key: obj.key || "" });
+    if (problem) {
+      // Keep any earlier valid lesson with the same key and tell the supervisor why this one was ignored.
+      m.lessonFeedback = [...(Array.isArray(m.lessonFeedback) ? m.lessonFeedback : []),
+        { key: String(obj.key || "").slice(0, 40), problem }].slice(-5);
+      continue;
+    }
     let key = memoryKey(text, obj.key);
     const keyProvided = obj.keyProvided === undefined
       ? hasExplicitMemoryKey(obj.key, text)
@@ -1384,19 +1390,34 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         const key = memoryKey(text, act.key);
         const explicitKey = hasExplicitMemoryKey(act.key, text);
         const correction = explicitKey && act.correction === true;
-        let updateExisting = false;
+        let existingEntry = null;
         if (!problem) {
           const scope = memoryScopes.get(scopeId);
           const dup = findDuplicateMemory({ scope, text, key, correction });
           if (dup) problem = "duplicate of " + dup.kind + " memory";
-          updateExisting = explicitKey && (scope.items || []).some((it) =>
-            (it.status || "active") === "active" && it.type !== "check" && String(it.key || "").toLowerCase() === key.toLowerCase());
+          if (explicitKey) {
+            existingEntry = (scope.items || []).find((it) =>
+              ["active", "stale"].includes(it.status || "active") && it.type !== "check"
+              && String(it.key || "").toLowerCase() === key.toLowerCase()) || null;
+          }
+          if (!problem && existingEntry && !correction) {
+            problem = "key " + key + " already exists; set correction: true to propose a change for owner approval, or use a different key";
+          }
         }
-        if (problem) {
-          const e = new Error(problem);
-          throw e;
+        if (problem) throw new Error(problem);
+        if (existingEntry) {
+          if (!memoryRetro?.proposeChange) throw new Error("changing existing memory requires the owner approval queue");
+          memoryRetro.proposeChange(m, {
+            scopeId, key, text, entryType: act.entryType || act.noteType || null, why: act.why || "",
+          });
+          recordDecision(m, {
+            action: "write_memory",
+            summary: "Proposed change to " + scopeId + " (" + key + "); awaiting owner approval",
+            reason: text.slice(0, 180),
+          });
+          return { denied: false, pending: true };
         }
-        memoryScopes.appendItem(scopeId, { key, correction, updateExisting, type: act.entryType || act.noteType || null, text, author: { kind: "agent", name: who }, source: { missionId: m.id, prUrl: missionPrUrl(m) }, projectId: (m.projectIds && m.projectIds[0]) || null });
+        memoryScopes.appendItem(scopeId, { key, explicitKey, type: act.entryType || act.noteType || null, text, author: { kind: "agent", name: who }, source: { missionId: m.id, prUrl: missionPrUrl(m) }, projectId: (m.projectIds && m.projectIds[0]) || null });
       } catch (e) {
         recordDecision(m, {
           action: "write_memory_denied",
@@ -2948,6 +2969,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       ...(m._gateFeedback ? ['- INTEGRATION GATE BLOCKED PREVIOUS COMPLETE: resolve these merge conflicts before completing: ' + JSON.stringify(m._gateFeedback.conflicts || [])] : []),
       ...((m.fileLockConflicts || []).length ? ['- FILE LOCK CONFLICTS DETECTED: resolve or coordinate these locked-file edits before completing: ' + JSON.stringify(m.fileLockConflicts.slice(-5))] : []),
       ...MEMORY_LESSON_GUIDANCE.map((line) => "- " + line),
+      ...(Array.isArray(m.lessonFeedback) && m.lessonFeedback.length
+        ? ["- Ignored lessons (earlier valid lessons with the same keys are unchanged): " + m.lessonFeedback.map((f) => (f.key || "(unnamed)") + " — " + f.problem).join("; ")]
+        : []),
       ...(Array.isArray(m.blackboard?.lessons) && m.blackboard.lessons.length
         ? ["- Lessons already recorded for future memory (reuse a key to correct one): " + m.blackboard.lessons.map((l) => l.key).join(", ")]
         : []),

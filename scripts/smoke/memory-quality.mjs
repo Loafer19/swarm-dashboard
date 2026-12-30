@@ -280,6 +280,13 @@ check("generated key collisions preserve separate entries", () => {
   retro.approve(ps[0].id);
   assert.equal(scopes.get(id).items.find((i) => i.id === existing.id).text, original);
 
+  assert.throws(() => scopes.appendItem(id, {
+    key: existing.key,
+    explicitKey: true,
+    text: "SQLite database connections enable foreign keys because cascading deletes depend on that setting.",
+    author: { kind: "agent", name: "Supervisor" },
+    source: { missionId: "test-direct" },
+  }), /owner approval/);
   scopes.appendItem(id, {
     key: existing.key,
     text: "SQLite database connections enable foreign keys because cascading deletes depend on that setting.",
@@ -320,6 +327,73 @@ check("explicit corrections can replace active and stale entries", () => {
   const [rejected] = generate(id, [lesson(ukrainian[2], { key: "migrations" })]);
   retro.reject(rejected.id);
   assert.equal(generate(id, [lesson(ukrainian[2], { key: "migrations", correction: true })]).length, 0);
+});
+
+const correctionMission = make();
+const ownerPolicy = scopes.appendItem(project, {
+  key: "delivery-retries",
+  text: "The delivery service retries failed requests 3 times before saving them for later inspection.",
+});
+const changedPolicy = "The delivery service retries failed requests 5 times before saving them for later inspection.";
+const unmarkedChange = await missions.applyAction(correctionMission.id, {
+  type: "write_memory", scopeId: project, key: "delivery-retries", text: changedPolicy,
+}, actor);
+const markedChange = await missions.applyAction(correctionMission.id, {
+  type: "write_memory", scopeId: project, key: "delivery-retries", text: changedPolicy, correction: true,
+}, actor);
+
+check("direct changes to existing memory require correction and owner approval", () => {
+  assert.equal(unmarkedChange.denied, true);
+  assert.equal(markedChange.denied, false);
+  assert.equal(scopes.get(project).items.find((i) => i.id === ownerPolicy.id).text, ownerPolicy.text);
+  const ps = retro.list({ status: "pending", missionId: correctionMission.id });
+  assert.equal(ps.length, 1);
+  assert.equal(ps[0].targetScopeId, project);
+  assert.equal(ps[0].targetEntryId, ownerPolicy.id);
+  retro.approve(ps[0].id);
+  assert.equal(scopes.get(project).items.find((i) => i.id === ownerPolicy.id).text, changedPolicy);
+});
+
+const staleOwner = scopes.appendItem(project, {
+  key: "archive-location",
+  text: "Exported archives are stored in the local archive directory beside the server logs.",
+});
+scopes.updateItem(project, staleOwner.id, { status: "stale" });
+const staleReplacement = "Exported archives are stored in object storage under the project identifier and expire after 30 days.";
+const staleMission = make();
+const staleWrite = await missions.applyAction(staleMission.id, {
+  type: "write_memory", scopeId: project, key: "archive-location", text: staleReplacement, correction: true,
+}, actor);
+check("direct correction of a stale entry replaces that entry after approval", () => {
+  assert.equal(staleWrite.denied, false);
+  const ps = retro.list({ status: "pending", missionId: staleMission.id });
+  assert.equal(ps.length, 1);
+  assert.equal(ps[0].op, "supersede");
+  assert.equal(ps[0].targetEntryId, staleOwner.id);
+  retro.approve(ps[0].id);
+  const entries = scopes.get(project).items.filter((i) => i.key.startsWith("archive-location"));
+  assert.equal(entries.filter((i) => (i.status || "active") === "active").length, 1);
+  assert.equal(entries.find((i) => i.status === "active").key, "archive-location");
+  assert.equal(entries.find((i) => i.status === "active").text, staleReplacement);
+});
+
+const preserveMission = make();
+const preservedText = "Archived projects remain searchable, but their settings cannot be edited until the project is restored.";
+await missions.applyAction(preserveMission.id, {
+  type: "update_blackboard", lessons: [lesson(preservedText, { key: "archived-projects" })],
+});
+await missions.applyAction(preserveMission.id, {
+  type: "update_blackboard", lessons: [lesson(junk[6], { key: "archived-projects" })],
+});
+const preservePrompt = missions.promptFor(preserveMission.id, { kind: "supervisor" });
+await missions.applyAction(preserveMission.id, {
+  type: "complete", summary: "Done.", lessons: [lesson("x ".repeat(700).trim(), { key: "archived-projects" })],
+});
+check("invalid lessons do not replace earlier durable lessons", () => {
+  assert.equal(missions.get(preserveMission.id).blackboard.lessons[0].text, preservedText);
+  assert.ok(String(preservePrompt).includes("Ignored lessons"));
+  const ps = retro.list({ status: "pending", missionId: preserveMission.id });
+  assert.deepEqual(ps.map((x) => x.text), [preservedText]);
 });
 
 const review = make({ reviewOnly: true, title: "PR review #12" });

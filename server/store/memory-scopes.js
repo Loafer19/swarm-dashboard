@@ -574,18 +574,11 @@ export function createMemoryScopes() {
     let key = String(payload.key || "note").trim().slice(0, 80) || "note";
     // A new mission lesson must never overwrite an unrelated entry through append-time deduplication.
     if (isMissionWrite(payload) && !payload.supersedesId) {
-      const occupied = (s.items || []).filter((it) => (it.status || "active") === "active");
-      const target = occupied.find((it) => String(it.key || "").toLowerCase() === key.toLowerCase());
-      const intentionalUpdate = payload.updateExisting === true && target && target.type !== "check";
-      if (intentionalUpdate) {
-        return updateItem(scopeId, target.id, {
-          key: target.key,
-          type: payload.type || target.type,
-          text,
-          author: payload.author,
-          source: payload.source,
-          tags: payload.tags || target.tags,
-        });
+      const authorKind = typeof payload.author === "string" ? payload.author.toLowerCase() : String(payload.author?.kind || "").toLowerCase();
+      if (authorKind === "agent" && (payload.explicitKey === true || payload.correction === true)
+        && (s.items || []).some((it) => ["active", "stale"].includes(it.status || "active")
+          && String(it.key || "").toLowerCase() === key.toLowerCase())) {
+        bad("Changing existing memory requires owner approval", 409);
       }
       key = uniqueMemoryKey(key, text, (s.items || []).map((it) => it.key));
       payload = { ...payload, key, allowDuplicate: true };
@@ -704,6 +697,8 @@ export function createMemoryScopes() {
     const s = find(scopeId);
     const old = (s.items || []).find((x) => x.id === oldEntryId);
     if (!old) bad("entry to supersede not found", 404);
+    const authorKind = typeof payload.author === "string" ? payload.author.toLowerCase() : String(payload.author?.kind || "").toLowerCase();
+    if (authorKind === "agent") bad("Changing existing memory requires owner approval", 409);
     const text = String(payload.text || "").trim().slice(0, 4000);
     if (!text) bad("replacement text is required");
     const missionDup = checkMissionWrite(s, payload);

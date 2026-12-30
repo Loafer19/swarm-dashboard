@@ -276,5 +276,52 @@ export function createMemoryRetro({ memoryScopes, projects = null } = {}) {
     return { proposal: copy(p) };
   }
 
-  return { list, generateForMission, approve, reject };
+  // Changes to existing memory requested through write_memory wait for the owner.
+  function proposeChange(mission, { scopeId, key, text, entryType = null, why = "" }) {
+    const scope = memoryScopes.get(scopeId);
+    const problem = memoryProblem(text, { key });
+    if (problem) bad("Memory lesson not saved: " + problem, 422);
+    const all = load();
+    const dup = findDuplicateMemory({ scope, text, key, history: all, correction: true });
+    if (dup) bad("duplicate of " + dup.kind + " memory", 409);
+    const match = (it) => it.type !== "check" && String(it.key || "").toLowerCase() === String(key).toLowerCase();
+    const target = (scope.items || []).find((it) => (it.status || "active") === "active" && match(it))
+      || [...(scope.items || [])].reverse().find((it) => it.status === "stale" && match(it));
+    if (!target) bad("memory entry to correct was not found", 404);
+    if (all.some((p) => p.status === "pending" && p.targetScopeId === scope.id && p.targetEntryId === target.id)) {
+      bad("a change to this memory entry is already awaiting owner approval", 409);
+    }
+    if (all.filter((p) => p.missionId === mission.id && p.status === "pending").length >= MAX_PROPOSALS_PER_MISSION) {
+      bad("this mission already has the maximum number of pending memory proposals", 409);
+    }
+    const type = ["fact", "rule", "contract", "decision", "gotcha", "handbook-step", "note"].includes(entryType) ? entryType : target.type;
+    const proposal = {
+      id: uid(),
+      missionId: mission.id,
+      missionTitle: mission.title || mission.id,
+      projectId: (Array.isArray(mission.projectIds) && mission.projectIds[0]) || scope.projectId || null,
+      targetScopeId: scope.id,
+      targetScopeName: scope.name,
+      op: ["decision", "contract"].includes(type) || target.status === "stale" ? "supersede" : "update",
+      entryType: type,
+      key: target.key,
+      text,
+      correction: true,
+      targetEntryId: target.id,
+      reason: typeof why === "string" && why.trim() ? why.trim().slice(0, 300) : "Correction of existing memory proposed by a mission",
+      source: { missionId: mission.id, prUrl: missionPrUrl(mission) },
+      status: "pending",
+      createdAt: nowIso(),
+      resolvedAt: null,
+    };
+    all.push(proposal);
+    save();
+    appendMemoryEvent({
+      event: "retro_propose", scopeId: scope.id, entryId: target.id, key: proposal.key,
+      actor: "retro", missionId: mission.id, detail: proposal.op + ":" + proposal.id,
+    });
+    return copy(proposal);
+  }
+
+  return { list, generateForMission, proposeChange, approve, reject };
 }
