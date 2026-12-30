@@ -222,6 +222,73 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 }
 
 // 5. Full HTTP server E2E: CRUD, webhook HMAC/401/413/429, global pause, sync_events
+
+// 4b. Overlap skip/queue sees triggerId on presented missions, stop drains the queue,
+// queued deliveries survive a restart, and queued deliveries survive a restart.
+{
+  const { createMissions } = await import("../../server/store/missions.js");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-triggers-overlap-"));
+  process.env.SWARM_DATA_DIR = tmp;
+  openDatabase();
+  const missions = createMissions({ memory: { state: { agents: [], runs: [] }, sendAll() {} } });
+  const eng = createTriggers({ missions, playbooks: null });
+  missions.setTriggers(eng);
+  const mk = (name, concurrency) => eng.create({
+    name, kind: "webhook", concurrency,
+    target: { type: "mission", missionTemplate: { goal: "Review PR {{payload.number}}" } },
+  });
+  const hook = (t, payload) => {
+    const body = Buffer.from(JSON.stringify(payload));
+    const sig = "sha256=" + crypto.createHmac("sha256", t.webhook.secret).update(body).digest("hex");
+    return eng.handleWebhook(t.id, { rawBody: body, headers: { "x-swarm-signature": sig } });
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const q = mk("Queue overlap", "queue");
+  const a = hook(q, { action: "opened", number: 1 });
+  assert.equal(a.status, "fired");
+  const presented = missions.list().find((m) => m.id === a.run.missionId);
+  assert.equal(presented.triggerId, q.id, "presented mission exposes triggerId");
+  const b = hook(q, { action: "opened", number: 2 });
+  assert.equal(b.status, "queued", "second delivery is queued while the first mission runs");
+  const c = hook(q, { action: "opened", number: 3 });
+  assert.equal(c.status, "queued");
+  assert.equal(eng.get(q.id).queueLength, 2);
+
+  // Restart: a fresh engine reads the persisted queue.
+  const eng2 = createTriggers({ missions, playbooks: null });
+  missions.setTriggers(eng2);
+  assert.equal(eng2.get(q.id).queueLength, 2, "queue survives restart");
+
+  // Stopping the active mission drains the queue (one item per finished mission).
+  missions.stop(a.run.missionId, "smoke");
+  await sleep(200);
+  let runs = eng2.listRuns(q.id, 20);
+  const firedAfterStop = runs.filter((r) => r.status === "fired");
+  assert.equal(firedAfterStop.length, 2, "stop drained exactly one queued delivery");
+  assert.equal(eng2.get(q.id).queueLength, 1);
+  const second = firedAfterStop.find((r) => r.missionId !== a.run.missionId);
+  const m2 = missions.get(second.missionId);
+  assert.ok(m2.goal.includes("2"), "FIFO: PR 2 starts before PR 3");
+  missions.stop(second.missionId, "smoke");
+  await sleep(200);
+  runs = eng2.listRuns(q.id, 20);
+  assert.equal(runs.filter((r) => r.status === "fired").length, 3, "second stop drained PR 3");
+  assert.equal(eng2.get(q.id).queueLength, 0);
+  const goals = missions.list().filter((m) => m.triggerId === q.id).map((m) => m.goal).sort();
+  assert.deepEqual(goals, ["Review PR 1", "Review PR 2", "Review PR 3"], "no lost or doubled deliveries");
+
+  // Skip mode
+  const s = mk("Skip overlap", "skip");
+  const s1 = hook(s, { action: "opened", number: 10 });
+  assert.equal(s1.status, "fired");
+  const s2 = hook(s, { action: "opened", number: 11 });
+  assert.equal(s2.status, "skipped");
+  assert.equal(s2.reason, "concurrency_skip");
+
+  console.log("triggers overlap/queue smoke: ok");
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();

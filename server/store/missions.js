@@ -693,6 +693,11 @@ function decorateMission(m) {
     parentMissionId: m.parentMissionId || null,
     pipelineRunId: m.pipelineRunId || null,
     pipelineStepId: m.pipelineStepId || null,
+    // Trigger bookkeeping: overlap checks, queue draining and event loop guards read these.
+    triggerId: m.triggerId || null,
+    triggerRunId: m.triggerRunId || null,
+    triggerChainDepth: Number(m.triggerChainDepth || 0) || 0,
+    triggerChainIds: Array.isArray(m.triggerChainIds) ? [...m.triggerChainIds] : [],
     followUp: Boolean(m.followUp),
     inputs: m.inputs ? { ...m.inputs } : null,
     parentMission: (() => {
@@ -1824,6 +1829,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         : (status === "failed" || status === "budget_stopped" || status === "error" ? "mission.failed" : null);
       if (evType) {
         try { triggersRef.onInternalEvent(evType, { mission: present(m) }); } catch {}
+      }
+      // Stopped/cancelled missions emit no trigger event, but they still free the trigger's queue.
+      if (!evType && FINISHED_MISSION.has(status) && typeof triggersRef.onMissionSettled === "function") {
+        try { triggersRef.onMissionSettled(present(m)); } catch {}
       }
     }
     if (memory.telegram && typeof memory.telegram.onMissionFinish === "function") {

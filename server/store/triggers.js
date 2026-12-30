@@ -252,6 +252,39 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
   const rateWindows = new Map();
   // Per-trigger FIFO queue for concurrency === "queue"
   const queues = new Map();
+  const QUEUE_META_KEY = "trigger_queues";
+  let queuesLoaded = false;
+
+  // The queue is mirrored to SQLite meta so queued webhook deliveries survive a restart.
+  function loadQueues() {
+    if (queuesLoaded) return;
+    queuesLoaded = true;
+    try {
+      const row = db().prepare("SELECT value FROM meta WHERE key = ?").get(QUEUE_META_KEY);
+      const saved = row?.value ? JSON.parse(row.value) : null;
+      if (saved && typeof saved === "object") {
+        for (const [id, items] of Object.entries(saved)) {
+          if (Array.isArray(items) && items.length && !queues.has(id)) queues.set(id, items.slice(0, MAX_QUEUE_PER_TRIGGER));
+        }
+      }
+    } catch {}
+  }
+
+  function saveQueues() {
+    try {
+      const obj = {};
+      for (const [id, items] of queues) if (items.length) obj[id] = items;
+      db().prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run(QUEUE_META_KEY, JSON.stringify(obj));
+    } catch {}
+  }
+
+  function drainAllQueues() {
+    loadQueues();
+    for (const id of [...queues.keys()]) {
+      try { drainQueue(id); } catch {}
+    }
+  }
 
   function db() { return openDatabase(); }
 
@@ -335,6 +368,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
         out.nextRunAt = null;
       }
     }
+    loadQueues();
     out.queueLength = (queues.get(t.id) || []).length;
     return out;
   }
@@ -397,6 +431,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       db().prepare("DELETE FROM triggers WHERE id = ?").run(String(id));
     });
     queues.delete(String(id));
+    saveQueues();
     rateWindows.delete(String(id));
     try { memory.sendAll?.({ type: "trigger_deleted", id: String(id) }); } catch {}
     return { removed: true, id: String(id) };
@@ -423,6 +458,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
   }
 
   function hasActiveRunForTrigger(triggerId) {
+    loadQueues();
     try {
       if (missionsRef && typeof missionsRef.list === "function") {
         const ms = missionsRef.list({ includeArchived: false });
@@ -526,6 +562,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
           }
           q.push({ fireKind, payload, event, chainDepth, chainIds, sourceEvent, githubComment, delivery });
           queues.set(trigger.id, q);
+          saveQueues();
           return recordResult(trigger, { ...baseRun, status: "queued", reason: "concurrency_queue" });
         }
         return recordResult(trigger, { ...baseRun, status: "skipped", reason: "concurrency_skip" });
@@ -647,6 +684,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
 
   function drainQueue(triggerId) {
     if (!triggerId) return;
+    loadQueues();
     const q = queues.get(triggerId);
     if (!q || !q.length) return;
     if (isPaused()) return;
@@ -655,7 +693,15 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     if (hasActiveRunForTrigger(triggerId)) return;
     const next = q.shift();
     if (!q.length) queues.delete(triggerId);
+    // Persist before starting so a crash mid-start cannot replay the same delivery.
+    saveQueues();
     executeTrigger(t, next);
+  }
+
+  function onMissionSettled(mission) {
+    const triggerId = mission?.triggerId || null;
+    if (!triggerId) return;
+    setTimeout(() => drainQueue(triggerId), 50).unref?.();
   }
 
   function onInternalEvent(eventType, info = {}) {
@@ -802,7 +848,9 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     prComments.start();
     // Initial check shortly after boot (respects lastScheduledSlot so restarts don't double-fire).
     setTimeout(() => { try { tickCron(); } catch {} }, 1500).unref?.();
-    timer = setInterval(() => { try { tickCron(); } catch {} }, Math.max(2000, tickMs));
+    // Resume queues persisted before a restart, and sweep queues whose mission ended while down.
+    setTimeout(() => { try { drainAllQueues(); } catch {} }, 2500).unref?.();
+    timer = setInterval(() => { try { tickCron(); drainAllQueues(); } catch {} }, Math.max(2000, tickMs));
     timer.unref?.();
   }
 
@@ -822,6 +870,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     fireManual,
     handleWebhook,
     onInternalEvent,
+    onMissionSettled,
     tickCron,
     boot,
     stop,
