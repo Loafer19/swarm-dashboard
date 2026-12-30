@@ -150,6 +150,17 @@ function extractBlockers(text) {
   return [...new Set(out)];
 }
 
+// Same internal-host shapes the body redactor hides: loopback, private ranges, local names.
+function isPublicHost(hostname) {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h === "::1" || h === "0.0.0.0") return false;
+  if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h) || /^172\.(?:1[6-9]|2\d|3[01])\./.test(h)) return false;
+  if (/^(?:f[cd][0-9a-f]{2}|fe80):/.test(h)) return false;
+  if (!h.includes(".") && !h.includes(":")) return false;
+  if (/(?:^|\.)(?:local|internal|lan|localhost|home|corp|intranet|ts\.net|home\.arpa)$/.test(h)) return false;
+  return true;
+}
+
 export function markerFor(repo, number) {
   return "<!-- swarm-pr-review:" + String(repo).toLowerCase() + "#" + number + " -->";
 }
@@ -220,7 +231,7 @@ export function renderComment(rec, mission, state, ctx = {}) {
     let valid = false;
     try {
       const u = new URL(base);
-      valid = ["http:", "https:"].includes(u.protocol) && !u.username && !u.password;
+      valid = ["http:", "https:"].includes(u.protocol) && !u.username && !u.password && isPublicHost(u.hostname);
     } catch {}
     const id = encodeURIComponent(rec.missionId);
     tail += "\n\n" + (valid ? "[Відкрити місію в Swarm](" + base + "/?view=missions&mission=" + id + ")" : "Місія: " + id);
@@ -323,15 +334,19 @@ export function createPrReviewComments({
       const key = pr.repo.toLowerCase() + "#" + pr.number;
       const prev = data.records[key];
 
-      if (run.status === "skipped" && prev?.missionId && !prev.final) {
+      // A skipped or failed delivery never replaces a review that already has a mission:
+      // while it runs, note the skip; once it finished, keep the published verdict.
+      if ((run.status === "skipped" || run.status === "error") && prev?.missionId) {
         let m = null;
         try { m = missions.get(prev.missionId); } catch {}
-        if (m && ACTIVE.has(m.status)) {
+        if (run.status === "skipped" && m && ACTIVE.has(m.status) && !prev.final) {
           Object.assign(prev, { skippedNotice: true, pending: true, rounds: 0, retryAt: 0, updatedAt: Date.now() });
           save(data);
           serial(() => syncOne(key));
-          return;
+        } else {
+          save(data);
         }
+        return;
       }
 
       const fixedState = run.status === "skipped" ? "skipped" : run.status === "error" ? "error" : null;
@@ -422,12 +437,22 @@ export function createPrReviewComments({
       save(cur);
     };
     const stateKey = (d) => d.state + (rec.skippedNotice ? "|skipped" : "");
+    let projectMissing = false;
+    let p = null;
     try {
-      const p = projects.get(rec.projectId);
-      if (!(p?.repos || []).some((r) => String(r.slug || "").toLowerCase() === rec.repo.toLowerCase())) throw new Error("repository changed");
+      p = projects.get(rec.projectId);
     } catch (e) {
+      if (e?.status === 404 || /not found|unknown project/i.test(String(e?.message || ""))) projectMissing = true;
+      else {
+        // Transient read failure: retry later instead of blocking the comment for good.
+        persist({ pending: true, retryAt: Date.now() + 30000 });
+        logError("project lookup failed, will retry", e);
+        return;
+      }
+    }
+    if (projectMissing || !(p?.repos || []).some((r) => String(r.slug || "").toLowerCase() === rec.repo.toLowerCase())) {
       persist({ pending: false, final: true, blocked: true });
-      logError("comment blocked by project repository", e);
+      logError("comment blocked by project repository", null);
       return;
     }
 

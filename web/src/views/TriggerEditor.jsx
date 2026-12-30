@@ -773,7 +773,7 @@ export default function TriggerEditor({
                   ))}
                 </div>
                 {form.target.type === "mission" && (!form.webhook.filter.headerEvent?.trim() || form.webhook.filter.headerEvent.split(",").some((e) => e.trim().toLowerCase() === "pull_request")) && (
-                  <label htmlFor="trigger-github-comments" className="flex items-start justify-between gap-3" data-github-comments-option="1">
+                  <div className="flex items-start justify-between gap-3" data-github-comments-option="1">
                     <span className="min-w-0">
                       <span className="block text-xs text-white/70">GitHub PR review comments</span>
                       <span className="block text-xs text-white/70 mt-1">
@@ -785,7 +785,7 @@ export default function TriggerEditor({
                       checked={form.webhook.githubComments === true}
                       onCheckedChange={(v) => patch((p) => ({ ...p, webhook: { ...p.webhook, githubComments: v } }))}
                     />
-                  </label>
+                  </div>
                 )}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">

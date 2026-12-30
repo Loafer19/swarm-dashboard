@@ -101,6 +101,9 @@ function extractLabels(payload) {
 
 // A pathEquals rule accepts one value, a comma-separated list ("opened, reopened") or an array
 // (value: [...] or values: [...]). The payload value must equal any of them (case-insensitive).
+// pull_request actions that start a review; closed/labeled/edited deliveries never touch the comment.
+const COMMENT_ACTIONS = new Set(["opened", "synchronize", "reopened", "ready_for_review"]);
+
 export function expectedValues(rule) {
   const raw = Array.isArray(rule?.values) ? rule.values : Array.isArray(rule?.value) ? rule.value : String(rule?.value ?? "").split(",");
   const out = raw.map((v) => String(v ?? "").trim().toLowerCase()).filter(Boolean);
@@ -693,7 +696,8 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       fireKind: "webhook",
       payload,
       sourceEvent: String(eventHeader).slice(0, 80),
-      githubComment: t.webhook?.githubComments === true && String(headers["x-github-event"] || "").toLowerCase() === "pull_request",
+      githubComment: t.webhook?.githubComments === true && String(headers["x-github-event"] || "").toLowerCase() === "pull_request"
+        && COMMENT_ACTIONS.has(String(payload?.action || "").toLowerCase()),
       delivery: String(headers["x-github-delivery"] || "").slice(0, 120),
     });
     return { ok: true, status: run.status, reason: run.reason, run };

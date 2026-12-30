@@ -163,6 +163,25 @@ try {
   assert.equal(send(sk, 31).status, "skipped");
   await until(() => /пропущено/.test(comments(31)[0]?.body || ""), "skipped comment");
 
+  // A later skipped delivery for a PR whose review already finished must keep the verdict.
+  const sk2 = make({ githubComments: true, rateLimitPerMin: 600 }, "skip");
+  const done7 = send(sk2, 70);
+  await until(() => comments(70).length === 1, "skip-keep start");
+  finish(done7, "done", { summary: "PR #70: Request changes.", workers: [{ role: "reviewer", status: "succeeded", output: "Request changes\n\nBlockers:\n- a.js:1" }] });
+  await until(() => /Потрібні зміни/.test(comments(70)[0].body), "skip-keep verdict");
+  const verdict70 = comments(70)[0].body;
+  const busy = send(sk2, 71);
+  assert.equal(busy.status, "fired");
+  assert.equal(send(sk2, 70, { action: "synchronize" }).status, "skipped");
+  await sleep(300);
+  assert.equal(comments(70)[0].body, verdict70, "skip after verdict keeps the verdict comment");
+  // closed/labeled deliveries do not restart the comment.
+  finish(busy, "done", { summary: "Approve" });
+  assert.equal(send(sk2, 70, { action: "closed" }).status, "fired");
+  await sleep(300);
+  assert.equal(comments(70)[0].body, verdict70, "closed delivery leaves the verdict comment");
+  assert.equal(comments(70).length, 1);
+
   // An ambiguous POST must not create a duplicate on retry.
   await sleep(200);
   mutate((s) => { s.loseResponse = true; });
