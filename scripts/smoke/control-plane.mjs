@@ -283,7 +283,7 @@ try {
   check("opt-out listens on 127.0.0.1", loopBind === "127.0.0.1:" + loop.port, loop.logs.err.slice(-500) || loop.logs.out.slice(-500));
   const loopIps = listeningIps(loop.port);
   check("opt-out socket is loopback only", loopIps.includes("0100007F") && !loopIps.includes("00000000"), loopIps.join(","));
-  const loopHealth = await fetch("http://127.0.0.1:" + loop.port + "/healthz");
+  const loopHealth = await fetch("http://127.0.0.1:" + loop.port + "/api/health");
   check("opt-out health check answers on loopback", loopHealth.ok);
   await stopChild(loop.child);
 

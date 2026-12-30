@@ -135,7 +135,7 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 | `POLL_MS` | State poll interval | `1500` |
 | `PORT` | HTTP port | `3000` |
 
-`GET /healthz` returns `{"ok":true,"mode":...}`. `mode` is `live`, `idle`, `demo`, or `error`.
+`GET /api/health` is a public readiness check. It returns `200` with `{"ok":true,...}` when the SQLite database responds and the data directory is writable, or `503` with `ok: false` otherwise.
 
 ## Telegram
 
@@ -195,7 +195,7 @@ Nothing here writes to Paperclip's database. Control actions go through Papercli
 - **Backend** (`server/`, Node 22, Express, `ws`, `pg`): `index.js` polls the active adapter (Paperclip, Local CLI, or Demo) and broadcasts state, logs, playbook, and mission updates on `/ws`. Stores under `server/store/` power `missions.js`, `integration-gate.js`, `topologies.js`, `memory-scopes.js`, `playbooks.js`, `analytics.js`, `budgets.js`, and `stuck.js`.
 - **Frontend** (`web/`, React 19, Vite, Tailwind 4, vanilla Three.js): views in `web/src/views`, feature panels (`MissionsPanel`, `TopologyStudio`, `LiveConsole`, `AttentionInbox`) in `web/src/features`, and UI primitives in `web/src/ui`.
 - **CLI** (`bin/swarm-dashboard.js`): `--port`, `--demo`, `--paperclip-url`, `--database-url`. A `prepare` script builds `web/dist` when it is missing, and skips itself when `SWARM_SKIP_PREPARE=1` or when the web package is not in the tree (the Docker deps stage).
-- The production image builds the frontend and serves it on port `3000`. `GET /healthz` is the healthcheck.
+- The production image builds the frontend and serves it on port `3000`. `GET /api/health` is the healthcheck.
 
 ## License
 

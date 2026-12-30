@@ -36,7 +36,7 @@ async function startServer(dir) {
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
     if (child.exitCode != null) throw new Error("server exited " + child.exitCode + ": " + log);
-    try { if ((await fetch("http://127.0.0.1:" + port + "/healthz")).ok) return { child, port }; } catch { /* not yet */ }
+    try { if ((await fetch("http://127.0.0.1:" + port + "/api/health")).ok) return { child, port }; } catch { /* not yet */ }
     await new Promise((r) => setTimeout(r, 150));
   }
   child.kill("SIGKILL");

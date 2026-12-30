@@ -30,7 +30,7 @@ srv.stderr.on("data", (d) => { log += d; });
 
 async function waitUp() {
   for (let i = 0; i < 60; i++) {
-    try { const r = await fetch(BASE + "/healthz"); if (r.ok) return; } catch {}
+    try { const r = await fetch(BASE + "/api/health"); if (r.ok) return; } catch {}
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error("server did not start\n" + log);
