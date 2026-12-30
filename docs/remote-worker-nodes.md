@@ -21,7 +21,7 @@ The hub always publishes a node:
 
 `connectCommand` is one line. The token position is the literal `$SWARM_WORKER_TOKEN`. The hub never returns or logs the real token. `SWARM_URL` is an absolute `ws://` or `wss://` URL built from the request host.
 
-Set `SWARM_WORKER_TOKEN` on the hub. If it is unset, every remote socket is rejected. Workers send `Authorization: Bearer <token>` or `?token=`. A missing or wrong token closes the socket.
+Set `SWARM_WORKER_TOKEN` on the hub. If it is unset, every remote socket is rejected. Workers send `Authorization: Bearer <token>` (query `?token=` is rejected by default). A missing or wrong token closes the socket.
 
 Each node record has `id`, `name`, `hostname`, `os`, `cpus`, `memGb`, `status` (`online` or `offline`), `lastHeartbeatAt` (ISO-8601), `clis`, `repos`, `maxSlots`, `activeRuns`, and `tags`. Offline nodes stay in the registry. A remote is offline when its socket closes, or when no heartbeat arrives for 30 seconds. Heartbeats are every 10 seconds.
 

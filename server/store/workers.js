@@ -561,8 +561,11 @@ export function presentedWorkerToken(req, url) {
   if (typeof header === "string" && header.length > 7 && header.slice(0, 7).toLowerCase() === "bearer ") {
     return header.slice(7).trim();
   }
-  const query = url?.searchParams?.get("token");
-  return query ? String(query) : "";
+  if (process.env.SWARM_ALLOW_WORKER_QUERY_TOKEN === "1") {
+    const query = url?.searchParams?.get("token");
+    return query ? String(query) : "";
+  }
+  return "";
 }
 
 export function workerAuthorized(req, url) {
