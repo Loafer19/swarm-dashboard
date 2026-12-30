@@ -54,11 +54,10 @@ function parseLine(raw, underVerdict = false) {
   if (rest && !/^(?:[.!:;,—–([]|-)/.test(rest)) {
     if (!withNotes && !explicit) return null;
     // "Verdict: Approve the deployment" is prose, not a verdict.
-    if (explicit && !withNotes) return null;
+    if (explicit && !withNotes && !/^to\b/i.test(rest)) return null;
   }
   const tail = rest.replace(/^[.\s:—–,-]+/, "");
   if (/^(?:or|або|pending|only if|if|unless|after|once|not)\b/i.test(tail)) return null;
-  if (/\b(?:if|unless|after|once|pending)\b/i.test(tail)) return null;
   const v = m[1].toLowerCase();
   return /^(?:approve|approved|схвалено)$/.test(v) ? "Approve" : "Request changes";
 }
@@ -98,8 +97,8 @@ export function extractReviewBlockers(report) {
     const item = stripBullet(line);
     if (isNone(plain(item))) { sawNone = true; continue; }
     const bullet = /^(?:[-*+]|\d+[.)])\s+/.test(line);
-    // Only indented continuation lines belong to the previous blocker.
-    if (out.length && !bullet && /^\s{2,}/.test(raw)) out[out.length - 1] += " " + line;
+    // A following plain line continues the previous blocker. A new bullet starts another.
+    if (out.length && !bullet) out[out.length - 1] += " " + line;
     else out.push(item);
   }
   if (!out.length && !sawNone) {
@@ -157,7 +156,7 @@ export function extractReview(text) {
     const end = chosen[k + 1]?.index ?? lines.length;
     for (let i = index + 1; i < end; i++) {
       const l = lines[i];
-      if (isNoise(l) || verdictAt.has(i)) break;
+      if (isNoise(l) || verdictAt.has(i) || (isHeadingLine(l) && found.some((f) => f.index === i))) break;
       if (first.length > 20 && l.trim() === first) break;
       if (LABEL.test(plain(l)) && lines.slice(i + 1).findIndex((x) => x.trim()) >= 0) {
         const next = i + 1 + lines.slice(i + 1).findIndex((x) => x.trim());
