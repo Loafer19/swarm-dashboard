@@ -26,7 +26,7 @@ export const ICONS = Object.freeze({
   tasks: "📋",
   // Actions
   back: "⬅",
-  refresh: "↻",
+  refresh: "🔄",
   approve: "✅",
   reject: "❌",
   stop: "⏹",
@@ -289,7 +289,7 @@ export function webAppBtn(text, url, style = null) {
   return b;
 }
 
-// Consistent navigation footer row: [⬅ Back] [↻ Refresh] [🏠 Home]
+// Consistent navigation footer row: [⬅ Back] [🔄 Refresh] [🏠 Home]
 export function footerRow({ back = null, refresh = null, home = true } = {}) {
   const row = [];
   if (back) row.push(btn(ICONS.back + " " + back.label, back.data));
@@ -402,8 +402,8 @@ export function buildTriggerFireCard(trigger, run, { openBtn = null, kyivTimeFn 
   if (openBtn) {
     nav.push(
       run?.missionId
-        ? openBtn({ view: "missions", mission: run.missionId }, ICONS.open + " Open in Swarm ↗")
-        : openBtn({ view: "triggers" }, ICONS.open + " Open Triggers ↗")
+        ? openBtn({ view: "missions", mission: run.missionId }, ICONS.open + " Open in Swarm")
+        : openBtn({ view: "triggers" }, ICONS.open + " Open Triggers")
     );
   }
   const rows = [];
@@ -443,7 +443,7 @@ export function buildHelpCard({ openBtn = null } = {}) {
     "• Reply to any mission card to nudge its Supervisor",
   ];
   const rows = [];
-  if (openBtn) rows.push([openBtn({}, ICONS.open + " Open Swarm Dashboard ↗", "primary")]);
+  if (openBtn) rows.push([openBtn({}, ICONS.open + " Open Swarm Dashboard", "primary")]);
   rows.push(footerRow({ home: true }));
   return renderRichCard({
     icon: ICONS.help,

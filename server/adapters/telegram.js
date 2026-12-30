@@ -719,7 +719,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     return qs ? base + "/?" + qs : base;
   }
 
-  function openBtn(params, label = ICONS.open + " Open in Swarm ↗", style = null) {
+  function openBtn(params, label = ICONS.open + " Open in Swarm", style = null) {
     return urlBtn(label, deepLink(params), style);
   }
 
@@ -974,12 +974,12 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
         const key = only ? run.id + ":" + (only.id || only.stepId) : run.id;
         btnRows.push([btn("Approve", "pb:approve:" + key), btn("Reject", "pb:reject:" + key)]);
       }
-      btnRows.push([btn("Stop", "pb:stop:" + run.id), btn("Refresh", "pb:refresh:" + run.id), openBtn({ view: "playbooks", run: run.id })]);
+      btnRows.push([btn("Stop", "pb:stop:" + run.id), btn(ICONS.refresh + " Refresh", "pb:refresh:" + run.id), openBtn({ view: "playbooks", run: run.id })]);
     } else if (!isTerminal) {
-      btnRows.push([btn("Stop", "pb:stop:" + run.id), btn("Refresh", "pb:refresh:" + run.id), openBtn({ view: "playbooks", run: run.id })]);
+      btnRows.push([btn("Stop", "pb:stop:" + run.id), btn(ICONS.refresh + " Refresh", "pb:refresh:" + run.id), openBtn({ view: "playbooks", run: run.id })]);
     } else {
       const linkRow = [];
-      if (prUrl) linkRow.push(urlBtn("View PR ↗", prUrl));
+      if (prUrl) linkRow.push(urlBtn("View PR", prUrl));
       linkRow.push(openBtn({ view: "playbooks", run: run.id }));
       btnRows.push(linkRow);
       btnRows.push([btn("Run again", "pb:rerun:" + run.id), btn("Inspect", "pb:see:" + run.id)]);
@@ -1122,7 +1122,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
         [btn(ICONS.stop + " Stop Run", "pb:stop:" + run.id, "danger"), btn(ICONS.home + " Home", "cp:menu")],
         [
           openBtn({ view: "playbooks", run: run.id }),
-          ...(s?.gateContext?.reportLinks?.[0]?.missionId ? [openBtn({ view: "missions", mission: s.gateContext.reportLinks[0].missionId, tab: "artifacts" }, ICONS.report + " Open Report ↗")] : []),
+          ...(s?.gateContext?.reportLinks?.[0]?.missionId ? [openBtn({ view: "missions", mission: s.gateContext.reportLinks[0].missionId, tab: "artifacts" }, ICONS.report + " Open Report")] : []),
         ],
       ],
     });
@@ -1492,7 +1492,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
       lines,
       footer: "Daily summary · " + kyivTime(),
       buttons: [
-        [openBtn({ view: "analytics" }, "Open Analytics ↗"), openBtn({}, "Open in Swarm ↗")],
+        [openBtn({ view: "analytics" }, "Open Analytics"), openBtn({}, "Open in Swarm")],
       ],
     });
   }
@@ -1550,7 +1550,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
   }
 
   function openRow() {
-    return [openBtn({}, "Open in Swarm ↗")];
+    return [openBtn({}, "Open in Swarm")];
   }
 
   function summaryText(state) {
@@ -1640,7 +1640,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     const active = runs.filter((r) => r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_gate");
     const recent = runs.filter((r) => r.status !== "running" && r.status !== "waiting_approval" && r.status !== "waiting_gate");
     const ordered = [...active, ...recent];
-    if (!ordered.length) return { text: ICONS.playbooks + " <b>Playbooks</b>\nNo playbook runs yet. Use <code>/pipeline &lt;playbook&gt; &lt;task&gt;</code> to start one.", rows: [[openBtn({ view: "playbooks" }, ICONS.open + " Open Playbooks ↗")], footerRow({ refresh: "nav:playbooks", home: true })] };
+    if (!ordered.length) return { text: ICONS.playbooks + " <b>Playbooks</b>\nNo playbook runs yet. Use <code>/pipeline &lt;playbook&gt; &lt;task&gt;</code> to start one.", rows: [[openBtn({ view: "playbooks" }, ICONS.open + " Open Playbooks")], footerRow({ refresh: "nav:playbooks", home: true })] };
     const { page, pages, start } = pageOf(pageArg, ordered.length);
     const lines = [ICONS.playbooks + " <b>Playbooks</b> · " + active.length + " active · " + ordered.length + " total" + (pages > 1 ? " · page " + page + "/" + pages : "")];
     const rows = [];
@@ -1664,7 +1664,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
         rows.push([btn("Approve " + short(s.label, 10), "pb:approve:" + key), btn("Reject " + short(s.label, 10), "pb:reject:" + key)]);
       });
       if (r.status === "running" || r.status === "waiting_approval" || r.status === "waiting_gate") {
-        rows.push([btn("Stop " + (i + 1) + " " + short(r.playbookName, 12), "pb:stop:" + r.id), openBtn({ view: "playbooks", run: r.id }, "Open ↗")]);
+        rows.push([btn("Stop " + (i + 1) + " " + short(r.playbookName, 12), "pb:stop:" + r.id), openBtn({ view: "playbooks", run: r.id }, "Open")]);
       }
     });
     const pager = pagerRow("playbooks", page, pages);

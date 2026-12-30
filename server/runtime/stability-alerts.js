@@ -59,7 +59,7 @@ function openRow(params, label) {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params || {})) if (v != null && v !== "") qs.set(k, String(v));
   const url = dashboardUrl() + "/?" + qs.toString();
-  return [uiUrlBtn(ICONS.open + " " + label + " ↗", url), uiBtn(ICONS.home + " Home", "cp:menu")];
+  return [uiUrlBtn(ICONS.open + " " + label + "", url), uiBtn(ICONS.home + " Home", "cp:menu")];
 }
 
 function fmtMin(ms) {
