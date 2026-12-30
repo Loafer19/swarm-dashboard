@@ -105,7 +105,7 @@ rule ui-five-themes
 
 rule ui-selected-stable
   rule: a selected chip changes colour only; selection must not change its size, weight or position
-  where: web/src/ui/Segmented.jsx
+  where: web/src/ui/Segmented.jsx web/src/styles.css
 
 rule ui-shared-controls
   rule: reuse the shared controls in web/src/ui (Segmented, Select, Button, Drawer...) instead of one-off copies

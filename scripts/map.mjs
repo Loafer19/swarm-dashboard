@@ -32,7 +32,7 @@ const isSource = (f) => SOURCE_EXT.test(f) && SOURCE_ROOTS.some((r) => f === r |
 // ---------- generated structure ----------
 function resolveImport(from, spec, set) {
   if (!spec.startsWith(".")) return null;
-  const p = path.posix.normalize(path.posix.join(dirOf(from), spec));
+  const p = path.posix.normalize(path.posix.join(dirOf(from), spec.split("?")[0]));
   for (const c of [p, p + ".js", p + ".jsx", p + ".mjs", p + ".css", p + "/index.js", p + "/index.jsx"]) if (set.has(c)) return c;
   return null;
 }
@@ -55,6 +55,8 @@ function generate() {
   const files = sorted(all.filter(isSource));
   const set = new Set(files);
   const parts = new Map(files.map((f) => [f, { imp: new Set(), use: new Set(), routes: [], calls: new Set() }]));
+  const unresolved = [];
+  lastUnresolved = unresolved;
   const texts = new Map(files.map((f) => [f, read(f)]));
 
   for (const f of files) {
@@ -66,6 +68,7 @@ function generate() {
     if (f.endsWith(".css")) for (const m of t.matchAll(/@import\s+["']([^"']+)["']/g)) specs.push(m[1]);
     for (const s of specs) {
       const r = resolveImport(f, s, set);
+      if (!r && s.startsWith(".")) unresolved.push(f + " -> " + s);
       if (r && r !== f) { parts.get(f).imp.add(r); parts.get(r).use.add(f); }
     }
   }
@@ -150,6 +153,12 @@ function generate() {
   }
   return out.join("\n") + "\n";
 }
+
+function unresolvedImports() {
+  generate();
+  return uniq(lastUnresolved);
+}
+let lastUnresolved = [];
 
 // ---------- parser: one grammar for both files ----------
 function parse(text, origin) {
@@ -687,6 +696,7 @@ function check() {
   const problems = [];
   const fresh = generate();
   const stored = exists(CODE) ? read(CODE) : null;
+  for (const u of unresolvedImports()) problems.push("relative import does not resolve: " + u);
   if (stored === null) problems.push(CODE + " missing: run node scripts/map.mjs build");
   else if (stored !== fresh) problems.push(CODE + " is stale: run node scripts/map.mjs build");
   const model = loadMap(fresh, exists(NOTES) ? read(NOTES) : "");
