@@ -17,6 +17,7 @@ import {
 import { resolveChecks, isDefaultResolution, expectedChecks } from "./memory-checks.js";
 import { extractFileHints } from "./memory-context.js";
 import { reviewerVerdict } from "./quality-metrics.js";
+import { extractReview, compactReview } from "./review-report.js";
 import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
 import { resolveArtifact, reportArtifactId, missionArtifacts } from "../routes/artifacts.js";
 import { buildSupervisorMemoryContext, buildWorkerMemoryContext, resolveActorScopes, supportsMemoryTools } from "./memory-context.js";
@@ -744,6 +745,7 @@ function decorateMission(m) {
     triggerChainDepth: Number(m.triggerChainDepth || 0) || 0,
     triggerChainIds: Array.isArray(m.triggerChainIds) ? [...m.triggerChainIds] : [],
     reviewOnly: m.reviewOnly === true,
+    ...(m.review ? { review: m.review } : {}),
     followUp: Boolean(m.followUp),
     inputs: m.inputs ? { ...m.inputs } : null,
     parentMission: (() => {
@@ -879,6 +881,12 @@ function oneLine(text, max) {
 // Short result for the ledger: the last substantive line of the worker output (or its error).
 function workerResultLine(w) {
   if (w.error && !DONE_WORKER.has(w.status)) return "error: " + oneLine(w.error, 140);
+  if (w.role === "reviewer" && DONE_WORKER.has(w.status)) {
+    const review = extractReview(w.output);
+    if (review) return compactReview(review).replace(/\|/g, "/");
+    const text = oneLine(w.output, 1000000);
+    if (text) return "Reviewer verdict: not found. " + (text.length > 1200 ? text.slice(0, 500) + " … " + text.slice(-700) : text);
+  }
   const lines = String(w.output || "").split("\n").map((l) => l.trim()).filter((l) => l && !/^[-=\x60*#\s]+$/.test(l));
   if (!lines.length) return w.error ? "error: " + oneLine(w.error, 140) : "-";
   return oneLine(lines[lines.length - 1], 140);
@@ -2350,7 +2358,65 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return prev;
   }
 
+  function isAutoReview(m) {
+    // An explicitly configured co-pilot gate is still respected.
+    return m.reviewOnly === true && Boolean(m.triggerId)
+      && policyOf(m) !== "co_pilot" && !m.requireHumanApproval;
+  }
+
+  // Read-only review triggers publish the reviewer's report directly.
+  function settleReview(m, force = false, reason = "") {
+    if (!isAutoReview(m) || !ACTIVE_MISSION.has(m.status)) return false;
+    const workers = m.workers || [];
+    if (workers.some(isActiveWorker)) return false;
+    const reviewers = workers.filter((w) => w.role === "reviewer");
+    const w = reviewers[reviewers.length - 1] || null;
+    const review = w && DONE_WORKER.has(w.status) ? extractReview(w.output) : null;
+    if (!review && !force) {
+      if (!w) return false;
+      if (FAIL_WORKER.has(w.status)) {
+        // Give an interrupted or failed reviewer one retry, e.g. after a server restart.
+        const attempts = reviewers.reduce((n, x) => n + Math.max(1, Number(x.iteration) || 1), 0);
+        if (attempts < 2) return false;
+      } else if (!DONE_WORKER.has(w.status)) return false;
+    }
+
+    const trustedGoal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0];
+    const number = /pull request #(\d+)/i.exec(trustedGoal)?.[1]
+      || /\/pull\/(\d+)(?:$|[/?#])/.exec(String(m.prUrl || ""))?.[1]
+      || /PR review #(\d+)/i.exec(String(m.title || ""))?.[1];
+    const prefix = number ? "PR #" + number + ": " : "";
+    m._needsDecision = false;
+    m._pendingCompleteResult = null;
+    if (review) {
+      m.review = { verdict: review.verdict, blockers: review.blockers.slice(0, 20).map((b) => b.slice(0, 1500)), workerId: w.id };
+      m.result = review.report;
+      const details = review.blockers.length ? " Blockers: " + review.blockers.map((b) => oneLine(b.replace(/\*\*/g, ""), 120)).join("; ") : "";
+      const summary = oneLine(prefix + review.verdict + "." + details, 290);
+      recordDecision(m, { action: "complete", targetWorkerId: w.id, summary, reason: "Reviewer finished with an explicit verdict" });
+      finishMission(m, "done", { summary });
+    } else {
+      m.review = { verdict: null, blockers: [], workerId: w?.id || null };
+      const detail = w?.error ? String(w.error) : String(reason || "The reviewer did not return an explicit Approve or Request changes verdict.");
+      const summary = oneLine(prefix + "Inconclusive. No review verdict. " + detail, 290);
+      m.result = summary;
+      recordDecision(m, { action: "review_inconclusive", targetWorkerId: w?.id || null, summary, reason: "No parseable reviewer verdict" });
+      finishMission(m, "failed", { error: summary, summary });
+    }
+    return true;
+  }
+
   function escalateToHuman(m, question, reason) {
+    if (isAutoReview(m)) {
+      if (settleReview(m, true, reason || question)) return;
+      if (ACTIVE_MISSION.has(m.status) && (m.workers || []).some(isActiveWorker)) {
+        // Let the running reviewer finish; its result will settle the mission.
+        recordDecision(m, { action: "observe", summary: "Reviewer is still running; waiting for its report", reason: oneLine(reason || question, 300) });
+        save();
+        broadcast(m);
+        return;
+      }
+    }
     m.status = "waiting_human";
     m.escalation = {
       reason: String(reason || "Supervisor requested human approval").slice(0, 300),
@@ -2367,6 +2433,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     });
     save();
     broadcast(m);
+    if (m.reviewOnly === true && m.triggerId && typeof triggersRef?.onMissionSettled === "function") {
+      try { triggersRef.onMissionSettled(present(m)); } catch {}
+    }
     if (memory.telegram && typeof memory.telegram.onMissionEscalation === "function") {
       Promise.resolve(memory.telegram.onMissionEscalation(present(m))).catch(() => {});
     }
@@ -2829,6 +2898,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   async function dispatchSupervisorTurn(m) {
+    if (settleReview(m)) return;
     if (m.cycle >= m.maxCycles) {
       escalateToHuman(
         m,
@@ -3313,6 +3383,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (Number(m.tokens || 0) !== before) changed = true;
 
     if (checkBudget(m)) return;
+    if (m.status === "running" && settleReview(m)) return;
 
     // Event-driven supervisor wake: never burn cycles while workers are healthy and active.
     // Supervisor wakes only on cycle 0, worker completion/failure/stall (via applyStuckWatchdog),
@@ -3450,10 +3521,21 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   async function handleSupervisorOutput(m, out) {
+    if (m.status === "running" && settleReview(m)) return;
     const text = String(out || "").trim();
     if (text) m.lastSupervisorOutput = text.slice(-4000);
     const decision = parseJsonDecision(text);
     const actions = Array.isArray(decision?.actions) ? decision.actions : [];
+    if (isAutoReview(m) && actions.some((a) => String(a?.type || "").toLowerCase() === "complete")) {
+      // Only the reviewer can provide the verdict; never publish a supervisor substitute.
+      if ((m.workers || []).some(isActiveWorker)) {
+        recordDecision(m, { action: "observe", summary: "Reviewer is still running; waiting for its report" });
+      } else {
+        settleReview(m, true, "Supervisor tried to complete the review without a reviewer verdict.");
+      }
+      recordCycleMetric(m, { cycle: m.cycle || 1, actionCount: actions.length, summary: decision.summary || "" });
+      return;
+    }
     if (decision && actions.length) {
       m._jsonRetries = 0;
       m._jsonReminder = false;
@@ -4347,6 +4429,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   function boot() {
+    // Recover automatic reviews left waiting by earlier versions.
+    for (const m of load()) {
+      if (m.status !== "waiting_human" || !isAutoReview(m)) continue;
+      try { settleReview(m, true, m.escalation?.reason || ""); }
+      catch (e) { console.warn("review recovery: " + String(e?.message || e)); }
+    }
     if (load().some((m) => m.status === "running")) ensureTimer();
   }
 
