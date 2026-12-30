@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseSelfCheck, selfCheckApplies, needsNudge } from "../../server/store/self-check.js";
+import { parseSelfCheck, selfCheckApplies, needsNudge, workerSelfCheckBlock, fitSelfCheckPrompt } from "../../server/store/self-check.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 let checks = 0;
@@ -28,6 +28,31 @@ p = parseSelfCheck("SELF-CHECK\n- goal: pass — ok\n- scope: pass — ok");
 check("parse partial block -> incomplete, needs nudge", p.status === "incomplete" && needsNudge(p));
 p = parseSelfCheck(good.replace("- edge: pass — restart ok", "- edge: fail — restart drops state"));
 check("parse block with fail", p.status === "fail" && p.failed === 1 && needsNudge(p));
+
+{
+  const template = workerSelfCheckBlock().split("\nSELF-CHECK\n");
+  const echoed = "SELF-CHECK\n" + template[1];
+  for (const text of [
+    echoed,
+    echoed.replaceAll("pass|fail|n.a.", "pass | fail | n.a."),
+    echoed.replaceAll("pass|fail|n.a.", "pass/fail"),
+    echoed.replaceAll("pass|fail|n.a.", "pass or fail"),
+    "SELF-CHECK\n| goal | pass|fail|n.a. | evidence |\n| scope | pass | fail |",
+  ]) {
+    const parsed = parseSelfCheck(text);
+    check("unfilled template is not a self-check result", parsed.status === "missing" && needsNudge(parsed));
+  }
+  const mixed = parseSelfCheck(echoed.replace("- goal: pass|fail|n.a. — evidence", "- goal: pass — done"));
+  check("only the filled template item is recorded", mixed.status === "incomplete" && mixed.reported === 1 && needsNudge(mixed));
+  const piped = parseSelfCheck("SELF-CHECK\n- goal: pass | evidence\n- scope: fail | deploy or build failed");
+  check("pipe-separated evidence remains valid", piped.reported === 2);
+  for (const cap of [8000, 18000]) {
+    const block = workerSelfCheckBlock();
+    const fitted = fitSelfCheckPrompt("long task ".repeat(3000), block, "FOOTER", cap);
+    check("long prompt keeps checklist and footer within " + cap, fitted.length <= cap && fitted.includes(block) && fitted.endsWith("FOOTER"));
+  }
+  check("short prompt is unchanged", fitSelfCheckPrompt("body", "check", "footer", 100) === "body\n\ncheck\nfooter");
+}
 
 // ---------- applicability ----------
 check("coder applies", selfCheckApplies({ role: "coder", title: "Implement API", prompt: "Add endpoint" }));
@@ -138,11 +163,12 @@ try {
   check("missing: reviewer prompt has no worker block instruction", Boolean(rev) && !rev.prompt.includes("SELF-CHECK BEFORE YOU FINISH"));
 
   // 2. Fail then fixed after nudge
-  setCtl({ worker: "fail", afterNudge: "good" });
+  setCtl({ worker: "fail", afterNudge: "good", distinctReports: true });
   ({ m, calls: c } = await runMission("Self-check fail then fix"));
   w = coderOf(m);
   check("fail: one nudge", c.filter((x) => x.kind === "nudge").length === 1);
   check("fail: nudge names failing item", c.some((x) => x.kind === "nudge" && x.prompt.includes("edge=fail")));
+  check("follow-up preserves original implementation report", String(w?.output || "").includes("Original implementation report") && String(w?.output || "").includes("Follow-up correction report"));
   check("fail->good: stored pass after follow-up", w?.selfCheck?.status === "pass" && w?.selfCheck?.nudged === true);
   const rev2 = c.find((x) => x.kind === "reviewer");
   check("reviewer sees pass claims", Boolean(rev2) && /edge: pass/.test(rev2.prompt));

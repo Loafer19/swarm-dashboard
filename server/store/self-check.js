@@ -132,6 +132,11 @@ function parseJsonBlock(text) {
   return out;
 }
 
+// An unfilled template such as pass|fail|n.a. is not a reported result.
+function continuesWithAlternative(rest) {
+  return /^\s*[\]*_]*\s*(?:\||\/|,|\bor\b)\s*[\[*_]*\s*(?:pass(?:ed)?|fail(?:ed|ure)?|n\/a|n\.a\.?|na|ok|❌|✅)(?=$|[^a-z0-9])/i.test(String(rest || ""));
+}
+
 function parseLine(line) {
   let l = String(line || "").trim();
   if (!l || /^\|?[\s:|-]+\|?$/.test(l)) return null;
@@ -142,6 +147,7 @@ function parseLine(line) {
     if (cells.length >= 2) {
       const id = normId(cells[0]);
       const status = normStatus(cells[1]);
+      if (cells.length >= 3 && continuesWithAlternative("| " + cells[2])) return null;
       if (id && status) return { id, status, evidence: cleanEvidence(cells.slice(2).join(" ")) };
       return null;
     }
@@ -158,6 +164,7 @@ function parseLine(line) {
   if (m) {
     const id = normId(m[1]);
     const status = normStatus(m[2]);
+    if (id && status && continuesWithAlternative(m[3])) return null;
     if (id && status) return { id, status, evidence: cleanEvidence(m[3]) };
   }
   m = l.match(/^([a-zA-Z][\w .\/&'-]{0,40}?)\s+(✅|❌|✓|✗)\s*(.*)$/);
@@ -231,4 +238,40 @@ export function selfCheckApplies(w, m = null) {
 
 export function isReviewerLike(w) {
   return Boolean(w) && w.role === "reviewer";
+}
+
+// Keep the checklist and footer when the task body is too long.
+export function fitSelfCheckPrompt(body, check, footer, cap) {
+  const tail = (check ? ["", check, footer] : [footer]).join("\n");
+  const full = body + "\n" + tail;
+  if (full.length <= cap) return full;
+  if (!check) return full.slice(0, cap);
+  // Reviewer claims are optional detail; keep the checklist itself if claims alone are too large.
+  let kept = check;
+  const maxCheck = Math.max(0, Math.floor(cap / 2) - footer.length);
+  if (kept.length > maxCheck) {
+    const cut = kept.lastIndexOf("\n", maxCheck);
+    kept = kept.slice(0, cut > 0 ? cut : maxCheck);
+  }
+  const suffix = "\n\n" + kept + "\n" + footer;
+  const marker = "\n… [prompt shortened]\n";
+  return body.slice(0, Math.max(0, cap - suffix.length - marker.length)) + marker + suffix;
+}
+
+export function mergeSelfCheckOutput(previous, current) {
+  const a = String(previous || "");
+  const b = String(current || "");
+  if (!a) return b;
+  if (!b || a === b) return a;
+  if (b.includes(a)) return b;
+  return a + "\n\n--- Self-check follow-up ---\n" + b;
+}
+
+export function mergeFollowUpSelfCheck(previous, output) {
+  const parsed = parseSelfCheck(output);
+  if (!previous || previous.status === "missing" || parsed.status === "pass") return parsed;
+  if (parsed.status === "missing") return previous;
+  const byId = new Map((previous.items || []).map((i) => [i.id, i]));
+  for (const i of parsed.items) byId.set(i.id, i);
+  return summarize([...byId.values()]);
 }

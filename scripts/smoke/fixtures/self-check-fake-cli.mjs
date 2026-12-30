@@ -26,5 +26,6 @@ if (prompt.includes("Supervisor Orchestrator")) {
   log({ kind: nudge ? "nudge" : "worker", prompt, cwd: process.cwd() });
   const mode = nudge ? (ctl.afterNudge || "missing") : (ctl.worker || "missing");
   const body = mode === "good" ? GOOD : mode === "fail" ? FAIL : "Implemented the feature. Build passes.";
-  console.log(body);
+  if (ctl.distinctReports) console.log(nudge ? "Follow-up correction report.\n\n" + body : "Original implementation report.\n\n" + body);
+  else console.log(body);
 }

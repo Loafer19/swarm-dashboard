@@ -1155,8 +1155,11 @@ function WorkerSelfCheck({ worker }) {
   const byId = new Map(items.map((i) => [i.id, i]));
   const total = SELF_CHECK_ORDER.length;
   const ok = items.filter((i) => i.status === "pass" || i.status === "na").length;
-  const tone = !sc ? "pending" : sc.status === "pass" ? "pass" : sc.status === "missing" ? "missing" : "fail";
-  const label = !sc
+  const pending = Boolean(worker.selfCheckPending);
+  const tone = pending || !sc ? "pending" : sc.status === "pass" ? "pass" : sc.status === "missing" ? "missing" : "fail";
+  const label = pending
+    ? "Self-check · follow-up running"
+    : !sc
     ? "Self-check · follow-up running"
     : sc.status === "missing"
       ? "Self-check · not reported"
@@ -1166,7 +1169,7 @@ function WorkerSelfCheck({ worker }) {
       <summary className="msn-selfcheck-chip mono" onClick={(e) => e.stopPropagation()}>
         <ClipboardList size={11} />
         <span>{label}</span>
-        {sc?.nudged && <span className="msn-selfcheck-nudged">· 1 follow-up</span>}
+        {(sc?.nudged || pending) && <span className="msn-selfcheck-nudged">· 1 follow-up</span>}
         <ChevronDown size={11} className="msn-selfcheck-caret" />
       </summary>
       <ul className="msn-selfcheck-list">
