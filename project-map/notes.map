@@ -29,7 +29,7 @@ object mission
   action: reject | POST /api/missions/:id/reject {reason?} -> mission finished as stopped | waiting_human -> stopped | /api/missions/:id/reject
   action: stop | POST /api/missions/:id/stop -> active runs cancelled | running -> stopped | /api/missions/:id/stop
   action: resume | POST /api/missions/:id/resume -> stopped, budget-stopped, failed or cancelled mission continues | stopped, budget_stopped, failed or cancelled -> running | /api/missions/:id/resume
-  action: nudge | POST /api/missions/:id/nudge {text} -> instruction reaches the supervisor | /api/missions/:id/nudge
+  action: nudge | POST /api/missions/:id/nudge {message} -> instruction reaches the supervisor | /api/missions/:id/nudge
   rel: uses topology
   rel: uses role
   rel: runs-on machine
@@ -54,7 +54,7 @@ object memory
   action: edit | PATCH /api/memory-scopes/:id/items/:itemId -> entry updated | /api/memory-scopes/:id/items/:itemId
   action: supersede | POST /api/memory-scopes/:id/items/:itemId/supersede -> old entry replaced | active -> superseded | /api/memory-scopes/:id/items/:itemId/supersede
   action: propose | mission lessons -> pending proposals, nothing written yet | -> pending | server/store/memory-retro.js /api/memory-scopes/retro/generate
-  action: approve | POST /api/memory-scopes/retro/:id/approve -> proposal becomes an entry | pending -> active | /api/memory-scopes/retro/:id/approve
+  action: approve | POST /api/memory-scopes/retro/:id/approve -> proposal becomes an entry | /api/memory-scopes/retro/:id/approve
   action: reject | POST /api/memory-scopes/retro/:id/reject -> proposal discarded | pending -> rejected | /api/memory-scopes/retro/:id/reject
   rel: uses mission
 
@@ -87,10 +87,10 @@ object role
 
 object machine
   does: hub or remote worker node that runs agent commands in isolated git worktrees
-  states: online offline draining
+  states: online offline
   via: server/store/workers.js
   action: register | worker connects to /ws/worker with Bearer token and sends register -> register.ok with node id | -> online | server/store/workers.js worker/index.js
-  action: drain | POST /api/workers/:id/drain -> node takes no new work | -> draining | /api/workers/:id/drain
+  action: drain | POST /api/workers/:id/drain {draining: boolean} -> draining flag set or cleared; a draining node takes no new work; status stays online or offline | /api/workers/:id/drain
   action: remove | DELETE /api/workers/:id -> node removed | /api/workers/:id
   rel: runs mission
 
@@ -128,7 +128,7 @@ rule worker-token-header
   where: machine.register server/store/workers.js
 
 rule json-never-overwrite-corrupt
-  rule: a corrupt JSON store file is never overwritten; writes go temp + fsync + rename with a .bak
+  rule: a corrupt JSON store file is never overwritten; JSON-backend writes go temp + fsync + rename with a .bak (after the SQLite import, writes go to SQLite)
   where: server/store/data-dir.js
 
 rule no-secrets-in-output
@@ -271,7 +271,6 @@ flow memory-run-token
   given: a mission worker holding a scoped run token
   when: it calls memory and artifact endpoints
   then: memory search and its own mission artifacts work; other endpoints, writes and other missions get 403; no token gets 401
-  steps: memory.add
   via: server/routes/index.js server/store/memory-token.js
   check: node server/smoke/memory-run-token.js
 
