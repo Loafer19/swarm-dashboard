@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { readJson, writeJson } from "../store/data-dir.js";
 import { createProjectsPanel } from "./telegram-panel.js";
 import { getCiGate, ciGateTelegramLine } from "../store/ci-gate.js";
+import { isReportOnlyAudit, auditExcerpt } from "../store/review-report.js";
 import { ICONS, BOT_COMMANDS as UI_BOT_COMMANDS, buildReplyKeyboard, buildRemoveKeyboard, matchReplyKeyboardText, buildChatMenuButton, buildTriggerFireCard, buildHelpCard, footerRow, pagerRow as uiPagerRow, btn as uiBtn, urlBtn as uiUrlBtn, statusDot } from "./telegram-ui.js";
 import { webhookAuthError } from "../runtime/telegram-webhook.js";
 
@@ -244,7 +245,7 @@ function parseMuteDuration(raw) {
   return Math.min(7 * DAY, Math.round(val * 60000));
 }
 
-export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, etaMs, lines, quote, footer, buttons } = {}) {
+export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, etaMs, lines, quote, footer, buttons, quoteMax = 900 } = {}) {
   const header = (icon ? icon + " " : "") + "<b>" + esc(title || "Swarm") + "</b>" + (id ? " · <code>" + esc(id) + "</code>" : "");
   const parts = [header];
   if (subtitle) parts.push(esc(String(subtitle).slice(0, 320)));
@@ -274,7 +275,7 @@ export function renderCard({ icon, title, id, subtitle, progressPct, elapsedMs, 
     return out.join("\n");
   };
 
-  let q = cleanQuote.slice(0, 900);
+  let q = cleanQuote.slice(0, quoteMax);
   let bl = bodyLines.slice();
   let html = assemble(q, bl);
   if (html.length > 3850 && q) {
@@ -1227,6 +1228,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
   }
 
   function missionPrUrl(m) {
+    if (isReportOnlyAudit(m)) return null;
     if (m?.prUrl) return m.prUrl;
     for (const w of Array.isArray(m?.workers) ? m.workers : []) {
       if (w?.prUrl) return w.prUrl;
@@ -1302,11 +1304,14 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     }
     const navBtns = [];
     if (prUrl) navBtns.push(urlBtn(ICONS.pr + " Open PR" + (prNumMatch ? " #" + prNumMatch[1] : ""), prUrl));
-    const openMissionBtn = openBtn({ view: "missions", mission: m.id });
+    const auditReport = !watchdogEvent && !isEscalation && m.status === "done" && isReportOnlyAudit(m) && m.result;
+    const openMissionBtn = auditReport
+      ? openBtn({ view: "missions", mission: m.id }, ICONS.report + " Full report")
+      : openBtn({ view: "missions", mission: m.id });
     if (openMissionBtn) navBtns.push(openMissionBtn);
     if (navBtns.length) btnRows.push(navBtns);
 
-    return renderCard({
+    const card = {
       icon,
       title,
       id: m.id?.slice(-6),
@@ -1316,7 +1321,15 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
       quote: quote ? short(quote, 300) : undefined,
       footer: kyivTime() + (m.status === "running" || m.status === "waiting_human" ? " · Reply to nudge Supervisor" : ""),
       buttons: btnRows,
-    });
+    };
+    if (!auditReport) return renderCard(card);
+    const url = deepLink({ view: "missions", mission: m.id });
+    const link = '<a href="' + esc(url).replace(/"/g, "&quot;") + '">Full report</a>';
+    for (let max = 1200; ; max = Math.floor(max / 2)) {
+      const rendered = renderCard({ ...card, quote: auditExcerpt(m.result, max).text, quoteMax: 1200 });
+      const html = rendered.html + "\n" + link;
+      if (html.length <= 3800 || max <= 100) return { ...rendered, html, text: html };
+    }
   }
 
   async function onMissionWatchdog(m, event) {
