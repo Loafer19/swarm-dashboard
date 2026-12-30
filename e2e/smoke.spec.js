@@ -129,3 +129,40 @@ test("theme switch changes the document theme", async ({ page }, testInfo) => {
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).not.toBe(before);
   expect(testInfo.project.name).toBeTruthy();
 });
+
+test("topology studio: toggle a cell, move the head, save", async ({ page }) => {
+  await login(page);
+  await gotoView(page, "playbooks");
+  const studioTab = page.getByText("Topology Studio", { exact: true }).first();
+  if (await studioTab.isVisible().catch(() => false)) await studioTab.click();
+  else {
+    const sub = page.locator('[data-subnav="topology"]');
+    if (await sub.isVisible().catch(() => false)) await sub.click();
+  }
+  await expect(page.locator("[data-topology-studio]")).toBeVisible();
+  await page.locator('[data-topology="preset-hierarchy"]').click();
+  const cell = page.locator('[data-cell="agent-architect|mem-project"]');
+  const mobileChip = page.locator('.tm-mchip[data-agent="agent-architect"][data-mem="mem-project"]');
+  const target = (await cell.isVisible().catch(() => false)) ? cell : mobileChip;
+  await expect(target).toBeVisible();
+  const before = await target.getAttribute("data-access");
+  await target.click();
+  await expect(target).not.toHaveAttribute("data-access", before || "");
+
+  // move the head to a lead (projects share one server, so pick a lead that is not the head yet)
+  const headIsBackend = (await page.locator('[data-agent="agent-be-lead"] .tm-head').count()) > 0;
+  const leadId = headIsBackend ? "agent-fe-lead" : "agent-be-lead";
+  const rowButton = page.locator('[data-row-agent="' + leadId + '"]');
+  const mobileName = page.locator('.tm-mcard[data-agent="' + leadId + '"] .tm-mname');
+  if (await rowButton.isVisible().catch(() => false)) await rowButton.click();
+  else await mobileName.click();
+  await page.locator('[data-action="make-head"]').click();
+  await expect(page.locator('[data-head-state="1"]')).toBeVisible();
+
+  await page.locator('[data-action="save-topology"]').click();
+  await expect(page.locator('[data-action="save-topology"]')).toBeDisabled();
+  const saved = await page.request.get("/api/topologies");
+  const body = await saved.json();
+  const hierarchy = body.topologies.find((t) => t.id === "preset-hierarchy");
+  expect(hierarchy.headNodeId).toBe(leadId);
+});

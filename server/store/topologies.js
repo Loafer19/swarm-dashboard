@@ -205,6 +205,7 @@ function cleanNode(raw, index) {
     x: num(raw.x, 40),
     y: num(raw.y, 40),
   };
+  if (raw.positioned === true) node.positioned = true;
   if (kind === "agent") {
     node.role = String(raw.role || "worker").trim().slice(0, 40) || "worker";
     const tier = norm(raw.modelTier);
@@ -262,6 +263,7 @@ function normalizeTopo(raw) {
     builtin: raw.builtin === true || id.startsWith("preset-"),
     nodes: graph.nodes,
     edges: graph.edges,
+    ...(raw.headNodeId && agentIds(graph.nodes).has(String(raw.headNodeId)) ? { headNodeId: String(raw.headNodeId) } : {}),
     createdAt: raw.createdAt || nowIso(),
     updatedAt: raw.updatedAt || raw.createdAt || nowIso(),
   };
@@ -273,6 +275,54 @@ export function resolveScopeId(memoryNode, missionCtx = {}) {
   if (memoryNode.scopeType === "mission") return "mission";
   if (memoryNode.scopeType === "project") return memoryNode.scopeId || missionCtx.projectScopeId || null;
   return memoryNode.scopeId || null;
+}
+
+// Head agent: the one node that receives the mission goal and delivers the result.
+// Stored explicitly as topology.headNodeId. Topologies saved before the field existed
+// keep the old supervisor guess (resolveAgentNode); when nothing matches (Mesh / Pair)
+// fall back to the agent that directs others but is not directed itself, then the first agent.
+export function guessHeadNode(topology) {
+  const nodes = (topology?.nodes || []).filter((n) => n.kind === "agent");
+  if (!nodes.length) return null;
+  const guessed = resolveAgentNode(topology, { kind: "supervisor", role: "supervisor", label: "Supervisor" });
+  if (guessed) return guessed;
+  const ids = new Set(nodes.map((n) => n.id));
+  const control = (topology.edges || []).filter((e) => e.kind === "control" && ids.has(e.from) && ids.has(e.to));
+  const directed = new Set(control.map((e) => e.to));
+  const directs = new Set(control.map((e) => e.from));
+  return nodes.find((n) => directs.has(n.id) && !directed.has(n.id))
+    || nodes.find((n) => !directed.has(n.id))
+    || nodes[0];
+}
+
+export function resolveHeadNode(topology) {
+  const nodes = (topology?.nodes || []).filter((n) => n.kind === "agent");
+  if (!nodes.length) return null;
+  if (topology.headNodeId) {
+    const hit = nodes.find((n) => n.id === topology.headNodeId);
+    if (hit) return hit;
+  }
+  return guessHeadNode(topology);
+}
+
+function agentIds(nodes) {
+  return new Set((nodes || []).filter((n) => n.kind === "agent").map((n) => n.id));
+}
+
+// Validate an explicit headNodeId from a client. Empty/null means "pick the default".
+function checkHead(value, nodes) {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" || !agentIds(nodes).has(value)) bad("headNodeId must be an agent node of this topology");
+  return value;
+}
+
+// Exactly one head whenever the topology has agents. A head that was deleted is replaced
+// by the default guess among the remaining agents.
+function settleHead(current, nodes, edges) {
+  const ids = agentIds(nodes);
+  if (!ids.size) return null;
+  if (current && ids.has(current)) return current;
+  return guessHeadNode({ nodes, edges })?.id || null;
 }
 
 export function resolveAgentNode(topology, actor = {}) {
@@ -409,6 +459,7 @@ export function createTopologies() {
     const name = String(payload.name || "").trim().slice(0, 80);
     if (!name) bad("name is required");
     const graph = cleanGraph(payload);
+    const head = checkHead(payload.headNodeId, graph.nodes) || settleHead(null, graph.nodes, graph.edges);
     const t = {
       id: payload.id ? String(payload.id).slice(0, 80) : uid("topo"),
       name,
@@ -416,6 +467,7 @@ export function createTopologies() {
       builtin: false,
       nodes: graph.nodes,
       edges: graph.edges,
+      ...(head ? { headNodeId: head } : {}),
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };
@@ -427,6 +479,15 @@ export function createTopologies() {
 
   function update(id, patch = {}) {
     const t = find(id);
+    // Validate the head before changing anything: a rejected update must not alter the topology.
+    if (patch.headNodeId !== undefined) {
+      const next = patch.nodes || patch.edges
+        ? cleanGraph({ nodes: patch.nodes || t.nodes, edges: patch.edges || t.edges }).nodes
+        : t.nodes;
+      const asked = patch.headNodeId;
+      const deletedCurrent = typeof asked === "string" && asked !== "" && asked === t.headNodeId && !agentIds(next).has(asked);
+      if (!deletedCurrent) checkHead(asked, next);
+    }
     if (patch.name != null) {
       const name = String(patch.name).trim().slice(0, 80);
       if (!name) bad("name is required");
@@ -440,6 +501,18 @@ export function createTopologies() {
       });
       t.nodes = graph.nodes;
       t.edges = graph.edges;
+    }
+    if (patch.headNodeId !== undefined || patch.nodes || t.headNodeId) {
+      let wanted = t.headNodeId || null;
+      if (patch.headNodeId !== undefined) {
+        const asked = patch.headNodeId == null || patch.headNodeId === "" ? null : patch.headNodeId;
+        // The stored head was deleted in this same save: pick a replacement instead of failing.
+        if (asked && !agentIds(t.nodes).has(asked) && asked === t.headNodeId) wanted = null;
+        else wanted = checkHead(patch.headNodeId, t.nodes);
+      }
+      const head = settleHead(wanted, t.nodes, t.edges);
+      if (head) t.headNodeId = head;
+      else delete t.headNodeId;
     }
     t.updatedAt = nowIso();
     save();
@@ -465,6 +538,7 @@ export function createTopologies() {
       builtin: false,
       nodes: copy(src.nodes),
       edges: copy(src.edges),
+      ...(resolveHeadNode(src) ? { headNodeId: resolveHeadNode(src).id } : {}),
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };

@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { readJson, writeJson } from "./data-dir.js";
 import { openDatabase, readMissionArchive, writeMissionArchive } from "./db.js";
 import { buildAgentEnv } from "./agent-env.js";
-import { describeNodeLinks, resolveAgentNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
+import { describeNodeLinks, resolveAgentNode, resolveHeadNode, hasPeerEdge, resolveModelConfig } from "./topologies.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf } from "./run-preview.js";
@@ -594,6 +594,33 @@ function cleanSummary(text) {
   return String(text ?? "").replace(/^(?:\s*\.\s+)+/, "").trim();
 }
 
+
+function lookupTopologyForHead(topologies, id) {
+  if (!id || !topologies) return null;
+  try { return topologies.get(id); } catch { return null; }
+}
+
+// Node the supervisor acts as: the node stored on the mission at creation, else the topology head
+// (explicit headNodeId, else the legacy guess, else the fallback). Null when there is no topology.
+function supervisorNodeFor(m, topologies) {
+  const topo = lookupTopologyForHead(topologies, m.topologyId);
+  if (!topo) return m.supervisorNodeId || null;
+  const agents = (topo.nodes || []).filter((n) => n.kind === "agent");
+  if (m.supervisorNodeId && agents.some((n) => n.id === m.supervisorNodeId)) return m.supervisorNodeId;
+  return resolveHeadNode(topo)?.id || null;
+}
+
+// Handbooks attach by exact role. The supervisor actor's role is "supervisor", which matches no
+// handbook, so it receives the handbook of the role of the node it acts as (the head).
+function handbookRoleForActor(m, actor, topo) {
+  const role = actor?.role || null;
+  const isSupervisor = actor?.kind === "supervisor" || role === "supervisor";
+  if (!isSupervisor || !topo) return role;
+  const nodeId = actor?.nodeId || supervisorNodeFor(m, null) || resolveHeadNode(topo)?.id || null;
+  const node = (topo.nodes || []).find((n) => n.kind === "agent" && n.id === nodeId);
+  return node?.role || role;
+}
+
 function decorateMission(m) {
   const elapsedSec = m.startedAt
     ? Math.max(0, Math.round(((m.finishedAt ? new Date(m.finishedAt).getTime() : Date.now()) - new Date(m.startedAt).getTime()) / 1000))
@@ -998,6 +1025,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function present(m, previews) {
     const view = decorateMission(m);
     const topo = lookupTopology(m.topologyId);
+    view.supervisorNodeId = supervisorNodeFor(m, topologies);
     view.topologyName = topo?.name || null;
     if (projectsRef) {
       const inferred = projectsRef.inferProjectIdsForMission(m);
@@ -1034,7 +1062,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   function supervisorActor(m) {
-    return { kind: "supervisor", role: "supervisor", label: m.supervisorAgentName || "Supervisor", nodeId: m.supervisorNodeId || null };
+    return { kind: "supervisor", role: "supervisor", label: m.supervisorAgentName || "Supervisor", nodeId: supervisorNodeFor(m, topologies) };
   }
 
   function formatMemoryBlock(m, mem) {
@@ -1049,7 +1077,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return tag + "\n" + title + "\n" + body;
   }
 
-  function resolveScopesForActor(m, actor, textHint = "") {
+  // Callers that identify the supervisor only by role (memory tools, writes, peer messages)
+  // still act as the node stored on the mission.
+  function withSupervisorNode(m, actor) {
+    if (!actor || !(actor.kind === "supervisor" || actor.role === "supervisor")) return actor;
+    const topo = lookupTopology(m.topologyId);
+    if (!topo) return actor;
+    if (actor.nodeId && (topo.nodes || []).some((n) => n.kind === "agent" && n.id === actor.nodeId)) return actor;
+    const nodeId = supervisorNodeFor(m, topologies);
+    return nodeId ? { ...actor, nodeId } : actor;
+  }
+
+  function resolveScopesForActor(m, inputActor, textHint = "") {
+    const actor = withSupervisorNode(m, inputActor);
     const topo = lookupTopology(m.topologyId);
     let described = null;
     if (topo) {
@@ -1061,7 +1101,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       describedMemories: described?.node ? described.memories : null,
       mission: m,
       projects: projectsRef,
-      role: actor?.role || null,
+      role: handbookRoleForActor(m, actor, topo),
       textHint,
     });
     return { topo, described, resolvedScopes };
@@ -1114,7 +1154,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return id === "mission" || id === "blackboard" || id === m.id;
   }
 
-  function accessOn(m, actor, scopeId) {
+  function accessOn(m, inputActor, scopeId) {
+    const actor = withSupervisorNode(m, inputActor);
     const topo = lookupTopology(m.topologyId);
     if (!topo) return isMissionScopeId(scopeId, m) ? "RW" : null;
     const described = describeNodeLinks(topo, resolveAgentNode(topo, actor), { projectScopeId: m.projectScopeId, missionId: m.id });
@@ -1754,7 +1795,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!raw) return { kind: "worker", role: "", label: "" };
     const w = (m.workers || []).find((x) => x.id === raw || normStr(x.title) === normStr(raw));
     if (w) return { kind: "worker", role: w.role, label: w.title, nodeId: w.topologyNodeId || null };
-    return { kind: raw === "supervisor" ? "supervisor" : "worker", role: raw, label: raw };
+    if (raw === "supervisor") return supervisorActor(m);
+    return { kind: "worker", role: raw, label: raw };
   }
 
   function sendPeerMessage(m, spec = {}, via = "supervisor") {
@@ -3619,6 +3661,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function presentSummary(m) {
     const view = decorateMission(m);
     const topo = lookupTopology(m.topologyId);
+    view.supervisorNodeId = supervisorNodeFor(m, topologies);
     view.topologyName = topo?.name || null;
     if (projectsRef) {
       const inferred = projectsRef.inferProjectIdsForMission(m);
@@ -3845,6 +3888,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       supervisorAgentName: supAgent?.name || "Supervisor",
       workerAgentIds: Array.isArray(payload.workerAgentIds) ? payload.workerAgentIds.filter(Boolean).map(String) : [],
       topologyId,
+      supervisorNodeId: (() => {
+        const topo = topologyId ? lookupTopology(topologyId) : null;
+        return topo ? resolveHeadNode(topo)?.id || null : null;
+      })(),
       projectScopeId,
       projectIds,
       budgetCapUsd: clamp(payload.budgetCapUsd, 0.1, 10000, 15),

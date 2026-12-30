@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Database, Plus, Rocket, Save, Trash2, UserRound } from "lucide-react";
+import { Copy, Crown, Plus, Rocket, Save, Trash2 } from "lucide-react";
 import { Button, ConfirmDeleteButton, Input, Select } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import MemoryManager from "./MemoryManager.jsx";
@@ -8,112 +8,22 @@ import {
   cloneTopology, createMemoryScope, createTopology, deleteMemoryScope, deleteTopology,
   listMemoryScopes, listTopologies, updateMemoryScope, updateTopology,
 } from "../api.js";
-
-// Keep in sync with NODE_BOX / TOPO_VIEW in server/store/topologies.js.
-const VIEW = { w: 900, h: 460 };
-const BOX = { agent: { w: 168, h: 64 }, memory: { w: 160, h: 72 } };
-const SCOPE_TYPES = ["global", "project", "mission", "domain", "private"];
-const SCOPE_LABEL = { global: "Global", project: "Project", mission: "Mission", domain: "Domain", private: "Private" };
+import {
+  AccessLegend, AccessMatrix, AddButton, HandbookPopover, LinkLegend, MobileAgents, RoleIcon, ScopeIcon,
+  TopologyChart, useSideLayout,
+} from "./TopologyMatrix.jsx";
+import {
+  accessOf, agentsOf, effectiveHeadId, guessHeadNode, memoryLink, SCOPE_LABEL, SCOPE_TYPES,
+} from "./topologyMatrixModel.js";
 
 const uid = (prefix) => prefix + "_" + Math.random().toString(36).slice(2, 8);
 const snapOf = (t) => JSON.stringify({
   name: t?.name || "",
   description: t?.description || "",
+  headNodeId: t?.headNodeId || null,
   nodes: t?.nodes || [],
   edges: t?.edges || [],
 });
-
-function rectOf(node) {
-  const box = node.kind === "memory" ? BOX.memory : BOX.agent;
-  return { x: node.x, y: node.y, w: box.w, h: box.h };
-}
-
-function borderPoint(from, to) {
-  const dx = (to.x + to.w / 2) - (from.x + from.w / 2);
-  const dy = (to.y + to.h / 2) - (from.y + from.h / 2);
-  const tx = dx === 0 ? Infinity : (from.w / 2) / Math.abs(dx);
-  const ty = dy === 0 ? Infinity : (from.h / 2) / Math.abs(dy);
-  const t = Math.min(tx, ty);
-  return { x: from.x + from.w / 2 + dx * t, y: from.y + from.h / 2 + dy * t };
-}
-
-function edgeGeometry(edge, nodes) {
-  const a = nodes.find((n) => n.id === edge.from);
-  const b = nodes.find((n) => n.id === edge.to);
-  if (!a || !b) return null;
-  const ra = rectOf(a);
-  const rb = rectOf(b);
-  const p1 = borderPoint(ra, rb);
-  const p2 = borderPoint(rb, ra);
-  return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 };
-}
-
-// Memory access pills are 32x18, centred on the point they are placed at.
-const PILL = { w: 32, h: 18 };
-const PILL_GAP = 4;
-// Candidate positions along an edge, as a fraction of its length. Midpoint first, then staggered.
-const PILL_STOPS = [0.5, 0.38, 0.62, 0.3, 0.7, 0.22, 0.78];
-
-function pointAlong(geo, t) {
-  return { x: geo.x1 + (geo.x2 - geo.x1) * t, y: geo.y1 + (geo.y2 - geo.y1) * t };
-}
-
-function pillsOverlap(a, b) {
-  return Math.abs(a.x - b.x) < PILL.w + PILL_GAP && Math.abs(a.y - b.y) < PILL.h + PILL_GAP;
-}
-
-function pillHitsNode(p, rects) {
-  return rects.some((r) =>
-    p.x + PILL.w / 2 + 2 > r.x && p.x - PILL.w / 2 - 2 < r.x + r.w &&
-    p.y + PILL.h / 2 + 2 > r.y && p.y - PILL.h / 2 - 2 < r.y + r.h);
-}
-
-// Place each memory pill on its own edge so that no two pills overlap (e.g. the two R pills
-// that cross near the centre of Mesh / Pair). Deterministic: edges are processed in order and
-// each takes the first candidate slot that is free; if every slot collides, the pill is nudged
-// perpendicular to its edge until it clears the others.
-function placeMemoryPills(edges, nodes) {
-  const rects = nodes.map(rectOf);
-  const placed = [];
-  const out = new Map();
-  for (const edge of edges) {
-    if (edge.kind !== "memory") continue;
-    const geo = edgeGeometry(edge, nodes);
-    if (!geo) continue;
-    const free = (p) => !placed.some((q) => pillsOverlap(p, q));
-    let chosen = null;
-    let fallback = null;
-    for (const t of PILL_STOPS) {
-      const p = pointAlong(geo, t);
-      if (!free(p)) continue;
-      if (!pillHitsNode(p, rects)) { chosen = p; break; }
-      if (!fallback) fallback = p;
-    }
-    if (!chosen) chosen = fallback;
-    if (!chosen) {
-      const dx = geo.x2 - geo.x1;
-      const dy = geo.y2 - geo.y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const mid = pointAlong(geo, 0.5);
-      chosen = mid;
-      for (let step = 1; step <= 8 && !free(chosen); step++) {
-        const dist = step * (PILL.h + PILL_GAP);
-        const a = { x: mid.x + nx * dist, y: mid.y + ny * dist };
-        const b = { x: mid.x - nx * dist, y: mid.y - ny * dist };
-        chosen = free(a) ? a : free(b) ? b : a;
-      }
-    }
-    placed.push(chosen);
-    out.set(edge.id, chosen);
-  }
-  return out;
-}
-
-function memoryLink(edges, agentId, memoryId) {
-  return edges.find((e) => e.kind === "memory" && ((e.from === agentId && e.to === memoryId) || (e.to === agentId && e.from === memoryId))) || null;
-}
 
 function MemoryScopesTab({ scopes, setScopes }) {
   const reload = async () => {
@@ -137,17 +47,23 @@ export default function TopologyStudio({ onLaunchMission }) {
   const [selected, setSelected] = useState(null);
   const [inspectorTab, setInspectorTab] = useState("node");
   const [busy, setBusy] = useState(false);
-  const svgRef = useRef(null);
-  const dragRef = useRef(null);
+  const [hover, setHover] = useState(null);
+  const [manual, setManual] = useState({});
+  const [handbookPop, setHandbookPop] = useState(null);
+  const stageRef = useRef(null);
   const draftRef = useRef(null);
   draftRef.current = draft;
-
-  const pillPositions = useMemo(() => placeMemoryPills(draft?.edges || [], draft?.nodes || []), [draft]);
 
   const dirty = Boolean(draft) && snapOf(draft) !== savedSnap;
 
   const adopt = useCallback((topo) => {
     const next = JSON.parse(JSON.stringify(topo));
+    const seeded = {};
+    for (const n of next.nodes || []) {
+      if (n.positioned && Number.isFinite(n.x) && Number.isFinite(n.y)) seeded[n.id] = { x: n.x, y: n.y };
+    }
+    setManual(seeded);
+    setHover(null);
     setDraft(next);
     setSavedSnap(snapOf(next));
     setSelected(null);
@@ -174,44 +90,6 @@ export default function TopologyStudio({ onLaunchMission }) {
     adopt(topo);
   };
 
-  const svgPoint = (event) => {
-    const svg = svgRef.current;
-    if (!svg) return { x: 0, y: 0 };
-    const pt = svg.createSVGPoint();
-    pt.x = event.clientX;
-    pt.y = event.clientY;
-    const ctm = svg.getScreenCTM();
-    if (!ctm) return { x: 0, y: 0 };
-    const p = pt.matrixTransform(ctm.inverse());
-    return { x: p.x, y: p.y };
-  };
-
-  const onNodePointerDown = (event, node) => {
-    if (event.button !== 0) return;
-    event.stopPropagation();
-    const p = svgPoint(event);
-    dragRef.current = { id: node.id, x: node.x, y: node.y, px: p.x, py: p.y };
-    setSelected({ type: "node", id: node.id });
-    const move = (ev) => {
-      const drag = dragRef.current;
-      if (!drag) return;
-      const point = svgPoint(ev);
-      const current = draftRef.current?.nodes?.find((n) => n.id === drag.id);
-      if (!current) return;
-      const box = current.kind === "memory" ? BOX.memory : BOX.agent;
-      const x = Math.max(0, Math.min(VIEW.w - box.w, drag.x + (point.x - drag.px)));
-      const y = Math.max(0, Math.min(VIEW.h - box.h, drag.y + (point.y - drag.py)));
-      setDraft((d) => d && ({ ...d, nodes: d.nodes.map((n) => (n.id === drag.id ? { ...n, x: Math.round(x), y: Math.round(y) } : n)) }));
-    };
-    const up = () => {
-      dragRef.current = null;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
   useEffect(() => {
     const onKey = (event) => {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
@@ -220,24 +98,38 @@ export default function TopologyStudio({ onLaunchMission }) {
       if (!selected || !draftRef.current) return;
       event.preventDefault();
       const id = selected.id;
-      if (selected.type === "node") {
-        setDraft((d) => ({
-          ...d,
-          nodes: d.nodes.filter((n) => n.id !== id),
-          edges: d.edges.filter((e) => e.from !== id && e.to !== id),
-        }));
-      } else {
-        setDraft((d) => ({ ...d, edges: d.edges.filter((e) => e.id !== id) }));
-      }
-      setSelected(null);
+      deleteSelection(selected);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selected]);
 
+  const deleteSelection = (sel) => {
+    if (!sel) return;
+    setDraft((d) => {
+      if (!d) return d;
+      if (sel.type !== "node") return { ...d, edges: d.edges.filter((e) => e.id !== sel.id) };
+      const nodes = d.nodes.filter((n) => n.id !== sel.id);
+      const edges = d.edges.filter((e) => e.from !== sel.id && e.to !== sel.id);
+      const next = { ...d, nodes, edges };
+      const head = effectiveHeadId(d);
+      if (head === sel.id || (d.headNodeId && !nodes.some((n) => n.id === d.headNodeId))) {
+        const replacement = guessHeadNode(next)?.id || null;
+        if (replacement) next.headNodeId = replacement;
+        else delete next.headNodeId;
+        const label = nodes.find((n) => n.id === replacement)?.label;
+        if (label) pushToast({ ok: true, text: "Head moved to " + label });
+      }
+      return next;
+    });
+    setSelected(null);
+  };
+
   const persistLocal = (topo) => {
     setTopologies((prev) => prev.map((t) => (t.id === topo.id ? topo : t)));
     adopt(topo);
+    // Saving the same topology should not undo positions the user just dragged.
+    if (draftRef.current?.id === topo.id) setManual(manual);
   };
 
   const save = async () => {
@@ -247,6 +139,7 @@ export default function TopologyStudio({ onLaunchMission }) {
       const res = await updateTopology(draft.id, {
         name: draft.name,
         description: draft.description,
+        headNodeId: effectiveHeadId(draft),
         nodes: draft.nodes,
         edges: draft.edges,
       });
@@ -265,7 +158,7 @@ export default function TopologyStudio({ onLaunchMission }) {
     try {
       let sourceId = draft.id;
       if (dirty) {
-        const saved = await updateTopology(draft.id, { name: draft.name, description: draft.description, nodes: draft.nodes, edges: draft.edges });
+        const saved = await updateTopology(draft.id, { name: draft.name, description: draft.description, headNodeId: effectiveHeadId(draft), nodes: draft.nodes, edges: draft.edges });
         persistLocal(saved.topology);
         sourceId = saved.topology.id;
       }
@@ -317,27 +210,16 @@ export default function TopologyStudio({ onLaunchMission }) {
   const addNode = (kind) => {
     const id = uid(kind === "memory" ? "mem" : "agent");
     const count = draft.nodes.length;
-    const box = kind === "memory" ? BOX.memory : BOX.agent;
     const node = kind === "memory"
       ? { id, kind, label: "Project Memory", scopeType: "project", x: 24 + (count % 4) * 28, y: 24 + (count % 3) * 24 }
       : { id, kind, label: "Agent", role: "coder", x: 48 + (count % 4) * 28, y: 80 + (count % 3) * 24 };
-    node.x = Math.min(node.x, VIEW.w - box.w);
-    node.y = Math.min(node.y, VIEW.h - box.h);
+    if (kind === "agent" && !agentsOf(draft).length) node.role = "architect";
     setDraft((d) => ({ ...d, nodes: [...d.nodes, node] }));
     setSelected({ type: "node", id });
     setInspectorTab("node");
   };
 
-  const cyclePill = (edge, event) => {
-    event.stopPropagation();
-    if (edge.access === "RW") {
-      setDraft((d) => ({ ...d, edges: d.edges.filter((e) => e.id !== edge.id) }));
-      setSelected((cur) => (cur?.id === edge.id ? null : cur));
-      return;
-    }
-    const access = edge.access === "R" ? "RW" : "R";
-    setDraft((d) => ({ ...d, edges: d.edges.map((e) => (e.id === edge.id ? { ...e, access } : e)) }));
-  };
+  const cycleCell = (agentId, memoryId, access) => setMemoryAccess(agentId, memoryId, access || "off");
 
   const patchNode = (id, patch) => {
     setDraft((d) => ({ ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) }));
@@ -369,6 +251,29 @@ export default function TopologyStudio({ onLaunchMission }) {
     });
   };
 
+  const panelOpen = Boolean(selected);
+  const side = useSideLayout(stageRef, [draft, selected, panelOpen]);
+  const headId = draft ? effectiveHeadId(draft) : null;
+
+  const selectFromView = (id, type = "node") => {
+    if (!id) { setSelected(null); return; }
+    setSelected({ type, id });
+    setInspectorTab("node");
+  };
+
+  const moveNode = (id, pos, done) => {
+    if (done || !pos) return;
+    setManual((m) => ({ ...m, [id]: pos }));
+    setDraft((d) => d && ({ ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, x: pos.x, y: pos.y, positioned: true } : n)) }));
+  };
+
+  const openHandbook = (books, el) => {
+    const r = el.getBoundingClientRect();
+    setHandbookPop({ books, x: r.left, y: r.bottom + 6 });
+  };
+
+  const setHead = (id) => setDraft((d) => d && ({ ...d, headNodeId: id }));
+
   const selectedNode = selected?.type === "node" ? draft?.nodes?.find((n) => n.id === selected.id) : null;
   const selectedEdge = selected?.type === "edge" ? draft?.edges?.find((e) => e.id === selected.id) : null;
   const scopeOptions = (type) => scopes.filter((s) => s.scopeType === type).map((s) => ({ value: s.id, label: s.name }));
@@ -392,117 +297,73 @@ export default function TopologyStudio({ onLaunchMission }) {
 
       <TopologyCards topologies={topologies} draft={draft} onSelect={requestSelect} />
 
-      <div className="topo-body">
-        <div className="topo-canvas-col">
-          <div className="topo-toolbar">
-            <Button variant="secondary" onClick={() => addNode("agent")} disabled={!draft} data-action="add-agent"><UserRound size={13} /> Add Agent</Button>
-            <Button variant="secondary" onClick={() => addNode("memory")} disabled={!draft} data-action="add-memory"><Database size={13} /> Add Memory</Button>
-            <Button variant="ghost" onClick={() => {
-              if (!selected) return;
-              const id = selected.id;
-              if (selected.type === "node") {
-                setDraft((d) => ({ ...d, nodes: d.nodes.filter((n) => n.id !== id), edges: d.edges.filter((e) => e.from !== id && e.to !== id) }));
-              } else setDraft((d) => ({ ...d, edges: d.edges.filter((e) => e.id !== id) }));
-              setSelected(null);
-            }} disabled={!selected} data-action="delete-selected"><Trash2 size={13} /> Delete selected</Button>
-            <div className="topo-legend" aria-label="Edge legend">
-              <span><i className="topo-swatch topo-swatch-control" /> Control</span>
-              <span><i className="topo-swatch topo-swatch-peer" /> Peer</span>
-              <span><i className="topo-swatch topo-swatch-memory" /> Memory R / RW</span>
-            </div>
+      <div
+        ref={stageRef}
+        className={"tm-stage" + (side ? " side" : "") + (panelOpen ? " panel" : "")}
+        data-layout={side ? "side" : "stack"}
+      >
+        <section className="tm-chart-pane">
+          <div className="tm-pane-bar">
+            <AddButton kind="agent" onClick={() => addNode("agent")} disabled={!draft} />
+            <span className="spacer" />
+            <LinkLegend />
           </div>
-          <svg
-            ref={svgRef}
-            className="topo-svg"
-            viewBox={"0 0 " + VIEW.w + " " + VIEW.h}
-            role="img"
-            aria-label="Topology canvas"
-            data-topology-canvas="1"
-            onPointerDown={() => setSelected(null)}
-          >
-            <defs>
-              <pattern id="topo-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-                <path d="M 24 0 L 0 0 0 24" className="topo-grid-line" />
-              </pattern>
-              <marker id="topo-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M 0 1.2 L 8.5 5 L 0 8.8 Z" className="topo-arrow-head" />
-              </marker>
-              <marker id="topo-peer" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M 0 1.2 L 8.5 5 L 0 8.8 Z" className="topo-peer-head" />
-              </marker>
-            </defs>
-            <rect width={VIEW.w} height={VIEW.h} className="topo-bg" />
-            <rect width={VIEW.w} height={VIEW.h} fill="url(#topo-grid)" />
-            {(draft?.edges || []).map((edge) => {
-              const geo = edgeGeometry(edge, draft.nodes);
-              if (!geo) return null;
-              const cls = "topo-edge topo-edge-" + edge.kind + (edge.kind === "memory" ? " topo-edge-" + (edge.access === "RW" ? "rw" : "r") : "") + (selected?.id === edge.id ? " topo-edge-on" : "");
-              const marker = edge.kind === "control" ? "url(#topo-arrow)" : edge.kind === "peer" ? "url(#topo-peer)" : undefined;
-              return (
-                <g key={edge.id} data-edge={edge.id}>
-                  <path d={"M " + geo.x1 + " " + geo.y1 + " L " + geo.x2 + " " + geo.y2} className={cls} markerEnd={marker} markerStart={edge.kind === "peer" ? marker : undefined} />
-                  <path d={"M " + geo.x1 + " " + geo.y1 + " L " + geo.x2 + " " + geo.y2} className="topo-edge-hit" onClick={(event) => { event.stopPropagation(); setSelected({ type: "edge", id: edge.id }); }} />
-                  {edge.kind === "memory" && (
-                    <g
-                      className={"topo-pill topo-pill-" + (edge.access === "RW" ? "rw" : "r")}
-                      transform={(() => { const at = pillPositions.get(edge.id) || { x: geo.mx, y: geo.my }; return "translate(" + (at.x - 16) + " " + (at.y - 9) + ")"; })()}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => cyclePill(edge, event)}
-                      data-access-pill={edge.id}
-                      data-access={edge.access || "R"}
-                    >
-                      <rect width="32" height="18" rx="9" />
-                      <text x="16" y="12.5" textAnchor="middle">{edge.access === "RW" ? "RW" : "R"}</text>
-                    </g>
-                  )}
-                </g>
-              );
-            })}
-            {(draft?.nodes || []).map((node) => {
-              const box = node.kind === "memory" ? BOX.memory : BOX.agent;
-              const on = selected?.id === node.id;
-              if (node.kind === "agent") {
-                return (
-                  <g
-                    key={node.id}
-                    className={"topo-node topo-agent" + (on ? " topo-node-on" : "")}
-                    transform={"translate(" + node.x + " " + node.y + ")"}
-                    onPointerDown={(event) => onNodePointerDown(event, node)}
-                    data-node={node.id}
-                    data-kind="agent"
-                  >
-                    <rect width={box.w} height={box.h} rx="8" />
-                    <text className="topo-kicker" x="12" y="18">{String(node.role || "agent").slice(0, 12).toUpperCase()}</text>
-                    <text className={"topo-tier topo-tier-" + (node.modelTier || "balanced")} x={box.w - 10} y="18" textAnchor="end">{String(node.modelTier || "balanced").toUpperCase()}</text>
-                    <text className="topo-label" x="12" y="40">{String(node.label || "").slice(0, 18)}</text>
-                    {node.model && <text className="topo-model" x="12" y="55">{String(node.model).slice(0, 22)}</text>}
-                  </g>
-                );
-              }
-              return (
-                <g
-                  key={node.id}
-                  className={"topo-node topo-memory topo-mem-" + (node.scopeType || "project") + (on ? " topo-node-on" : "")}
-                  transform={"translate(" + node.x + " " + node.y + ")"}
-                  onPointerDown={(event) => onNodePointerDown(event, node)}
-                  data-node={node.id}
-                  data-kind="memory"
-                >
-                  <rect x="0" y="12" width={box.w} height="48" rx="6" />
-                  <ellipse cx={box.w / 2} cy="14" rx={box.w / 2} ry="12" />
-                  <ellipse cx={box.w / 2} cy="58" rx={box.w / 2 - 1} ry="10" className="topo-cyl-foot" />
-                  <text className="topo-kicker" x="12" y="32">{SCOPE_LABEL[node.scopeType] || "Memory"}</text>
-                  <text className="topo-label" x="12" y="46">{String(node.label || "").slice(0, 20)}</text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
+          {draft && (
+            <TopologyChart
+              draft={draft}
+              selectedId={selected?.id || null}
+              hover={hover}
+              onHover={setHover}
+              onSelect={selectFromView}
+              onMove={moveNode}
+              onOpenHandbook={openHandbook}
+              scopes={scopes}
+              manual={manual}
+            />
+          )}
+        </section>
 
-        <aside className="topo-inspector" data-inspector="1">
+        <section className="tm-matrix-pane">
+          <div className="tm-pane-bar">
+            <span className="tm-mobile-add"><AddButton kind="agent" onClick={() => addNode("agent")} disabled={!draft} /></span>
+            <AddButton kind="memory" onClick={() => addNode("memory")} disabled={!draft} />
+            <button type="button" className={"tm-scopes-btn" + (selected?.type === "scopes" ? " on" : "")} onClick={() => { setSelected({ type: "scopes", id: "scopes" }); setInspectorTab("scopes"); }} aria-label="Memory scopes" title="Memory scopes" data-action="memory-scopes">
+              <ScopeIcon scopeType="domain" size={14} />
+            </button>
+            <span className="spacer" />
+            <AccessLegend />
+          </div>
+          {draft && (
+            <>
+              <div className="tm-matrix-scroll">
+                <AccessMatrix
+                  draft={draft}
+                  selectedId={selected?.type === "node" ? selected.id : null}
+                  hover={hover}
+                  onHover={setHover}
+                  onSelect={selectFromView}
+                  onCycle={cycleCell}
+                  onOpenHandbook={openHandbook}
+                  scopes={scopes}
+                />
+              </div>
+              <MobileAgents
+                draft={draft}
+                selectedId={selected?.type === "node" ? selected.id : null}
+                onSelect={selectFromView}
+                onCycle={cycleCell}
+                onOpenHandbook={openHandbook}
+                scopes={scopes}
+              />
+            </>
+          )}
+        </section>
+
+        {panelOpen && <aside className="topo-inspector tm-inspector" data-inspector="1">
           <div className="topo-inspector-tabs" role="tablist" aria-label="Inspector">
             <button type="button" role="tab" aria-selected={inspectorTab === "node"} className={inspectorTab === "node" ? "on" : ""} onClick={() => setInspectorTab("node")} data-inspector-tab="node">Node & Links</button>
             <button type="button" role="tab" aria-selected={inspectorTab === "scopes"} className={inspectorTab === "scopes" ? "on" : ""} onClick={() => setInspectorTab("scopes")} data-inspector-tab="scopes">Memory Scopes</button>
+            <button type="button" className="tm-del" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings" title="Close settings">×</button>
           </div>
           {inspectorTab === "scopes" ? (
             <MemoryScopesTab scopes={scopes} setScopes={setScopes} />
@@ -519,10 +380,11 @@ export default function TopologyStudio({ onLaunchMission }) {
                 <Input value={draft.description || ""} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} aria-label="Topology description" />
               </label>
               {!selectedNode && !selectedEdge && (
-                <p className="mono text-[11px] text-white/45">Select a node to edit its role and links, or click an R / RW pill to cycle access. Off removes the memory edge.</p>
+                <p className="mono text-[11px] text-white/45">Select a node to edit its role and links, or click a matrix cell or mobile chip to cycle access. Off removes the memory edge.</p>
               )}
               {selectedEdge && (
                 <div className="topo-link-card">
+                  <div className="tm-insp-actions"><span className="spacer" /><button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button></div>
                   <div className="mono text-[10px] tracking-[0.14em] text-white/45">EDGE · {selectedEdge.kind.toUpperCase()}</div>
                   <div className="text-[12px]">{selectedEdge.from} → {selectedEdge.to}</div>
                   {selectedEdge.kind === "memory" && (
@@ -537,6 +399,17 @@ export default function TopologyStudio({ onLaunchMission }) {
               )}
               {selectedNode && (
                 <div className="topo-link-card" data-selected-node={selectedNode.id}>
+                  <div className="tm-insp-actions">
+                    {selectedNode.kind === "agent" && (headId === selectedNode.id ? (
+                      <span className="tm-head-state" data-head-state="1"><Crown size={13} aria-hidden="true" /> Head</span>
+                    ) : (
+                      <button type="button" className="tm-make-head" onClick={() => setHead(selectedNode.id)} data-action="make-head" title="Receives the goal and delivers the result">
+                        <Crown size={13} aria-hidden="true" /> Make head
+                      </button>
+                    ))}
+                    <span className="spacer" />
+                    <button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button>
+                  </div>
                   <div className="mono text-[10px] tracking-[0.14em] text-white/45">{selectedNode.kind === "agent" ? "AGENT" : "MEMORY"}</div>
                   <label className="pb-field">
                     <span>Label</span>
@@ -635,8 +508,9 @@ export default function TopologyStudio({ onLaunchMission }) {
               )}
             </div>
           )}
-        </aside>
+        </aside>}
       </div>
+      <HandbookPopover pop={handbookPop} onClose={() => setHandbookPop(null)} />
     </div>
   );
 }
