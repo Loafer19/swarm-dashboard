@@ -197,6 +197,8 @@ export function parsePipelineCommand(arg, playbooksList = []) {
   return { error: "Usage: /pipeline <playbook> <task>" };
 }
 
+import { getCiGate, ciGateTelegramLine } from "../store/ci-gate.js";
+
 export function createProjectsPanel(deps) {
   const {
     getState = () => ({}),
@@ -540,6 +542,10 @@ export function createProjectsPanel(deps) {
     else if (m.topologyName) lines.push("Topology: " + esc(m.topologyName));
     lines.push(ICONS.spend + " <b>" + usd(m.costUsd) + "</b>" + (m.budgetCapUsd ? " / " + usd(m.budgetCapUsd) : "") + tokStr);
     if (pr) lines.push(ICONS.pr + " <a href=\"" + esc(pr) + "\">" + prLabel(pr) + "</a>");
+    if (waiting) {
+      const ciLine = ciGateTelegramLine(getCiGate()?.peek?.(m.id));
+      if (ciLine) lines.push(ciLine);
+    }
 
     for (const w of workers.slice(0, 5)) {
       lines.push(statusDot(w.status) + " " + esc(short(w.title, 34)) + " <i>(" + esc(w.status || "") + (w.elapsedSec ? " · " + fmtDurSec(w.elapsedSec) : "") + ")</i>");

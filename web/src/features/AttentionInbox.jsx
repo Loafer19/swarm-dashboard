@@ -3,10 +3,39 @@ import { BellRing, CheckCircle2 } from "lucide-react";
 import { ago, fmtCost } from "../App.jsx";
 import { Btn, StuckBadge, FailedBadge, useAction } from "../views/CardsView.jsx";
 import { DrawerShell } from "../ui/index.js";
+import { useCiGate, CiGateBadge, ciGateBlocks } from "../ui/CiGate.jsx";
 
 function approvalText(a) {
   const p = a.payload || {};
   return p.summary || p.title || p.reason || a.type || "approval";
+}
+
+
+function MissionEscalationItem({ escItem, busy, run }) {
+  const gate = useCiGate(escItem.missionId, true);
+  const [confirm, setConfirm] = useState(false);
+  const approve = () => {
+    if (gate?.warn && !confirm) { setConfirm(true); return; }
+    setConfirm(false);
+    run("approve", "/api/missions/" + encodeURIComponent(escItem.missionId) + "/approve", { note: "Approved from Attention Inbox" });
+  };
+  return (
+              <div className="bg-black/30 rounded-md px-2.5 py-2 border border-amber-400/20" data-inbox-mission={escItem.missionId}>
+                <div className="flex items-center gap-1.5 text-xs min-w-0">
+                  <span className="mono text-[10px] text-amber-300 uppercase shrink-0">SUPERVISOR</span>
+                  <span className="text-white/90 font-medium truncate">{escItem.title}</span>
+                </div>
+                <div className="text-[11px] text-white/70 mt-0.5">{escItem.question}</div>
+                <div className="mono text-[10px] text-white/40 mt-0.5">
+                  Cycle {escItem.cycle}/{escItem.maxCycles} · waiting since {ago(escItem.since)} · ${Number(escItem.costUsd || 0).toFixed(2)}{escItem.budgetCapUsd ? " / $" + Number(escItem.budgetCapUsd).toFixed(2) : ""}
+                </div>
+                <CiGateBadge gate={gate} compact />
+                <div className="flex gap-1.5 mt-2">
+                  <Btn tone="accent" disabled={!!busy || ciGateBlocks(gate)} onClick={approve}>{busy === "approve" ? "…" : confirm ? "Approve anyway" : "Approve"}</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/missions/" + encodeURIComponent(escItem.missionId) + "/reject", { reason: "Rejected from Attention Inbox" })}>{busy === "reject" ? "…" : "Reject"}</Btn>
+                </div>
+              </div>
+  );
 }
 
 export default function AttentionInbox({ attention, state, filter = "all", onFilterChange, onClose, setSelected, loadLogs, container }) {
@@ -75,20 +104,7 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
               </div>
             ))}
             {g.key === "missions" && g.items.map((escItem) => (
-              <div key={escItem.missionId} className="bg-black/30 rounded-md px-2.5 py-2 border border-amber-400/20">
-                <div className="flex items-center gap-1.5 text-xs min-w-0">
-                  <span className="mono text-[10px] text-amber-300 uppercase shrink-0">SUPERVISOR</span>
-                  <span className="text-white/90 font-medium truncate">{escItem.title}</span>
-                </div>
-                <div className="text-[11px] text-white/70 mt-0.5">{escItem.question}</div>
-                <div className="mono text-[10px] text-white/40 mt-0.5">
-                  Cycle {escItem.cycle}/{escItem.maxCycles} · waiting since {ago(escItem.since)} · ${Number(escItem.costUsd || 0).toFixed(2)}{escItem.budgetCapUsd ? " / $" + Number(escItem.budgetCapUsd).toFixed(2) : ""}
-                </div>
-                <div className="flex gap-1.5 mt-2">
-                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/missions/" + encodeURIComponent(escItem.missionId) + "/approve", { note: "Approved from Attention Inbox" })}>{busy === "approve" ? "…" : "Approve"}</Btn>
-                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/missions/" + encodeURIComponent(escItem.missionId) + "/reject", { reason: "Rejected from Attention Inbox" })}>{busy === "reject" ? "…" : "Reject"}</Btn>
-                </div>
-              </div>
+              <MissionEscalationItem key={escItem.missionId} escItem={escItem} busy={busy} run={run} />
             ))}
             {g.key === "gates" && g.items.map((gate) => {
               const runId = gate.runId || String(gate.id || "").split(":")[0];
