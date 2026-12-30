@@ -67,6 +67,23 @@ async function unit(dir) {
   const noCond = parseSelfCheck("SELF-CHECK\n" + expected.filter((e) => e.id !== dc.checkId).map((e) => "- " + e.id + ": pass — ok").join("\n"), condExpected);
   check("unreported conditional check does not fail the self-check", noCond.status === "pass");
 
+  // Custom ids that start with a default id keep their own identity.
+  const prefixIds = [{ id: "goal" }, { id: "ui" }, { id: "ui-contrast" }, { id: "ui-contrast-fails-on" }, { id: "goal-2" }];
+  const prefixReport = "SELF-CHECK\n- goal: pass — g\n- ui: fail — horizontal overflow\n- ui-contrast: pass — short custom\n- ui-contrast-fails-on: pass — custom\n- goal-2: pass — second\n- ui-unknown-check: fail — ignored";
+  const prefixParsed = parseSelfCheck(prefixReport, prefixIds);
+  const statusOf = Object.fromEntries(prefixParsed.items.map((i) => [i.id, i.status + ":" + i.evidence]));
+  check("longest check id wins over a shorter prefix", prefixParsed.reported === 5
+    && statusOf.ui === "fail:horizontal overflow" && statusOf["ui-contrast"] === "pass:short custom"
+    && statusOf["ui-contrast-fails-on"] === "pass:custom" && statusOf.goal === "pass:g" && statusOf["goal-2"] === "pass:second");
+  const prefixJson = parseSelfCheck('SELF-CHECK\n' + String.fromCharCode(96).repeat(3) + 'json\n' + JSON.stringify({ selfCheck: [
+    { id: "ui-contrast-fails-on", status: "pass", evidence: "json custom" },
+    { id: "ui", status: "fail", evidence: "json default" },
+  ] }) + "\n" + String.fromCharCode(96).repeat(3), prefixIds);
+  check("JSON reports keep prefixed custom ids", prefixJson.items.find((i) => i.id === "ui-contrast-fails-on")?.evidence === "json custom"
+    && prefixJson.items.find((i) => i.id === "ui")?.evidence === "json default");
+  const removedCustom = parseSelfCheck("SELF-CHECK\n- ui: pass — default\n- ui-deleted-check: fail — unrelated");
+  check("unknown hyphenated id does not overwrite a default", removedCustom.reported === 1 && removedCustom.items[0].status === "pass");
+
   // disable / edit defaults
   s.updateItem("handbook-coder", "mi_check_ui", { enabled: false });
   s.updateItem("handbook-coder", "mi_check_goal", { text: "Goal edited by owner" });
@@ -130,13 +147,58 @@ async function afterRestart(dir) {
   sug.recordReview(review(7, rej2));
   check("rejected suggestion is not proposed again", sug.list().length === 0);
   check("extractFindings reads bullets", extractFindings(rej).length === 1);
+
+  // Delete every handbook check, including all default checks, through the real store.
+  const { workerSelfCheckBlock, reviewerSelfCheckBlock, parseSelfCheck, mergeFollowUpSelfCheck, needsNudge } = await import("../../server/store/self-check.js");
+  const { expectedChecks, isDefaultResolution } = await import("../../server/store/memory-checks.js");
+  for (const sc of s.list().filter((x) => x.scopeType === "handbook")) {
+    for (const it of sc.items.filter((x) => x.type === "check")) s.removeItem(sc.id, it.id);
+  }
+  const hidden = s.list();
+  check("deleted defaults stay hidden on the Memory page", !hidden.some((sc) => sc.scopeType === "handbook" && sc.items.some((it) => it.type === "check")));
+  const remaining = resolveChecks({ scopes: hidden, projectScopeIds: ["project-swarm-dashboard"], files: [] });
+  check("deleting all handbook checks does not restore defaults", remaining.applied.length > 0
+    && remaining.applied.every((c) => c.scopeType !== "handbook") && !isDefaultResolution(remaining));
+  for (const sc of s.list()) for (const it of sc.items.filter((x) => x.type === "check")) s.removeItem(sc.id, it.id);
+  const empty = resolveChecks({ scopes: s.list(), files: [] });
+  check("deleting every check leaves an empty checklist", empty.applied.length === 0 && empty.total === 0);
+  check("empty checklist prompts do not restore default checks", workerSelfCheckBlock(empty).includes("no checks")
+    && reviewerSelfCheckBlock([], empty).includes("no checks") && !workerSelfCheckBlock(empty).includes("- goal:"));
+  const emptyParsed = parseSelfCheck("Done.", expectedChecks(empty));
+  check("empty checklist needs no follow-up", emptyParsed.status === "pass" && !needsNudge(emptyParsed)
+    && mergeFollowUpSelfCheck({ status: "fail", items: [] }, "", []).status === "pass");
+  check("memory never loaded through the store still uses built-in defaults", resolveChecks({ scopes: [] }).applied.length === 7);
+
 }
 
 const mode = process.argv[2];
-const dir = process.env.SWARM_DATA_DIR;
-if (mode === "restart") await afterRestart(dir);
-else {
-  await unit(dir);
-  execFileSync(process.execPath, [fileURLToPath(import.meta.url), "restart"], { stdio: "inherit", env: process.env });
-  console.log("memory-checks smoke: " + checks + " checks passed (plus restart checks)");
+if (mode === "restart") {
+  await afterRestart(process.env.SWARM_DATA_DIR);
+} else if (mode === "deleted") {
+  const { openDatabase } = await import("../../server/store/db.js");
+  openDatabase();
+  const { createMemoryScopes } = await import("../../server/store/memory-scopes.js");
+  const { resolveChecks } = await import("../../server/store/memory-checks.js");
+  const s = createMemoryScopes();
+  check("deleted checks stay deleted after another restart", resolveChecks({ scopes: s.list() }).total === 0);
+} else {
+  // Always isolated: never write into a caller-provided data directory or ./undefined.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-memory-checks-"));
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  process.on("exit", cleanup);
+  process.env.SWARM_DATA_DIR = dir;
+  try {
+    await unit(dir);
+    for (const next of ["restart", "deleted"]) {
+      execFileSync(process.execPath, [fileURLToPath(import.meta.url), next], { stdio: "inherit", env: { ...process.env, SWARM_DATA_DIR: dir } });
+    }
+    const playbookDir = path.join(dir, "playbooks");
+    fs.mkdirSync(playbookDir);
+    execFileSync(process.execPath, [path.join(root, "scripts/smoke/memory-checks-playbooks.mjs"), playbookDir], {
+      stdio: "inherit", env: { ...process.env, SWARM_DATA_DIR: playbookDir },
+    });
+    console.log("memory-checks smoke: " + checks + " checks passed (plus restart and playbook checks)");
+  } finally {
+    cleanup();
+  }
 }

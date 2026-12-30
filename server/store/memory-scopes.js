@@ -342,6 +342,8 @@ function globToRegex(glob) {
 
   function decorateScope(s) {
   const out = copy(s);
+  // Resolution must know checks were configured even after every check was deleted.
+  if (s.scopeType === "handbook" && (s.items || []).some((it) => it.type === "check")) out.checksInitialized = true;
   out.items = (out.items || []).filter((it) => !(it.type === "check" && it.removed));
   const activeCount = (out.items || []).filter((it) => (it.status || "active") === "active").length;
   out.activeCount = activeCount;

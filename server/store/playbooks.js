@@ -1118,13 +1118,26 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     if (!memoryScopesRef) return null;
     let scopeId = null;
     try { scopeId = run.projectId ? projectsRef?.get(run.projectId)?.memoryScopeId || null : null; } catch {}
-    const deps = s && pbStepKind(s) === "reviewer" ? depsOf(run, s) : [];
-    const files = [];
-    for (const d of deps) for (const f of d?.diffSummary?.changedFiles || []) if (!files.includes(f)) files.push(f);
+    const kind = s ? pbStepKind(s) : null;
+    const deps = kind === "reviewer" ? depsOf(run, s) : [];
+    // Include indirect dependencies: a reviewer may sit behind an audit step or a gate.
+    let sources = [];
+    if (kind === "reviewer") {
+      const seen = new Set([s]);
+      const queue = [...deps];
+      while (queue.length) {
+        const d = queue.shift();
+        if (!d || seen.has(d)) continue;
+        seen.add(d);
+        sources.push(d);
+        queue.push(...depsOf(run, d));
+      }
+    } else if (afterWork && kind === "coder") sources = [s];
+    const files = [...new Set(sources.flatMap((d) => d?.diffSummary?.changedFiles || []).filter(Boolean))];
     const res = resolveChecks({
       scopes: memoryScopesRef.list(),
       projectScopeIds: scopeId ? [scopeId] : [],
-      files: afterWork && files.length ? files : null,
+      files: files.length ? files : null,
       hints: extractFileHints((run.task || "") + " " + (s?.prompt || "") + " " + deps.map((d) => d?.prompt || "").join(" ")),
     });
     return isDefaultResolution(res) ? null : res;
@@ -1175,6 +1188,33 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     s.status = "running";
     s.finishedAt = null;
     return true;
+  }
+
+  async function pbStoreDiff(run, s, pr = null) {
+    let summary = pr?.diffSummary || null;
+    const id = pr?.id || s.runId;
+    if (run.mode === "local" && id) {
+      try {
+        const adapter = getActiveAdapter();
+        if (typeof adapter.getRunDiff === "function") {
+          const diff = await adapter.getRunDiff(id);
+          if (diff?.diffSummary) summary = diff.diffSummary;
+          if (diff?.branch) s.branch = diff.branch;
+          if (diff?.worktreePath) s.worktreePath = diff.worktreePath;
+        }
+      } catch {}
+    }
+    if (!summary || !Array.isArray(summary.changedFiles)) return;
+    // A follow-up run may report only its own changes; keep the files the step already changed.
+    const changedFiles = [...new Set([...(s.diffSummary?.changedFiles || []), ...summary.changedFiles].filter((f) => typeof f === "string" && f))];
+    s.diffSummary = {
+      branch: summary.branch || s.branch || null,
+      worktreePath: summary.worktreePath || s.worktreePath || null,
+      changedFiles,
+      diffStat: String(summary.diffStat || "").slice(0, 500),
+      insertions: Number(summary.insertions || 0),
+      deletions: Number(summary.deletions || 0),
+    };
   }
 
   // Returns true when the step was held for its single follow-up.
@@ -1450,6 +1490,10 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     if (pr.worktreePath) s.worktreePath = pr.worktreePath;
     if (pr.status === "succeeded" || pr.status === "completed") {
       s.output = output;
+      if (pbStepKind(s) === "coder") {
+        await pbStoreDiff(run, s, pr);
+        if (!ACTIVE_RUN.has(run.status) || run.finishedAt) return;
+      }
       if (await pbApplySelfCheck(run, s)) return;
       s.status = "succeeded";
       onNodeSucceeded(run, s);
@@ -1511,6 +1555,10 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
         if (issue && ["done", "in_review"].includes(issue.status) && age > 15000) {
           s.finishedAt = nowIso();
           s.output = await liveOutput(s);
+          if (pbStepKind(s) === "coder") {
+            await pbStoreDiff(run, s);
+            if (!ACTIVE_RUN.has(run.status) || run.finishedAt) return;
+          }
           if (await pbApplySelfCheck(run, s)) continue;
           s.status = "succeeded";
           onNodeSucceeded(run, s);
