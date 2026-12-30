@@ -187,6 +187,9 @@ export function renderComment(rec, mission, state, ctx = {}) {
     body = "⏹ Рев'ю зупинено. Остаточного вердикту немає.";
   } else if (state === "budget_stopped") {
     body = "⛔ Рев'ю зупинено через вичерпання бюджету або ліміту токенів. Остаточного вердикту немає.";
+  } else if (state === "failed" && mission?.review && mission.review.verdict === null) {
+    body = "### ⚠️ Рев'ю без вердикту (Inconclusive)\n\nРецензент не надав однозначного вердикту Approve або Request changes. Остаточного вердикту немає.";
+    if (mission.error) body += "\n\n**Причина:** " + clip(red(mission.error), 600);
   } else if (state === "done") {
     const worker = [...(mission?.workers || [])].reverse().find((w) => w.role === "reviewer" && ["succeeded", "completed", "done"].includes(w.status) && w.output);
     const summary = String(mission?.summary || "");
@@ -194,11 +197,15 @@ export function renderComment(rec, mission, state, ctx = {}) {
     const main = auto ? "" : red(summary);
     const result = auto ? "" : red(mission?.result || "");
     const work = red(worker?.output || "");
-    const verdict = [main, result, work].map(findVerdict).find(Boolean) || null;
+    let verdict = [main, result, work].map(findVerdict).find(Boolean) || null;
     let blockers = [];
     for (const src of [work, result, main]) {
       blockers = extractBlockers(src);
       if (blockers.length) break;
+    }
+    if (mission?.review?.verdict) {
+      verdict = mission.review.verdict;
+      blockers = (mission.review.blockers || []).map((b) => red(b));
     }
     const label = verdict === "Approve" ? "✅ Схвалено (Approve)"
       : verdict === "Request changes" ? "🔁 Потрібні зміни (Request changes)"
