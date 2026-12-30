@@ -17,6 +17,7 @@ import {
 } from "./self-check.js";
 import { resolveChecks, isDefaultResolution, expectedChecks } from "./memory-checks.js";
 import { extractFileHints } from "./memory-context.js";
+import { MEMORY_LESSON_GUIDANCE, memoryProblem, memoryKey, findDuplicateMemory, isReadOnlyReviewMission, MAX_LESSON_CHARS, uniqueMemoryKey, hasExplicitMemoryKey } from "./memory-quality.js";
 import { reviewerVerdict } from "./quality-metrics.js";
 import { extractReview, compactReview, isReportOnlyAudit, auditReportOf } from "./review-report.js";
 import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
@@ -353,10 +354,61 @@ function releaseLocksAtomic(m, { files = [], owner = null, workerId = null } = {
   return { ok: true, released, locks: bb.fileLocks };
 }
 
+// Durable lessons are created lazily and kept separate from mission coordination notes.
+function mergeLessons(m, value, via) {
+  const bb = ensureBlackboard(m);
+  let added = 0;
+  for (const raw of bbRawList(value)) {
+    if (raw == null) continue;
+    const obj = typeof raw === "object" && !Array.isArray(raw) ? raw : { text: typeof raw === "string" ? raw : "" };
+    const text = typeof obj.text === "string" ? obj.text.trim() : "";
+    if (!text) continue;
+    const problem = memoryProblem(text, { key: obj.key || "" });
+    if (problem) {
+      // Keep any earlier valid lesson with the same key and tell the supervisor why this one was ignored.
+      m.lessonFeedback = [...(Array.isArray(m.lessonFeedback) ? m.lessonFeedback : []),
+        { key: String(obj.key || "").slice(0, 40), problem }].slice(-5);
+      continue;
+    }
+    let key = memoryKey(text, obj.key);
+    const keyProvided = obj.keyProvided === undefined
+      ? hasExplicitMemoryKey(obj.key, text)
+      : obj.keyProvided === true;
+    const type = ["rule", "contract", "decision", "fact", "gotcha"].includes(obj.type) ? obj.type : "fact";
+    const lesson = {
+      id: uid("bb"), key, keyProvided, type, text,
+      ...(obj.correction === true ? { correction: true } : {}),
+      why: typeof obj.why === "string" ? obj.why.trim().slice(0, 300) : "",
+      author: via, updatedAt: nowIso(),
+    };
+    const list = Array.isArray(bb.lessons) ? bb.lessons : (bb.lessons = []);
+    if (!keyProvided && list.some((x) => x && x.key === key && x.text !== text)) {
+      if (list.some((x) => x && x.text === text)) continue;
+      key = uniqueMemoryKey(key, text, list.map((x) => x.key));
+      lesson.key = key;
+    }
+    const idx = list.findIndex((x) => x && x.key === key);
+    if (idx >= 0) {
+      lesson.id = list[idx].id || lesson.id;
+      list[idx] = lesson;
+    } else {
+      if (list.some((x) => x && x.text === text)) continue;
+      list.push(lesson);
+    }
+    added++;
+  }
+  if (added) {
+    bb.lessons = bb.lessons.slice(-10);
+    bb.updatedAt = nowIso();
+    bb.updatedBy = via;
+  }
+  return added;
+}
+
 // Merge + upsert-by-key (for typed mission notes) + atomic file locks for lockedFiles.
 function mergeBlackboard(m, patch = {}, via = "supervisor") {
   const bb = ensureBlackboard(m);
-  let added = 0;
+  let added = patch?.lessons ? mergeLessons(m, patch.lessons, via) : 0;
   const src = { ...patch };
   if (src.locked_files && !src.lockedFiles) src.lockedFiles = src.locked_files;
   if (src.note) src.findings = [...bbRawList(src.findings), ...bbRawList(src.note)];
@@ -1313,8 +1365,17 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return { denied: true };
     }
     if (isMissionScopeId(scopeId, m)) {
-      const section = BLACKBOARD_KEYS.includes(act.key) ? act.key : BLACKBOARD_KEYS.includes(act.category) ? act.category : "findings";
-      mergeBlackboard(m, { [section]: [text] }, "write_memory");
+      if (act.category === "lessons") {
+        const problem = memoryProblem(text, { key: act.key || "" });
+        if (problem) {
+          recordDecision(m, { action: "write_memory_denied", summary: "Memory lesson not saved — " + problem, reason: "Write a self-contained durable lesson for future missions, or save nothing." });
+          return { denied: true };
+        }
+        mergeLessons(m, [{ key: act.key, type: act.entryType || act.noteType, text, why: act.why, correction: act.correction === true }], "write_memory");
+      } else {
+        const section = BLACKBOARD_KEYS.includes(act.key) ? act.key : BLACKBOARD_KEYS.includes(act.category) ? act.category : "findings";
+        mergeBlackboard(m, { [section]: [text] }, "write_memory");
+      }
     } else if (!memoryScopes) {
       recordDecision(m, {
         action: "write_memory_denied",
@@ -1324,7 +1385,39 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return { denied: true };
     } else {
       try {
-        memoryScopes.appendItem(scopeId, { key: act.key || "note", type: act.entryType || act.noteType || null, text, author: { kind: "agent", name: who }, source: { missionId: m.id, prUrl: missionPrUrl(m) }, projectId: (m.projectIds && m.projectIds[0]) || null });
+        let problem = memoryProblem(text, { key: act.key || "" });
+        if (!problem && isReadOnlyReviewMission(m) && act.durable !== true) problem = "read-only review: reusable lessons need durable: true";
+        const key = memoryKey(text, act.key);
+        const explicitKey = hasExplicitMemoryKey(act.key, text);
+        const correction = explicitKey && act.correction === true;
+        let existingEntry = null;
+        if (!problem) {
+          const scope = memoryScopes.get(scopeId);
+          const dup = findDuplicateMemory({ scope, text, key, correction });
+          if (dup) problem = "duplicate of " + dup.kind + " memory";
+          if (explicitKey) {
+            existingEntry = (scope.items || []).find((it) =>
+              ["active", "stale"].includes(it.status || "active") && it.type !== "check"
+              && String(it.key || "").toLowerCase() === key.toLowerCase()) || null;
+          }
+          if (!problem && existingEntry && !correction) {
+            problem = "key " + key + " already exists; set correction: true to propose a change for owner approval, or use a different key";
+          }
+        }
+        if (problem) throw new Error(problem);
+        if (existingEntry) {
+          if (!memoryRetro?.proposeChange) throw new Error("changing existing memory requires the owner approval queue");
+          memoryRetro.proposeChange(m, {
+            scopeId, key, text, entryType: act.entryType || act.noteType || null, why: act.why || "",
+          });
+          recordDecision(m, {
+            action: "write_memory",
+            summary: "Proposed change to " + scopeId + " (" + key + "); awaiting owner approval",
+            reason: text.slice(0, 180),
+          });
+          return { denied: false, pending: true };
+        }
+        memoryScopes.appendItem(scopeId, { key, explicitKey, type: act.entryType || act.noteType || null, text, author: { kind: "agent", name: who }, source: { missionId: m.id, prUrl: missionPrUrl(m) }, projectId: (m.projectIds && m.projectIds[0]) || null });
       } catch (e) {
         recordDecision(m, {
           action: "write_memory_denied",
@@ -1996,7 +2089,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (child.summary) decisions.push(tag + child.summary);
     for (const d of (bb.decisions || []).slice(-5)) decisions.push(tag + bbItemText(d));
     const findings = (bb.findings || []).slice(-5).map((f) => tag + bbItemText(f));
-    mergeBlackboard(parent, { decisions, findings }, "sub_mission");
+    mergeBlackboard(parent, { decisions, findings, ...(Array.isArray(bb.lessons) ? { lessons: bb.lessons } : {}) }, "sub_mission");
     recordDecision(parent, {
       action: "sub_mission_rollup",
       summary: "Sub-mission [" + (child.domain || child.title) + "] completed and rolled up into Blackboard",
@@ -2698,7 +2791,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         recordDecision(m, {
           action: "update_blackboard",
           summary: "Blackboard updated (" + added + " new item" + (added === 1 ? "" : "s") + ")",
-          reason: act.reason || BLACKBOARD_KEYS.filter((k) => bbList(act[k] ?? (k === "lockedFiles" ? act.locked_files : null)).length).join(", ") || "Shared mission memory",
+          reason: act.reason || [...BLACKBOARD_KEYS, "lessons"].filter((k) => bbList(act[k] ?? (k === "lockedFiles" ? act.locked_files : null)).length).join(", ") || "Shared mission memory",
         });
       } else if (type === "escalate_to_human") {
         escalateToHuman(m, act.question, act.reason);
@@ -2706,6 +2799,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       } else if (type === "complete" && rejectedNodeTurns.has(m)) {
         recordDecision(m, { action: "observe", summary: "Completion skipped: a worker was rejected because its topology node is ambiguous" });
       } else if (type === "complete") {
+        if (act.lessons) mergeLessons(m, act.lessons, "supervisor");
         if (m.requireIntegrationGate !== false) {
           const ctx = collectGateContext(m);
           if (ctx.branches.length > 0) {
@@ -2874,7 +2968,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       '- Delegate a domain branch to a sub-supervisor with { "type": "spawn_sub_mission", "domain": "backend|frontend|...", "title": "...", "goal": "..." }.',
       ...(m._gateFeedback ? ['- INTEGRATION GATE BLOCKED PREVIOUS COMPLETE: resolve these merge conflicts before completing: ' + JSON.stringify(m._gateFeedback.conflicts || [])] : []),
       ...((m.fileLockConflicts || []).length ? ['- FILE LOCK CONFLICTS DETECTED: resolve or coordinate these locked-file edits before completing: ' + JSON.stringify(m.fileLockConflicts.slice(-5))] : []),
-      ...(injected ? ['- Write scoped memory with { "type": "write_memory", "scopeId": "<scopeId>", "key": "optional", "text": "..." }. Only scopes marked [READ/WRITE] accept writes. [READ-ONLY] or unconnected writes are rejected.'] : []),
+      ...MEMORY_LESSON_GUIDANCE.map((line) => "- " + line),
+      ...(Array.isArray(m.lessonFeedback) && m.lessonFeedback.length
+        ? ["- Ignored lessons (earlier valid lessons with the same keys are unchanged): " + m.lessonFeedback.map((f) => (f.key || "(unnamed)") + " — " + f.problem).join("; ")]
+        : []),
+      ...(Array.isArray(m.blackboard?.lessons) && m.blackboard.lessons.length
+        ? ["- Lessons already recorded for future memory (reuse a key to correct one): " + m.blackboard.lessons.map((l) => l.key).join(", ")]
+        : []),
+      ...(injected ? ['- Write scoped memory with { "type": "write_memory", "scopeId": "<scopeId>", "key": "optional", "text": "..." }. Use the same durable-lesson rules as FUTURE MEMORY. Only scopes marked [READ/WRITE] accept writes. [READ-ONLY] or unconnected writes are rejected.'] : []),
       policyOf(m) === "co_pilot"
         ? "- Autonomy: co_pilot. Propose completion with complete; the owner approves before finalizing. Escalate when unsure."
         : policyOf(m) === "full_auto"
@@ -4330,7 +4431,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const m = load().find((x) => x.id === id);
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
     const added = mergeBlackboard(m, patch || {}, via);
-    if (!added && !BLACKBOARD_KEYS.some((k) => bbList(patch?.[k]).length) && !bbList(patch?.note).length && !bbList(patch?.notes).length) {
+    if (!added && !bbList(patch?.lessons).length && !BLACKBOARD_KEYS.some((k) => bbList(patch?.[k]).length) && !bbList(patch?.note).length && !bbList(patch?.notes).length) {
       const e = new Error("blackboard update requires decisions, contracts, lockedFiles, findings or note");
       e.status = 400;
       throw e;
@@ -4352,6 +4453,17 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const m = load().find((x) => x.id === missionId);
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
     const bb = ensureBlackboard(m);
+    if (category === "lessons" || String(entryId ?? "").startsWith("lessons:")) {
+      const lessons = Array.isArray(bb.lessons) ? bb.lessons : [];
+      const explicitLesson = String(text || "").trim();
+      const rawId = String(entryId ?? "").replace(/^lessons:/, "");
+      const found = explicitLesson
+        ? lessons.find((l) => l.text === explicitLesson)
+        : (entryId != null && rawId !== "" && /^\d+$/.test(rawId) ? lessons[Number(rawId)] : null);
+      if (found) return { category: "lessons", text: found.text };
+      if (explicitLesson) return { category: "lessons", text: explicitLesson };
+      const e = new Error("blackboard entry not found"); e.status = 404; throw e;
+    }
     const cats = category && BLACKBOARD_KEYS.includes(category) ? [category] : [...BLACKBOARD_KEYS];
     const explicit = String(text || "").trim();
     if (explicit) {

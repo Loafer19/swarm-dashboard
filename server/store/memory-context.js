@@ -176,7 +176,7 @@ export function buildSupervisorMemoryContext({ memoryScopes, resolvedScopes, mis
   const rwScopes = resolvedScopes.filter((r) => r.access === "RW").map((r) => r.scope.id);
   if (rwScopes.length) {
     sections.push({
-      lines: ["Writable scopes (via write_memory): " + rwScopes.join(", ")],
+      lines: ["Writable scopes (via write_memory): " + rwScopes.join(", ") + ". Save only new, verified, self-contained knowledge that will help different future missions; keep progress and mission-specific instructions on the mission blackboard."],
       priority: 85,
       keep: "head",
       minLines: 1,
