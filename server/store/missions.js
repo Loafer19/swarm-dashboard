@@ -2371,14 +2371,24 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (workers.some(isActiveWorker)) return false;
     const reviewers = workers.filter((w) => w.role === "reviewer");
     const w = reviewers[reviewers.length - 1] || null;
-    const review = w && DONE_WORKER.has(w.status) ? extractReview(w.output) : null;
+    const review = w && (DONE_WORKER.has(w.status) || FAIL_WORKER.has(w.status)) ? extractReview(w.output) : null;
+    const attempts = reviewers.reduce((n, x) => n + Math.max(1, Number(x.iteration) || 1), 0);
+    if (!review && w && FAIL_WORKER.has(w.status) && attempts < 2) {
+      // Give an interrupted or failed reviewer one retry, including when the supervisor escalates.
+      if (!force) return false;
+      if (m.status === "waiting_human") {
+        m.status = "running";
+        if (m.escalation) m.escalation.resolvedAt = nowIso();
+      }
+      retryWorker(m, w.id, w.prompt || "Review the pull request again and end with Approve or Request changes.", "Retry interrupted reviewer once");
+      save();
+      broadcast(m);
+      ensureTimer();
+      return true;
+    }
     if (!review && !force) {
       if (!w) return false;
-      if (FAIL_WORKER.has(w.status)) {
-        // Give an interrupted or failed reviewer one retry, e.g. after a server restart.
-        const attempts = reviewers.reduce((n, x) => n + Math.max(1, Number(x.iteration) || 1), 0);
-        if (attempts < 2) return false;
-      } else if (!DONE_WORKER.has(w.status)) return false;
+      if (!DONE_WORKER.has(w.status) && !FAIL_WORKER.has(w.status)) return false;
     }
 
     const trustedGoal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0];
@@ -2642,6 +2652,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         : policyOf(m) === "full_auto"
           ? "- Autonomy: full_auto. Emit complete once the goal is verified; do not wait for human approval unless budget or cycles run out."
           : "- Autonomy: guardrailed. Work autonomously within budget and worker limits; emit escalate_to_human on blockers or errors, and complete once verified.",
+      isAutoReview(m) ? "- Automatic PR review: if the reviewer failed or was interrupted before a verdict, emit retry_worker once. Do not escalate_to_human or complete without a reviewer verdict." : "",
       m._jsonReminder ? "- IMPORTANT: your previous reply was not valid JSON. Reply with ONLY the JSON object, no prose." : "",
     ];
 
@@ -3527,14 +3538,20 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const decision = parseJsonDecision(text);
     const actions = Array.isArray(decision?.actions) ? decision.actions : [];
     if (isAutoReview(m) && actions.some((a) => String(a?.type || "").toLowerCase() === "complete")) {
-      // Only the reviewer can provide the verdict; never publish a supervisor substitute.
-      if ((m.workers || []).some(isActiveWorker)) {
-        recordDecision(m, { action: "observe", summary: "Reviewer is still running; waiting for its report" });
+      const rest = actions.filter((a) => String(a?.type || "").toLowerCase() !== "complete");
+      if (rest.length) {
+        // Drop only the premature complete; still run spawn or retry from the same decision.
+        decision.actions = rest;
       } else {
-        settleReview(m, true, "Supervisor tried to complete the review without a reviewer verdict.");
+        // Only the reviewer can provide the verdict; never publish a supervisor substitute.
+        if ((m.workers || []).some(isActiveWorker)) {
+          recordDecision(m, { action: "observe", summary: "Reviewer is still running; waiting for its report" });
+        } else {
+          settleReview(m, true, "Supervisor tried to complete the review without a reviewer verdict.");
+        }
+        recordCycleMetric(m, { cycle: m.cycle || 1, actionCount: actions.length, summary: decision.summary || "" });
+        return;
       }
-      recordCycleMetric(m, { cycle: m.cycle || 1, actionCount: actions.length, summary: decision.summary || "" });
-      return;
     }
     if (decision && actions.length) {
       m._jsonRetries = 0;

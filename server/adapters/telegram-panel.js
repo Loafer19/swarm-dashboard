@@ -336,7 +336,7 @@ export function createProjectsPanel(deps) {
       [btn(ICONS.agents + " Agents", "nav:agents"), btn(ICONS.spend + " Spend", "cp:spend")],
       [btn(ICONS.notify + " Notify", "cp:notify"), btn(ICONS.help + " Help", "cp:help")],
       openBtn
-        ? [openBtn({}, ICONS.open + " Swarm UI ↗"), btn(ICONS.refresh + " Refresh", "cp:menu")]
+        ? [openBtn({}, ICONS.open + " Swarm UI"), btn(ICONS.refresh + " Refresh", "cp:menu")]
         : [btn(ICONS.refresh + " Refresh", "cp:menu")],
     ];
 
@@ -446,7 +446,7 @@ export function createProjectsPanel(deps) {
       [btn(ICONS.add + " New Mission", "cp:newm:" + r, "primary"), btn(ICONS.inspect + " Check Health", "cp:projh:" + r)],
     ];
     const row2 = [btn(ICONS.missions + " Missions (" + pm.length + ")", "cp:mproj:" + r)];
-    const ob = openBtn?.({ view: "projects", project: p.id }, ICONS.open + " Open Project ↗");
+    const ob = openBtn?.({ view: "projects", project: p.id }, ICONS.open + " Open Project");
     if (ob) row2.push(ob);
     rows.push(row2);
     rows.push(homeFooter("cp:proj:" + r, { label: "Projects", data: "cp:projects" }));
@@ -577,7 +577,7 @@ export function createProjectsPanel(deps) {
     }
     const nav = [];
     if (pr) nav.push(urlBtn(ICONS.pr + " Open " + prLabel(pr), pr));
-    const ob = openBtn?.({ view: "missions", mission: m.id }, ICONS.open + " Open in Swarm ↗");
+    const ob = openBtn?.({ view: "missions", mission: m.id }, ICONS.open + " Open in Swarm");
     if (ob) nav.push(ob);
     if (!ACTIVE.has(m.status)) {
       const fb = openBtn?.({ view: "missions", followup: m.id }, ICONS.followup + " Follow-up");
@@ -674,7 +674,7 @@ export function createProjectsPanel(deps) {
           btn(ICONS.reject + " Reject #" + (i + 1), "pb:reject:" + key, "danger"),
         ]);
         if (rep?.missionId && openBtn) {
-          rows.push([openBtn({ view: "missions", mission: rep.missionId, tab: "artifacts" }, ICONS.report + " Open Report ↗")]);
+          rows.push([openBtn({ view: "missions", mission: rep.missionId, tab: "artifacts" }, ICONS.report + " Open Report")]);
         }
       });
     }
@@ -837,7 +837,7 @@ export function createProjectsPanel(deps) {
         )
       );
     }
-    if (openBtn) ctrl.push(openBtn({ view: "triggers" }, ICONS.open + " Open Triggers ↗"));
+    if (openBtn) ctrl.push(openBtn({ view: "triggers" }, ICONS.open + " Open Triggers"));
     if (ctrl.length) rows.push(ctrl);
     rows.push(homeFooter("cp:triggers:" + page));
 
@@ -907,7 +907,7 @@ export function createProjectsPanel(deps) {
       }
       const run = playbooks.start(parsed.playbook.id, { task: parsed.task });
       const rows = [];
-      if (openBtn) rows.push([openBtn({ view: "playbooks", run: run.id }, ICONS.open + " Open Run ↗", "primary")]);
+      if (openBtn) rows.push([openBtn({ view: "playbooks", run: run.id }, ICONS.open + " Open Run", "primary")]);
       rows.push(homeFooter());
       const card = renderRichCard({
         icon: ICONS.playbooks,
