@@ -256,7 +256,7 @@ export function TopologyChart({ draft, selectedId, hover, onHover, onSelect, onM
             data-kind="agent"
             data-agent={a.id}
             data-head={headId === a.id ? "1" : undefined}
-            role="button"
+            role="group"
             tabIndex={0}
             aria-label={a.label + ", " + (a.role || "agent") + (headId === a.id ? ", head" : "")}
             title={a.label + " · " + (a.role || "agent") + " · " + (a.modelTier || "balanced")}

@@ -150,8 +150,7 @@ test("topology studio: toggle a cell, move the head, save", async ({ page }) => 
   await expect(target).not.toHaveAttribute("data-access", before || "");
 
   // move the head to a lead (projects share one server, so pick a lead that is not the head yet)
-  const headIsBackend = (await page.locator('.tm-mcard[data-agent="agent-be-lead"]').innerText().catch(() => "")).length >= 0
-    && (await page.locator('[data-agent="agent-be-lead"] .tm-head').count()) > 0;
+  const headIsBackend = (await page.locator('[data-agent="agent-be-lead"] .tm-head').count()) > 0;
   const leadId = headIsBackend ? "agent-fe-lead" : "agent-be-lead";
   const rowButton = page.locator('[data-row-agent="' + leadId + '"]');
   const mobileName = page.locator('.tm-mcard[data-agent="' + leadId + '"] .tm-mname');

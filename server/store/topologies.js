@@ -205,6 +205,7 @@ function cleanNode(raw, index) {
     x: num(raw.x, 40),
     y: num(raw.y, 40),
   };
+  if (raw.positioned === true) node.positioned = true;
   if (kind === "agent") {
     node.role = String(raw.role || "worker").trim().slice(0, 40) || "worker";
     const tier = norm(raw.modelTier);

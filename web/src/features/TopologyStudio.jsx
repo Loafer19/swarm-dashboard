@@ -58,7 +58,11 @@ export default function TopologyStudio({ onLaunchMission }) {
 
   const adopt = useCallback((topo) => {
     const next = JSON.parse(JSON.stringify(topo));
-    setManual({});
+    const seeded = {};
+    for (const n of next.nodes || []) {
+      if (n.positioned && Number.isFinite(n.x) && Number.isFinite(n.y)) seeded[n.id] = { x: n.x, y: n.y };
+    }
+    setManual(seeded);
     setHover(null);
     setDraft(next);
     setSavedSnap(snapOf(next));
@@ -260,7 +264,7 @@ export default function TopologyStudio({ onLaunchMission }) {
   const moveNode = (id, pos, done) => {
     if (done || !pos) return;
     setManual((m) => ({ ...m, [id]: pos }));
-    setDraft((d) => d && ({ ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, x: pos.x, y: pos.y } : n)) }));
+    setDraft((d) => d && ({ ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, x: pos.x, y: pos.y, positioned: true } : n)) }));
   };
 
   const openHandbook = (books, el) => {
@@ -376,7 +380,7 @@ export default function TopologyStudio({ onLaunchMission }) {
                 <Input value={draft.description || ""} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} aria-label="Topology description" />
               </label>
               {!selectedNode && !selectedEdge && (
-                <p className="mono text-[11px] text-white/45">Select a node to edit its role and links, or click an R / RW pill to cycle access. Off removes the memory edge.</p>
+                <p className="mono text-[11px] text-white/45">Select a node to edit its role and links, or click a matrix cell or mobile chip to cycle access. Off removes the memory edge.</p>
               )}
               {selectedEdge && (
                 <div className="topo-link-card">
