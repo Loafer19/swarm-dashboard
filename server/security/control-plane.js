@@ -2,6 +2,7 @@
 // Importing this module installs the shell guard. server/index.js must import it
 // before any server/store module so integration-gate's execFile("sh", ["-lc", ...])
 // is wrapped. That file is owned by the JSON store and is not edited here.
+import "./load-secrets.js";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -39,6 +40,15 @@ export function commandExecAllowed(env, opts = {}) {
   if (String(source[COMMAND_EXEC_FLAG] || "") !== "1") return false;
   if (opts.worker) return true;
   return dashboardPassword(source) !== "";
+}
+
+export function resolveTrustProxy(env) {
+  const raw = String(envOf(env).SWARM_TRUST_PROXY ?? "").trim();
+  if (!raw) return "loopback, linklocal, uniquelocal";
+  if (/^(false|0|off|no|none)$/i.test(raw)) return false;
+  if (/^(true|on|yes)$/i.test(raw)) return true;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  return raw;
 }
 
 export function requestIsHttps(req) {

@@ -7,6 +7,7 @@ import { adapterMeta, configuredMode, getActiveAdapter, getRegistry, setAdapterM
 import { FORCE_DEMO } from "../config.js";
 import { commandExecAllowed } from "../security/control-plane.js";
 import { authed } from "./auth.js";
+import { buildAgentEnv } from "../store/agent-env.js";
 
 function local() {
   return getRegistry().local;
@@ -32,7 +33,7 @@ const DEFAULT_REPOS_DIR = process.env.SWARM_REPOS_DIR || "/data/repos";
 
 function gitSafe(cwd, args, timeoutMs = 3000) {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer: 256 * 1024 }, (err, stdout, stderr) => {
+    execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer: 256 * 1024, env: { ...buildAgentEnv({ baseEnv: process.env }), GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) => {
       if (err) return reject(err);
       resolve({ stdout: String(stdout || ""), stderr: String(stderr || "") });
     });

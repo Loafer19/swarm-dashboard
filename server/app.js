@@ -1,9 +1,10 @@
 // HTTP server, WebSocket fan-out, and the poll loop.
 // server/index.js loads this module after the shell guard is installed.
-import { resolveListen } from "./security/control-plane.js";
+import { resolveListen, resolveTrustProxy } from "./security/control-plane.js";
 import express from "express";
 import { compression } from "./security/compression.js";
 import { slimState } from "./store/slim-state.js";
+import { serializedSnapshot, stateMessage } from "./store/snapshot-json.js";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,7 +85,7 @@ const control = createControl({ memory, demoStore, refresh: (broadcast) => runti
 const app = express();
 app.disable("x-powered-by");
 app.use(compression());
-app.set("trust proxy", 1);
+app.set("trust proxy", resolveTrustProxy());
 const jsonParser = express.json({ limit: "256kb" });
 // Artifact uploads (multipart / base64 up to the artifact cap) read their own raw body.
 app.use((req, res, next) => {
@@ -178,7 +179,9 @@ function syncDescriptor(msg) {
 }
 
 function sendAll(msg) {
-  if (msg && msg.type === "state" && msg.state) msg = { ...msg, state: slimState(msg.state) };
+  const stateSource = msg && msg.type === "state" && msg.state ? msg.state : null;
+  const cached = stateSource && memory.snapshotCache?.state === stateSource;
+  if (stateSource && !cached) msg = { ...msg, state: slimState(stateSource) };
   let out = msg;
   if (msg && msg.type !== "logs" && msg.seq == null) {
     const d = syncDescriptor(msg);
@@ -191,7 +194,7 @@ function sendAll(msg) {
       }
     }
   }
-  const s = JSON.stringify(out);
+  const s = cached ? stateMessage(memory, out, stateSource) : JSON.stringify(out);
   for (const c of wss.clients) if (c.readyState === 1) c.send(s);
 }
 memory.sendAll = sendAll;
@@ -229,9 +232,9 @@ server.on("upgrade", (req, socket, head) => {
 
 wss.on("connection", async (ws) => {
   if (!memory.state) await runtime.refresh(false);
-  const initial = snapshotTransaction(() => ({ seq: syncHead(), state: slimState(memory.state) }));
+  const initial = snapshotTransaction(() => ({ seq: syncHead(), json: serializedSnapshot(memory, memory.state, true).json }));
   try { ws.send(JSON.stringify({ type: "sync_hello", seq: initial.seq })); } catch {}
-  ws.send(JSON.stringify({ type: "state", state: initial.state, syncSeq: initial.seq }));
+  ws.send('{"type":"state","state":' + initial.json + ',"syncSeq":' + JSON.stringify(initial.seq) + '}');
   ws.isAlive = true;
   ws.sub = null;
   ws.on("pong", () => { ws.isAlive = true; });

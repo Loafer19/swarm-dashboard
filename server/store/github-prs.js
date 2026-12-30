@@ -1,6 +1,7 @@
 // Read-only GitHub pull request state (open / merged / closed) and CI rollup,
 // looked up with the gh CLI that the hub already uses for PR detection.
 import { execFile } from "node:child_process";
+import { buildAgentEnv } from "./agent-env.js";
 
 const PR_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)\/?$/;
 const TTL_MS = 5 * 60 * 1000;
@@ -11,7 +12,7 @@ function ghView(url) {
     execFile("gh", ["pr", "view", url, "--json", "state,title,mergedAt,closedAt,isDraft,statusCheckRollup,headRefName"], {
       timeout: 12000,
       maxBuffer: 4 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+      env: { ...buildAgentEnv({ baseEnv: process.env }), GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
     }, (err, stdout) => {
       if (err) return resolve({ error: String(err.message || err).split("\n")[0].slice(0, 160) });
       try { resolve(JSON.parse(String(stdout))); } catch { resolve({ error: "bad gh response" }); }
