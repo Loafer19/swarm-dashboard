@@ -1153,7 +1153,12 @@ function WorkerSelfCheck({ worker }) {
   if (!sc && !worker.selfCheckPending) return null;
   const items = Array.isArray(sc?.items) ? sc.items : [];
   const byId = new Map(items.map((i) => [i.id, i]));
-  const total = SELF_CHECK_ORDER.length;
+  const expected = Array.isArray(sc?.expected) && sc.expected.length ? sc.expected : null;
+  const order = expected ? expected.map((e) => e.id) : SELF_CHECK_ORDER;
+  const labels = expected
+    ? Object.fromEntries(expected.map((e) => [e.id, String(e.text || e.id).split(" — ")[0].slice(0, 80) + (e.conditional ? " (if domain files)" : "")]))
+    : SELF_CHECK_LABELS;
+  const total = expected ? expected.filter((e) => !e.conditional).length : SELF_CHECK_ORDER.length;
   const ok = items.filter((i) => i.status === "pass" || i.status === "na").length;
   const pending = Boolean(worker.selfCheckPending);
   const tone = pending || !sc ? "pending" : sc.status === "pass" ? "pass" : sc.status === "missing" ? "missing" : "fail";
@@ -1173,13 +1178,13 @@ function WorkerSelfCheck({ worker }) {
         <ChevronDown size={11} className="msn-selfcheck-caret" />
       </summary>
       <ul className="msn-selfcheck-list">
-        {SELF_CHECK_ORDER.map((id) => {
+        {order.map((id) => {
           const it = byId.get(id);
           const st = it ? it.status : "missing";
           return (
             <li key={id} className={"msn-selfcheck-item msn-sc-" + st} data-selfcheck-item={id}>
               <span className="msn-selfcheck-mark mono">{st === "pass" ? "✓" : st === "fail" ? "✗" : st === "na" ? "–" : "?"}</span>
-              <span className="msn-selfcheck-name">{SELF_CHECK_LABELS[id]}</span>
+              <span className="msn-selfcheck-name">{labels[id] || id}</span>
               <span className="msn-selfcheck-status mono">{st === "na" ? "n.a." : st === "missing" ? "not reported" : st}</span>
               {it?.evidence && <span className="msn-selfcheck-evidence">{it.evidence}</span>}
             </li>
