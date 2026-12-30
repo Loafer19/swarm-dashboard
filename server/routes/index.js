@@ -28,7 +28,7 @@ import { presentedMemoryToken, verifyMemoryReadToken, runTokenAllows } from "../
 export function mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers }) {
   const ciGate = missions ? createCiGate({ missions, projects }) : null;
   registerCiGate(ciGate);
-  mountAuth(app, memory);
+  mountAuth(app);
   mountHealth(app);
   mountTelegramWebhook(app, memory);
   if (triggers) mountTriggerWebhooks(app, triggers);

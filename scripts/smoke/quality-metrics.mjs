@@ -208,7 +208,7 @@ server.stderr.on("data", (d) => { log += d; });
 
 async function waitUp() {
   for (let i = 0; i < 80; i++) {
-    try { const r = await fetch(`http://127.0.0.1:${port}/healthz`); if (r.ok) return; } catch {}
+    try { const r = await fetch(`http://127.0.0.1:${port}/api/health`); if (r.ok) return; } catch {}
     await new Promise((r) => setTimeout(r, 150));
   }
   throw new Error("server did not start\n" + log);

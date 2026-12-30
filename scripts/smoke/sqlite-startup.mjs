@@ -72,7 +72,7 @@ async function startServer(dir) {
   while (Date.now() < deadline) {
     if (child.exitCode != null) throw new Error("server exited " + child.exitCode + ": " + log);
     try {
-      const res = await fetch("http://127.0.0.1:" + port + "/healthz");
+      const res = await fetch("http://127.0.0.1:" + port + "/api/health");
       if (res.ok) return { child, port, log: () => log };
     } catch { /* not listening yet */ }
     await new Promise((r) => setTimeout(r, 150));

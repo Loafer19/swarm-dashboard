@@ -28,6 +28,6 @@ COPY bin ./bin
 COPY --from=web /app/web/dist ./web/dist
 RUN mkdir -p /data /data/home /data/bin /data/repos && chown -R node:node /data
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
 ENTRYPOINT ["node", "bin/docker-entrypoint.js"]
 CMD ["node", "server/index.js"]

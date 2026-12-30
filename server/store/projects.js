@@ -189,7 +189,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
         id: "env_production",
         name: "Production",
         url: "https://swarm.popelyshyn.art",
-        healthzUrl: "https://swarm.popelyshyn.art/healthz",
+        healthzUrl: "https://swarm.popelyshyn.art/api/health",
         provider: "Dokploy",
         externalId: "",
         externalUrl: "",
@@ -305,6 +305,18 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       createdAt: p.createdAt || nowIso(),
       updatedAt: p.updatedAt || nowIso(),
     })) : [];
+    // Move the previously seeded Swarm environment to the current health endpoint.
+    let migrated = false;
+    for (const project of projects) {
+      if (project.id !== "proj-swarm-dashboard") continue;
+      for (const env of project.environments || []) {
+        if (env.id === "env_production" && env.healthzUrl === "https://swarm.popelyshyn.art/healthz") {
+          env.healthzUrl = "https://swarm.popelyshyn.art/api/health";
+          migrated = true;
+        }
+      }
+    }
+    if (migrated) writeJson(FILE, projects);
     return projects;
   }
 

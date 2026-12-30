@@ -125,7 +125,7 @@ app.use("/api", (req, res, next) => {
 mountRoutes(app, { memory, demoStore, runtime, control, playbooks, missions, memoryScopes, memoryRetro, topologies, projects, triggers });
 const dist = path.join(__dirname, "..", "web", "dist");
 app.use(express.static(dist, { index: "index.html", maxAge: "1h" }));
-app.get(/^(?!\/(api|ws|healthz)).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
+app.get(/^(?!\/(api|ws)).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
 
 const server = http.createServer(app);
 // Dashboard sockets carry the slim snapshot; compress large frames (state) per message.

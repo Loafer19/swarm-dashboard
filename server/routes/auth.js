@@ -1,9 +1,7 @@
-// Health check, password session, and the /api auth gate.
+// Password session and the /api auth gate.
 import crypto from "node:crypto";
 import { DASHBOARD_PASSWORD } from "../config.js";
 import { sessionCookieHeader } from "../security/control-plane.js";
-import { pool } from "../adapters/paperclip.js";
-import { adapterMeta } from "../adapters/registry.js";
 
 const loginAttempts = new Map();
 
@@ -30,13 +28,7 @@ export function authed(req) {
   return !DASHBOARD_PASSWORD || safeEq(parseCookies(req).swarm_session || "", sessionToken());
 }
 
-export function mountAuth(app, memory) {
-  app.get("/healthz", (_req, res) => {
-    let adapter = memory.state?.adapter || null;
-    if (!adapter) { try { adapter = adapterMeta(); } catch { adapter = null; } }
-    res.json({ ok: true, mode: memory.state?.mode || "starting", db: Boolean(pool), error: memory.lastError, adapter });
-  });
-
+export function mountAuth(app) {
   app.post("/api/login", (req, res) => {
     const ip = req.ip;
     const a = loginAttempts.get(ip) || { n: 0, t: Date.now() };
