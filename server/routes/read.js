@@ -2,14 +2,26 @@
 import { fetchLogs, uuid, iso, q } from "../adapters/paperclip.js";
 import { demoLogs, demoComments } from "../adapters/demo.js";
 import { getActiveAdapter } from "../adapters/registry.js";
-import { slimState, findIssue } from "../store/slim-state.js";
+import { findIssue } from "../store/slim-state.js";
+import { serializedSnapshot } from "../store/snapshot-json.js";
 
 export function mountRead(app, { memory, demoStore, runtime }) {
   app.get("/api/state", async (req, res) => {
     if (!memory.state) await runtime.refresh(false);
     // ?slim=1 drops issue descriptions and run results/tails (dashboard UI).
     const slim = req.query?.slim === "1" || req.query?.slim === "true";
-    res.json(slim ? slimState(memory.state) : memory.state);
+    const sendSnapshot = () => {
+      const { json, etag } = serializedSnapshot(memory, memory.state, slim);
+      if (etag) res.setHeader("ETag", etag);
+      if (etag && req.get("X-Swarm-State") === etag) {
+        res.status(304).end();
+        return;
+      }
+      res.type("application/json");
+      res.send(json);
+    };
+    if (res.stampSnapshot) res.stampSnapshot(sendSnapshot);
+    else sendSnapshot();
   });
 
   // One issue with its full description, loaded on demand by the Inspector.

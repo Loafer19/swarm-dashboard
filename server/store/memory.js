@@ -4,6 +4,7 @@ export function createMemory() {
   return {
     state: null,
     stateHash: "",
+    snapshotCache: null,
     lastError: null,
     wss: null,
     telegram: null,

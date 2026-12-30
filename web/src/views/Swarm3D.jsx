@@ -263,25 +263,38 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
 
   useEffect(() => { beginFly(world.current, selected, stateRef.current?.runs); }, [selected]);
 
-  // rebuild graph when topology/status changes
+  // Rebuild the graph only when its layout changes; update visual state in place.
   useEffect(() => {
     const w = world.current;
     if (!w || !state) return;
     const ct = getCanvasTheme(theme);
     const glowBlend = ct.glow === "additive" ? THREE.AdditiveBlending : THREE.NormalBlending;
-  const scored = heatmap && !state._heatDecorated ? scoreAgents(state) : null;
+    const scored = heatmap && !state._heatDecorated ? scoreAgents(state) : null;
     const heatOf = (a) => (heatmap ? (a.heatT ?? scored?.get(a.id)?.heatT ?? 0) : 0);
     const flows = pickHandoffs(state);
+    const runningIssues = new Set(state.runs.filter((r) => ["running", "queued"].includes(r.status)).map((r) => r.issueId));
     const sig = JSON.stringify({
       theme,
       heat: !!heatmap,
       p: state.projects.map((p) => [p.id, p.name]),
-      a: state.agents.map((a) => [a.id, a.name, a.status, a.reportsTo, a.currentIssue?.id, a.projectIds, Math.round(heatOf(a) * 4)]),
-      i: state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).map((i) => [i.id, i.status, i.assigneeAgentId, i.projectId, i.parentId]),
-      h: flows.map((h) => h.id),
+      a: state.agents.map((a) => [a.id, a.name, a.reportsTo, a.currentIssue?.projectId, a.projectIds]),
+      i: state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).map((i) => [i.id, i.assigneeAgentId, i.projectId, i.parentId]),
+      r: state.relations.filter((r) => r.type === "blocks").map((r) => [r.issueId, r.relatedIssueId]),
+      h: flows.map((h) => [h.id, h.fromAgentId, h.toAgentId, h.kind, h.issueId, h.issueIdentifier, h.title, h.at]),
     });
-    if (sig === w.signature) return;
+    const visualSig = JSON.stringify({
+      a: state.agents.map((a) => [a.status, agentSubtitle(a), Math.round(heatOf(a) * 4)]),
+      i: state.issues.filter((i) => !["done", "cancelled"].includes(i.status)).slice(0, 80).map((i) => [i.status, runningIssues.has(i.id), i.identifier]),
+    });
+    if (sig === w.signature) {
+      if (visualSig !== w.visualSig) {
+        w.visualSig = visualSig;
+        for (const update of w.updaters || []) update({ state, heatOf, runningIssues });
+      }
+      return;
+    }
     w.signature = sig;
+    w.visualSig = visualSig;
 
     const g = w.graph;
     while (g.children.length) {
@@ -289,6 +302,9 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       o.traverse?.((c) => { c.geometry?.dispose?.(); if (c.element?.parentNode) c.element.parentNode.removeChild(c.element); });
     }
     w.particles = [];
+    const updaters = [];
+    w.updaters = updaters;
+    const edgeUpdaters = [];
 
     const addLabel = (parent, html, cls, position, center) => {
       const el = document.createElement("div");
@@ -298,6 +314,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       lab.position.set(position[0], position[1], position[2] || 0);
       if (center) lab.center.set(center[0], center[1]);
       parent.add(lab);
+      return lab;
     };
     const esc = (s) => String(s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
@@ -334,12 +351,15 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
 
     const agentPos = new Map();
     const byHub = new Map();
-    state.agents.forEach((a) => { const hp = agentProject(a); if (!byHub.has(hp)) byHub.set(hp, []); byHub.get(hp).push(a); });
+    const agentReportEdges = new Map();
+    const agentIndexes = new Map();
+    state.agents.forEach((a, index) => { agentIndexes.set(a, index); const hp = agentProject(a); if (!byHub.has(hp)) byHub.set(hp, []); byHub.get(hp).push(a); });
     const edges = [];
     for (const [hp, list] of byHub) {
       const center = hubPos.get(hp);
       const R = 7.5 + Math.max(0, list.length - 6) * 0.6;
       list.forEach((a, idx) => {
+        const agentIndex = agentIndexes.get(a);
         const ang = (idx / list.length) * Math.PI * 2 + (list.length === 4 ? Math.PI / 4 : 0.4);
         const pos = new THREE.Vector3(center.x + Math.cos(ang) * R, (idx % 2 ? 1.2 : -0.6), center.z + Math.sin(ang) * R);
         agentPos.set(a.id, pos);
@@ -363,6 +383,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
           const heatRing = new THREE.Mesh(new THREE.TorusGeometry(1.45 + heatT * 0.9, 0.03 + heatT * 0.045, 8, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.28 + heatT * 0.6 }));
           heatRing.rotation.x = Math.PI / 2;
           node.add(heatRing);
+          node.userData.heatRing = heatRing;
         }
         const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: col, transparent: true, opacity: (heatmap ? 0.28 + heatT * 0.6 : (a.status === "running" ? 0.7 : 0.3)) * ct.glowScale, blending: glowBlend, depthWrite: false }));
         glow.scale.setScalar(heatmap ? 2.4 + heatT * 2.8 : 3.2);
@@ -372,7 +393,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
         const centerX = ox > 0.35 ? 0 : ox < -0.35 ? 1 : 0.5;
         const ax = Math.abs(ox) > 0.35 ? ox * 1.55 : 0;
         const ay = above ? 1.7 : -1.55;
-        addLabel(
+        const label = addLabel(
           node,
           "<span class=\"nm\">" + esc(a.name) + "</span><small>" + esc(agentSubtitle(a)) + "</small>",
           "",
@@ -380,7 +401,46 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
           [centerX, above ? 1 : 0],
         );
         g.add(node);
-        edges.push({ from: center, to: pos, active: a.status === "running", color: col });
+        const hubEdge = { from: center, to: pos, active: a.status === "running", color: col };
+        const reportEdge = { from: null, to: pos, active: a.status === "running", color: new THREE.Color(ct.report), report: true };
+        edges.push(hubEdge);
+        agentReportEdges.set(a.id, reportEdge);
+        let lastHeat = Math.round(heatT * 4);
+        let lastStatus = a.status;
+        updaters.push((next) => {
+          const agent = next.state.agents[agentIndex];
+          const heat = next.heatOf(agent);
+          const heatChanged = heatmap && Math.round(heat * 4) !== lastHeat;
+          const subtitle = agentSubtitle(agent);
+          const small = label.element.querySelector("small");
+          if (small && small.textContent !== subtitle) small.textContent = subtitle;
+          if (agent.status === lastStatus && !heatChanged) return;
+          lastStatus = agent.status;
+          if (heatChanged) lastHeat = Math.round(heat * 4);
+          const currentHeat = heatmap ? heat : 0;
+          const color = hubEdge.color;
+          if (!heatmap || heatChanged) color.set(heatmap ? heatColor(currentHeat) : statusColor(agent.status));
+          sphere.material.color.copy(color);
+          sphere.material.emissive.copy(color);
+          ring.material.color.copy(color);
+          glow.material.color.copy(color);
+          if (!heatmap) {
+            sphere.material.emissiveIntensity = agent.status === "running" ? 1.1 : 0.45;
+            node.userData.pulse = agent.status === "running";
+            glow.material.opacity = (agent.status === "running" ? 0.7 : 0.3) * ct.glowScale;
+          } else if (heatChanged) {
+            sphere.material.emissiveIntensity = 0.35 + currentHeat * 0.9;
+            glow.material.opacity = (0.28 + currentHeat * 0.6) * ct.glowScale;
+            glow.scale.setScalar(2.4 + currentHeat * 2.8);
+            const hr = node.userData.heatRing;
+            hr.geometry.dispose();
+            hr.geometry = new THREE.TorusGeometry(1.45 + currentHeat * 0.9, 0.03 + currentHeat * 0.045, 8, 48);
+            hr.material.color.copy(color);
+            hr.material.opacity = 0.28 + currentHeat * 0.6;
+          }
+          hubEdge.active = agent.status === "running";
+          reportEdge.active = agent.status === "running";
+        });
       });
     }
 
@@ -401,13 +461,49 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       const node = new THREE.Group();
       node.position.copy(pos);
       node.userData = { pick: { kind: "issue", id: i.id }, bob: true, baseY: pos.y, phase: n };
-      const running = state.runs.some((r) => r.issueId === i.id && ["running", "queued"].includes(r.status));
-      const box = new THREE.Mesh(new THREE.OctahedronGeometry(running ? 0.42 : 0.32, 0), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: running ? 1 : 0.35 }));
+      const running = runningIssues.has(i.id);
+      const box = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: running ? 1 : 0.35 }));
       node.add(box);
-      if (ct.ink) node.add(new THREE.Mesh(new THREE.OctahedronGeometry(running ? 0.5 : 0.4, 0), new THREE.MeshBasicMaterial({ color: 0x1e1629, side: THREE.BackSide })));
-      if (running) addLabel(node, "<span class=\"nm\">" + esc(i.identifier) + "</span>", "mini", [0, -1.15, 0], [0.5, 0]);
+      const outline = ct.ink ? new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 0), new THREE.MeshBasicMaterial({ color: 0x1e1629, side: THREE.BackSide })) : null;
+      if (outline) node.add(outline);
+      let issueLabel = null;
+      const setRunning = (on) => {
+        box.scale.setScalar(on ? 0.42 / 0.32 : 1);
+        outline?.scale.setScalar(on ? 0.5 / 0.4 : 1);
+        box.material.emissiveIntensity = on ? 1 : 0.35;
+        if (on && !issueLabel) issueLabel = addLabel(node, "<span class=\"nm\">" + esc(i.identifier) + "</span>", "mini", [0, -1.15, 0], [0.5, 0]);
+        if (!on && issueLabel) {
+          issueLabel.removeFromParent();
+          issueLabel.element.remove();
+          issueLabel = null;
+        }
+      };
+      setRunning(running);
       g.add(node);
-      if (anchorId) edges.push({ from: anchor, to: pos, active: running, color: col, thin: true });
+      const issueEdge = anchorId ? { from: anchor, to: pos, active: running, color: col, thin: true } : null;
+      if (issueEdge) edges.push(issueEdge);
+      let lastStatus = i.status;
+      let lastRunning = running;
+      updaters.push((next) => {
+        const issue = next.state.issues.find((x) => x.id === i.id);
+        const on = next.runningIssues.has(i.id);
+        if (issue.status !== lastStatus) {
+          col.set(statusColor(issue.status));
+          box.material.color.copy(col);
+          box.material.emissive.copy(col);
+          lastStatus = issue.status;
+        }
+        if (on !== lastRunning) {
+          setRunning(on);
+          lastRunning = on;
+        }
+        if (issueLabel) {
+          const identifier = String(issue.identifier || "");
+          const name = issueLabel.element.querySelector(".nm");
+          if (name && name.textContent !== identifier) name.textContent = identifier;
+        }
+        if (issueEdge) issueEdge.active = on;
+      });
     });
     // parent → child links
     openIssues.forEach((i) => { if (i.parentId && issuePos.has(i.parentId) && issuePos.has(i.id)) edges.push({ from: issuePos.get(i.parentId), to: issuePos.get(i.id), active: false, color: new THREE.Color(ct.parent), thin: true }); });
@@ -415,7 +511,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
     state.relations.filter((r) => r.type === "blocks").forEach((r) => { if (issuePos.has(r.issueId) && issuePos.has(r.relatedIssueId)) edges.push({ from: issuePos.get(r.issueId), to: issuePos.get(r.relatedIssueId), active: true, color: new THREE.Color(ct.blocks), thin: true }); });
 
     // reporting lines between agents
-    state.agents.forEach((a) => { if (a.reportsTo && agentPos.has(a.reportsTo) && agentPos.has(a.id)) edges.push({ from: agentPos.get(a.reportsTo), to: agentPos.get(a.id), active: a.status === "running", color: new THREE.Color(ct.report), report: true }); });
+    state.agents.forEach((a) => { if (a.reportsTo && agentPos.has(a.reportsTo) && agentPos.has(a.id)) { const edge = agentReportEdges.get(a.id); edge.from = agentPos.get(a.reportsTo); edges.push(edge); } });
 
     w.positions = new Map();
     agentPos.forEach((v, id) => w.positions.set("agent:" + id, v.clone()));
@@ -430,17 +526,39 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: e.color, transparent: true, opacity: e.active ? 0.75 : e.thin ? 0.18 : 0.3 }));
       g.add(line);
-      if (e.active) {
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, opacity: ct.glowScale, blending: glowBlend, depthWrite: false }));
-        sprite.scale.setScalar(0.9);
-        g.add(sprite);
-        w.particles.push({ curve, sprite, t: (idx * 0.37) % 1, speed: 0.004 + Math.random() * 0.004 });
-        const sprite2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, opacity: ct.glowScale, blending: glowBlend, depthWrite: false }));
-        sprite2.scale.setScalar(0.6);
-        g.add(sprite2);
-        w.particles.push({ curve, sprite: sprite2, t: ((idx * 0.37) + 0.5) % 1, speed: 0.004 + Math.random() * 0.004 });
-      }
+      let particles = [];
+      let active = e.active;
+      const setActive = (on) => {
+        line.material.opacity = on ? 0.75 : e.thin ? 0.18 : 0.3;
+        if (on && !particles.length) {
+          for (const second of [false, true]) {
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.glow, color: e.color, transparent: true, opacity: ct.glowScale, blending: glowBlend, depthWrite: false }));
+            sprite.scale.setScalar(second ? 0.6 : 0.9);
+            g.add(sprite);
+            particles.push({ curve, sprite, t: second ? ((idx * 0.37) + 0.5) % 1 : (idx * 0.37) % 1, speed: 0.004 + Math.random() * 0.004 });
+          }
+          w.particles.push(...particles);
+        } else if (!on && particles.length) {
+          for (const particle of particles) {
+            particle.sprite.removeFromParent();
+            particle.sprite.material.dispose();
+          }
+          const removed = new Set(particles);
+          w.particles = w.particles.filter((particle) => !removed.has(particle));
+          particles = [];
+        }
+      };
+      setActive(active);
+      edgeUpdaters.push(() => {
+        line.material.color.copy(e.color);
+        for (const particle of particles) particle.sprite.material.color.copy(e.color);
+        if (active !== e.active) {
+          active = e.active;
+          setActive(active);
+        }
+      });
     });
+    updaters.push(() => { for (const update of edgeUpdaters) update(); });
 
     const nameOf = (id) => state.agents.find((a) => a.id === id)?.name || "agent";
     flows.forEach((h, idx) => {

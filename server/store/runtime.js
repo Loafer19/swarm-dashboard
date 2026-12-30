@@ -1,5 +1,5 @@
 // Live snapshot loop: Paperclip when a database is configured, sandbox otherwise.
-import crypto from "node:crypto";
+import { recordSnapshot } from "./snapshot-json.js";
 import { tickDemo, materializeDemo, demoLogs } from "../adapters/demo.js";
 import { loadPaperclipState, fetchLogs, emptyState } from "../adapters/paperclip.js";
 import { getActiveAdapter, adapterMeta } from "../adapters/registry.js";
@@ -154,19 +154,22 @@ export function createRuntime(memory, demoStore) {
     if (logs.length) memory.sendAll({ type: "logs", logs });
   }
 
+  let recoveredAfterError = false;
   async function refresh(broadcast = true) {
     try {
       const s = applyAdapter(applyCheckSuggestions(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState())))));
       memory.lastError = null;
-      const h = crypto.createHash("sha1").update(JSON.stringify({ ...s, generatedAt: 0 })).digest("hex");
-      const changed = h !== memory.stateHash;
+      const recovered = recoveredAfterError;
+      const changed = recordSnapshot(memory, s);
       memory.state = s;
-      memory.stateHash = h;
-      if (broadcast && changed) memory.sendAll({ type: "state", state: memory.state });
+      // A silent refresh must not consume the notification owed to live clients.
+      if (broadcast) recoveredAfterError = false;
+      if (broadcast && (changed || recovered)) memory.sendAll({ type: "state", state: memory.state });
       if (broadcast) await pushLogs();
       if (broadcast && changed && memory.telegram) memory.telegram.onState(memory.state).catch(() => {});
       if (enforcer) enforcer.check(memory.state).catch((e) => console.warn("budget enforce: " + (e.message || e)));
     } catch (e) {
+      recoveredAfterError = true;
       memory.lastError = String(e.message || e);
       if (memory.state && (memory.state.source === "paperclip" || memory.state.source === "local")) memory.state = { ...memory.state, dbError: memory.lastError, error: memory.lastError };
       else memory.state = { ...emptyState("error"), mode: "error", error: memory.lastError };
