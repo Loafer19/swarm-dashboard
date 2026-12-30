@@ -9,6 +9,7 @@ const REJECTED_DAYS = 90;
 export const MEMORY_LESSON_GUIDANCE = [
   'FUTURE MEMORY: only lessons you explicitly write to update_blackboard "lessons", or include as "lessons" in the complete action, become proposals for the owner to approve. Ordinary decisions, contracts and findings stay in this mission.',
   'Format: { "type": "complete", "summary": "...", "lessons": [ { "key": "api-compatibility", "type": "contract", "text": "API responses keep existing fields and error bodies; add new fields without renaming or removing old ones, because existing clients read them.", "why": "Future API changes would otherwise break clients." } ] }. Types: rule, contract, decision, fact, gotcha.',
+  "To correct an existing memory entry, including a stale one, reuse its exact key and set \"correction\": true. Otherwise use a new topic key.",
   "Record at most a few durable lessons (any language, keep the owner's language) that will help a DIFFERENT future mission in this project: lasting rules and owner preferences, agreed API/data contracts, architecture decisions with their reason, reproducible gotchas, how-to facts about the code or infrastructure. Skip anything already in memory.",
   "Write each lesson as 1-3 self-contained sentences (name the files, routes or commands; anyone without this mission must understand it) with a short topic key of 1-4 words.",
   'Good: { "key": "forms-errors", "type": "rule", "text": "Усі форми показують помилки сервера під відповідним полем, щоб у всіх темах поведінка форм була однаковою.", "why": "Наступні форми мають поводитися так само." }',
@@ -30,10 +31,10 @@ const RULES = [
   ["mission-progress", /^\s*(?:hold|pause)\b[^.]*\buntil\b/i],
   ["mission-progress", /(?:воркер|виконавець|аналіз|синтез)\p{L}*\s+(?:вже\s+)?(?:успішно\s+)?(?:завершив|завершився|завершено|впав|запустився)/iu],
   ["mission-progress", /\b(?:heartbeatAgeSec|heartbeat\s+\d+s|stuckCount\s+\d+|elapsed\s+\d+s)\b/i],
-  ["mission-scope", /\b(?:do not|don't|never|must not|should not)\s+(?:yet\s+)?(?:spawn|steer|retry)\b|\b(?:spawn|use|run|launch)\s+(?:exactly|only)\s+(?:one|a single|\d+)\b|\bexactly one (?:worker|reviewer|agent)\b|\bsole worker\b|\bno\b[^.]{0,40}\bsub-missions\b/i],
-  ["mission-scope", /\b(?:do not|don't|must not)\s+(?:complete|finish)\b|\bcomplete only after\b|\b(?:do not|don't|no)\s+write_memory\b|\brequest_review\b/i],
-  ["mission-scope", /\bread[- ]only\b[^.!?]{0,80}\b(?:PR|pull request)\s*#?\s*\d+|\b(?:PR|pull request)\s*#?\s*\d+\b[^.!?]{0,60}\b(?:read[- ]only|review|is the review subject)\b/i],
-  ["mission-scope", /\bread[- ]only (?:review|analysis|audit)\b|\bcommentary[- ]only\b|\banalysis and design commentary\b|\breport[- ]only (?:weekly )?audit\b/i],
+  ["mission-scope", /\b(?:do not|don't|must not)\s+(?:yet\s+)?(?:spawn|steer)\b|\b(?:do not|don't)\s+retry\s+(?:only\s+)?(?:that|this)\b|\b(?:spawn|launch|start)\s+(?:exactly\s+)?(?:one|a single|\d+)\s+(?:\w+\s+)?(?:worker|reviewer|agent)s?\b|\bexactly one (?:worker|reviewer)\b|\bsole worker\b|\bno (?:other |duplicate |additional )?sub-missions\b|\bno other workers\b/i],
+  ["mission-scope", /\b(?:do not|don't|must not)\s+(?:complete|finish)\s+(?:the\s+mission\s+)?until\b|\bcomplete only after\s+(?:the|that|this)?\s*\w*\s*(?:reviewer|worker|finishes|returns)\b|\b(?:do not|don't|no)\s+write_memory\b|\b(?:no|not|or|and)\s+request_review\b/i],
+  ["mission-scope", /^\s*(?:[-*]\s*)?(?:(?:this|the current)\s+\w+\s+(?:is|does)\s+)?(?:an?\s+)?read[- ]only\b[^.!?]{0,80}\b(?:PR|pull request)\s*#?\s*\d+|\b(?:is|remains|stays)\s+a\s+read[- ]only\s+(?:review|analysis|audit)\b|\b(?:PR|pull request)\s*#?\s*\d+\b[^.!?]{0,60}\b(?:is the review subject|read[- ]only review)\b|\breads PR\s*#?\s*\d+/i],
+  ["mission-scope", /^\s*(?:[-*]\s*)?read[- ]only\s+(?:review|analysis|audit)\b|\b(?:stays|remains|is)\s+(?:commentary|analysis|design)[- ]only\b|\banalysis and design commentary only\b|\bis a report[- ]only (?:weekly )?audit\b/i],
   ["mission-scope", /\bno (?:edits|code changes|commits),\s*(?:branches|commits|pushes)|\bthe (?:existing |merged )?PR is the review subject\b/i],
   ["mission-scope", /\bafter both reports\b|^domain split:/i],
   ["mission-scope", /(?:рев.?ю|перевірка|аудит)\s+(?:лише\s+)?(?:PR|пулу)\s*#?\s*\d+|не\s+(?:запускай|запускати)\s+(?:нов\p{L}*\s+)?(?:воркер|виконавц)\p{L}*|не\s+завершу(?:й|вати)[, ]|лише\s+один\s+(?:воркер|виконавець)|рівно\s+один\s+(?:воркер|виконавець)|тільки\s+один\s+(?:воркер|виконавець)/iu],
@@ -100,18 +101,24 @@ export function memoryProblem(text, { key = "" } = {}) {
 export function isReadOnlyReviewMission(m) {
   if (!m) return false;
   if (m.reviewOnly === true || isReportOnlyAudit(m)) return true;
-  const title = String(m.title || "");
+  const title = String(m.title || "").trim();
   // Use only the opening of the goal, before any untrusted PR content.
-  const goal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0].split(/\r?\n/)[0].slice(0, 500);
+  const goal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0].split(/\r?\n/)[0].slice(0, 500).trim();
+
+  // An implementation task that mentions audits or reviews is still an implementation task.
+  const implementsWork = /\b(?:and|then)\s+(?:fix|implement|add|change|build|create|migrate)\b/i;
   const declared = [
-    /\bread[- ]only\s+(?:PR\s+)?(?:review|audit|analysis)\b/i,
-    /\b(?:review|audit|analysis)\b[^.!\n]{0,30}\bread[- ]only\b/i,
-    /\b(?:report|commentary|analysis)[- ]only\b/i,
-    /(?:рев.?ю|аудит|аналіз|перевірка)[^\n]{0,60}(?:лише|тільки)\s+(?:для\s+)?читання|(?:лише|тільки)\s+(?:для\s+)?читання[^\n]{0,40}(?:рев.?ю|аудит|аналіз)/iu,
-    /^\s*(?:please\s+)?(?:review\s+(?:PR|pull request)\b|audit\b|perform\s+(?:a|an)\s+audit|проведи\p{L}*\s+аудит|зроби\p{L}*\s+(?:рев.?ю|аудит))/iu,
+    /^(?:(?:LOCAL-\d+|PR\s*#?\d+)\s*[:—-]?\s*)?(?:(?:this|the)\s+(?:mission|task)\s+is\s+(?:an?\s+)?)?(?:(?:perform|do|conduct|run)\s+(?:an?\s+)?)?(?:read[- ]only|report[- ]only|commentary[- ]only)\b/i,
+    /^(?:please\s+)?(?:review\s+(?:PR|pull request)\b|audit\s+(?:the\s+)?(?:PR|pull request|repository|repo|codebase)\b|perform\s+(?:an?\s+)?audit\b)/i,
+    /^(?:(?:LOCAL-\d+)\s*[:—-]?\s*)?(?:(?:automatic|weekly|nightly)\s+)?(?:PR\s+review|review\s+(?:of\s+)?(?:PR|pull request)|audit|audit\s*:.*|аудит(?:\s+проєкту)?|щотижневий аудит(?:\s+проєкту)?|рев.?ю)(?:\s*(?:#\s*\d+|:.*))?$/i,
+    /^(?:(?:ця\s+)?місія\s*[:—-]?\s*)?(?:проведи|проведіть|зроби|зробіть)\s+(?:рев.?ю|аудит)/iu,
+    /^(?:ця\s+місія|це\s+завдання).*(?:лише|тільки)\s+(?:для\s+)?читання/iu,
   ];
-  if (declared.some((r) => r.test(title) || r.test(goal))) return true;
-  return /^\s*(?:LOCAL-\d+\s*[:—-]?\s*)?(?:(?:automatic|weekly|nightly)\s+)?(?:PR\s+review|review\s+(?:of\s+)?(?:PR|pull request)|audit|аудит|щотижневий аудит|рев.?ю)\b/iu.test(title);
+  for (const s of [title, goal]) {
+    if (!s || implementsWork.test(s)) continue;
+    if (declared.some((r) => r.test(s))) return true;
+  }
+  return false;
 }
 
 function slugWords(s) {
@@ -158,6 +165,29 @@ export function memoryKey(text, provided = "") {
   return key || (all[0] || "knowledge").slice(0, 36);
 }
 
+export function hasExplicitMemoryKey(provided, text) {
+  const p = String(provided || "").trim();
+  if (!p || GENERIC_KEYS.has(p.toLowerCase())) return false;
+  if (/^(?:decision|contract|finding|gotcha)-/i.test(p) && p.length >= 24) return false;
+  return !RUNTIME_ID.test(p) && memoryKey(text, p).length > 0;
+}
+
+// Pick a distinct, readable key for a separate lesson whose generated key is already in use.
+export function uniqueMemoryKey(base, text, usedKeys) {
+  const used = new Set([...usedKeys].map((k) => String(k || "").toLowerCase()));
+  if (!used.has(String(base).toLowerCase())) return base;
+  const own = new Set(slugWords(base));
+  const extra = slugWords(text).filter((w) => !own.has(w) && !STOP.has(w) && w.length >= 3);
+  for (const w of extra) {
+    const candidate = base + "-" + w;
+    if (candidate.length <= 48 && !used.has(candidate.toLowerCase())) return candidate;
+  }
+  for (let i = 2; ; i++) {
+    const candidate = base + "-" + i;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 function overlapScore(a, b) {
   const sa = tokenSet(a), sb = tokenSet(b);
   if (!sa.size || !sb.size) return { jaccard: 0, containment: 0, min: 0 };
@@ -190,9 +220,15 @@ export function isRecentRejected(p, now = Date.now()) {
 }
 
 // Existing memory of every status, plus pending, recently rejected and owner-deleted proposals.
-export function findDuplicateMemory({ scope, text, key = "", history = null, includePending = true }) {
+export function findDuplicateMemory({ scope, text, key = "", history = null, includePending = true, correction = false }) {
   const items = (scope?.items || []).filter((it) => it.type !== "check");
-  const item = items.find((it) => similarMemory(it.text, text));
+  const item = items.find((it) => {
+    const correcting = correction === true && key
+      && String(it.key || "").toLowerCase() === String(key).toLowerCase()
+      && ["active", "stale"].includes(it.status || "active")
+      && normalize(it.text) !== normalize(text);
+    return !correcting && similarMemory(it.text, text);
+  });
   if (item) return { kind: item.status || "active", item };
 
   const ids = new Set((scope?.items || []).map((it) => it.id));

@@ -6,7 +6,7 @@ import { readJson, writeJson } from "./data-dir.js";
 import { appendMemoryEvent, readMemoryEvents } from "./memory-events.js";
 import { createMemorySearchIndex } from "./memory-search.js";
 import { DEFAULT_CHECKS, uniqueCheckId } from "./memory-checks.js";
-import { memoryProblem, memoryKey, findDuplicateMemory } from "./memory-quality.js";
+import { memoryProblem, memoryKey, findDuplicateMemory, uniqueMemoryKey, hasExplicitMemoryKey } from "./memory-quality.js";
 
 const FILE = "memory-scopes.json";
 export const SCOPE_TYPES = new Set(["global", "project", "domain", "handbook"]);
@@ -555,7 +555,14 @@ export function createMemoryScopes() {
     const problem = memoryProblem(text, { key: payload.key || "" });
     if (problem) bad("Memory from a mission must be a durable, self-contained lesson (" + problem + ")", 422);
     const key = payload.key ? String(payload.key) : "";
-    return findDuplicateMemory({ scope: s, text, key, includePending: kind !== "retro" });
+    return findDuplicateMemory({ scope: s, text, key, includePending: kind !== "retro", correction: payload.correction === true });
+  }
+
+  function isMissionWrite(payload) {
+    const author = payload.author;
+    const kind = typeof author === "string" ? author.toLowerCase() : String(author?.kind || "").toLowerCase();
+    return kind === "agent" || kind === "retro"
+      || Boolean(author && typeof author === "object" && author.name === "Promoted from mission" && payload.source?.missionId);
   }
 
   function appendItem(scopeId, payload = {}) {
@@ -564,7 +571,25 @@ export function createMemoryScopes() {
     if (!text) bad("text is required");
     const missionDup = checkMissionWrite(s, payload);
     if (missionDup) bad("Memory already exists or was previously declined (" + missionDup.kind + ")", 409);
-    const key = String(payload.key || "note").trim().slice(0, 80) || "note";
+    let key = String(payload.key || "note").trim().slice(0, 80) || "note";
+    // A new mission lesson must never overwrite an unrelated entry through append-time deduplication.
+    if (isMissionWrite(payload) && !payload.supersedesId) {
+      const occupied = (s.items || []).filter((it) => (it.status || "active") === "active");
+      const target = occupied.find((it) => String(it.key || "").toLowerCase() === key.toLowerCase());
+      const intentionalUpdate = payload.updateExisting === true && target && target.type !== "check";
+      if (intentionalUpdate) {
+        return updateItem(scopeId, target.id, {
+          key: target.key,
+          type: payload.type || target.type,
+          text,
+          author: payload.author,
+          source: payload.source,
+          tags: payload.tags || target.tags,
+        });
+      }
+      key = uniqueMemoryKey(key, text, (s.items || []).map((it) => it.key));
+      payload = { ...payload, key, allowDuplicate: true };
+    }
     const keyLow = key.toLowerCase();
     const ctx = { scopeType: s.scopeType, projectId: payload.projectId || s.projectId || null, seeded: false };
 
@@ -866,13 +891,16 @@ export function createMemoryScopes() {
     }
     if (!text) bad("blackboard entry text is required");
     const typeMap = { decisions: "decision", contracts: "contract", findings: "fact", lessons: "fact" };
-    const key = memoryKey(text, body.key || category);
+    let key = memoryKey(text, body.key || category);
     const problem = memoryProblem(text, { key: body.key || "" });
     if (problem) bad("Only durable, self-contained lessons can be promoted to memory (" + problem + ")", 422);
-    if ((target.items || []).some((it) => (it.status || "active") === "active" && it.key.toLowerCase() === key.toLowerCase())) {
-      const dup = findDuplicateMemory({ scope: target, text, key });
-      if (dup) bad("Memory already exists or was previously declined (" + dup.kind + ")", 409);
-      bad("The key " + key + " is already used. Promote with a different key or edit the existing entry.", 409);
+    const dup = findDuplicateMemory({ scope: target, text, key });
+    if (dup) bad("Memory already exists or was previously declined (" + dup.kind + ")", 409);
+    if ((target.items || []).some((it) => String(it.key || "").toLowerCase() === key.toLowerCase())) {
+      if (hasExplicitMemoryKey(body.key, text)) {
+        bad("The key " + key + " is already used. Promote with a different key or edit the existing entry.", 409);
+      }
+      key = uniqueMemoryKey(key, text, (target.items || []).map((it) => it.key));
     }
     const itemWritten = appendItem(targetScopeId, {
       key,

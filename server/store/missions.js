@@ -17,7 +17,7 @@ import {
 } from "./self-check.js";
 import { resolveChecks, isDefaultResolution, expectedChecks } from "./memory-checks.js";
 import { extractFileHints } from "./memory-context.js";
-import { MEMORY_LESSON_GUIDANCE, memoryProblem, memoryKey, findDuplicateMemory, isReadOnlyReviewMission, MAX_LESSON_CHARS } from "./memory-quality.js";
+import { MEMORY_LESSON_GUIDANCE, memoryProblem, memoryKey, findDuplicateMemory, isReadOnlyReviewMission, MAX_LESSON_CHARS, uniqueMemoryKey, hasExplicitMemoryKey } from "./memory-quality.js";
 import { reviewerVerdict } from "./quality-metrics.js";
 import { extractReview, compactReview, isReportOnlyAudit, auditReportOf } from "./review-report.js";
 import { mintMemoryReadToken, memoryApiBase } from "./memory-token.js";
@@ -364,14 +364,23 @@ function mergeLessons(m, value, via) {
     const text = typeof obj.text === "string" ? obj.text.trim() : "";
     if (!text) continue;
     if (text.length > MAX_LESSON_CHARS) continue; // Never store a cut-off lesson.
-    const key = memoryKey(text, obj.key);
+    let key = memoryKey(text, obj.key);
+    const keyProvided = obj.keyProvided === undefined
+      ? hasExplicitMemoryKey(obj.key, text)
+      : obj.keyProvided === true;
     const type = ["rule", "contract", "decision", "fact", "gotcha"].includes(obj.type) ? obj.type : "fact";
     const lesson = {
-      id: uid("bb"), key, type, text,
+      id: uid("bb"), key, keyProvided, type, text,
+      ...(obj.correction === true ? { correction: true } : {}),
       why: typeof obj.why === "string" ? obj.why.trim().slice(0, 300) : "",
       author: via, updatedAt: nowIso(),
     };
     const list = Array.isArray(bb.lessons) ? bb.lessons : (bb.lessons = []);
+    if (!keyProvided && list.some((x) => x && x.key === key && x.text !== text)) {
+      if (list.some((x) => x && x.text === text)) continue;
+      key = uniqueMemoryKey(key, text, list.map((x) => x.key));
+      lesson.key = key;
+    }
     const idx = list.findIndex((x) => x && x.key === key);
     if (idx >= 0) {
       lesson.id = list[idx].id || lesson.id;
@@ -1356,7 +1365,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           recordDecision(m, { action: "write_memory_denied", summary: "Memory lesson not saved — " + problem, reason: "Write a self-contained durable lesson for future missions, or save nothing." });
           return { denied: true };
         }
-        mergeLessons(m, [{ key: act.key, type: act.entryType || act.noteType, text, why: act.why }], "write_memory");
+        mergeLessons(m, [{ key: act.key, type: act.entryType || act.noteType, text, why: act.why, correction: act.correction === true }], "write_memory");
       } else {
         const section = BLACKBOARD_KEYS.includes(act.key) ? act.key : BLACKBOARD_KEYS.includes(act.category) ? act.category : "findings";
         mergeBlackboard(m, { [section]: [text] }, "write_memory");
@@ -1373,16 +1382,21 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         let problem = memoryProblem(text, { key: act.key || "" });
         if (!problem && isReadOnlyReviewMission(m) && act.durable !== true) problem = "read-only review: reusable lessons need durable: true";
         const key = memoryKey(text, act.key);
+        const explicitKey = hasExplicitMemoryKey(act.key, text);
+        const correction = explicitKey && act.correction === true;
+        let updateExisting = false;
         if (!problem) {
           const scope = memoryScopes.get(scopeId);
-          const dup = findDuplicateMemory({ scope, text, key });
+          const dup = findDuplicateMemory({ scope, text, key, correction });
           if (dup) problem = "duplicate of " + dup.kind + " memory";
+          updateExisting = explicitKey && (scope.items || []).some((it) =>
+            (it.status || "active") === "active" && it.type !== "check" && String(it.key || "").toLowerCase() === key.toLowerCase());
         }
         if (problem) {
           const e = new Error(problem);
           throw e;
         }
-        memoryScopes.appendItem(scopeId, { key, type: act.entryType || act.noteType || null, text, author: { kind: "agent", name: who }, source: { missionId: m.id, prUrl: missionPrUrl(m) }, projectId: (m.projectIds && m.projectIds[0]) || null });
+        memoryScopes.appendItem(scopeId, { key, correction, updateExisting, type: act.entryType || act.noteType || null, text, author: { kind: "agent", name: who }, source: { missionId: m.id, prUrl: missionPrUrl(m) }, projectId: (m.projectIds && m.projectIds[0]) || null });
       } catch (e) {
         recordDecision(m, {
           action: "write_memory_denied",

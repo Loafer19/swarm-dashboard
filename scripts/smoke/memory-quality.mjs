@@ -132,7 +132,8 @@ check("review and audit missions yield only explicitly flagged lessons", () => {
     assert.equal(isReadOnlyReviewMission({ title: "x", ...extra }), true);
     assert.deepEqual(generate(id, [], extra), []);
     assert.deepEqual(generate(id, [lesson(junk[9]), lesson(junk[18])], extra), []);
-    assert.deepEqual(generate(id, [{ text: keepers[0] }], extra), []);
+    // Ordinary coordination notes remain excluded; only the dedicated lessons list flags a durable lesson.
+    assert.deepEqual(generate(id, [], { ...extra, blackboard: { findings: [keepers[0]] } }), []);
   }
   assert.equal(isReadOnlyReviewMission({ title: "Implement feature", goal: "Implement caching and ask for a review." }), false);
   assert.equal(generate(id, [lesson(keepers[1])], { reviewOnly: true }).length, 1);
@@ -249,6 +250,76 @@ check("manual promotion filters and dedupes", () => {
   assert.equal(b.item.text, keepers[4]);
   assert.notEqual(a.item.key, b.item.key);
   assert.equal(scopes.get(project).items.filter((i) => i.id === a.item.id)[0].text, ukrainian[2]);
+});
+
+check("durable lessons and implementation missions are not mistaken for coordination", () => {
+  const durable = [
+    "Use only 2 database connections per worker process because the hosting database limits concurrent connections.",
+    "Do not retry database transactions automatically after a validation error; return the error to the caller.",
+    "The supervisor action request_review creates a reviewer worker and records the requested branch.",
+    "Read-only access to the audit log is provided by GET /api/audit, which paginates results by cursor.",
+    "The scheduler starts one worker per queue and stores processed event identifiers in SQLite.",
+  ];
+  for (const t of durable) assert.equal(memoryProblem(t), null, t);
+  for (const m of [
+    { title: "Audit log export", goal: "Add CSV export for the audit log." },
+    { title: "Add review history", goal: "Store the results of read-only reviews in SQLite." },
+    { title: "Review PR #12 and fix regressions", goal: "Review PR #12 and fix the reported regressions." },
+  ]) assert.equal(isReadOnlyReviewMission(m), false, JSON.stringify(m));
+});
+
+check("generated key collisions preserve separate entries", () => {
+  const id = scope();
+  const original = "SQLite database connections use WAL mode to allow concurrent readers.";
+  const existing = scopes.appendItem(id, { key: "sqlite-database-connections", text: original });
+  const other = "SQLite database connections must close before the container copies files during shutdown.";
+  const ps = generate(id, [lesson(other)]);
+  assert.equal(ps.length, 1);
+  assert.equal(ps[0].op, "add");
+  assert.notEqual(ps[0].key, existing.key);
+  retro.approve(ps[0].id);
+  assert.equal(scopes.get(id).items.find((i) => i.id === existing.id).text, original);
+
+  scopes.appendItem(id, {
+    key: existing.key,
+    text: "SQLite database connections enable foreign keys because cascading deletes depend on that setting.",
+    author: { kind: "agent", name: "Supervisor" },
+    source: { missionId: "test-direct" },
+  });
+  const m1 = make();
+  const promoted = scopes.promoteFromMission({
+    missionId: m1.id, targetScopeId: id, category: "findings", key: "findings",
+    text: "SQLite database connections are opened lazily when the first storage operation arrives.",
+  });
+  assert.notEqual(promoted.item.key, existing.key);
+  assert.equal(scopes.get(id).items.length, 4);
+  assert.equal(scopes.get(id).items.find((i) => i.id === existing.id).text, original);
+});
+
+check("explicit corrections can replace active and stale entries", () => {
+  const id = scope();
+  const old = "Database backups use the online backup API to preserve writes that are still in the journal.";
+  const corrected = "Database backups use VACUUM INTO statements to preserve writes that are still in the journal.";
+  const it = scopes.appendItem(id, { key: "database-backups", text: old });
+  assert.equal(generate(id, [lesson(old, { key: "database-backups" })]).length, 0);
+  const ps = generate(id, [lesson(corrected, { key: "database-backups", correction: true })]);
+  assert.equal(ps.length, 1);
+  assert.equal(ps[0].targetEntryId, it.id);
+  retro.approve(ps[0].id);
+  assert.equal(scopes.get(id).items.find((i) => i.id === it.id).text, corrected);
+
+  scopes.updateItem(id, it.id, { status: "stale" });
+  assert.equal(generate(id, [lesson(corrected, { key: "database-backups", correction: true })]).length, 0);
+  const next = "Database backups use VACUUM INTO statements to preserve records that are still in the journal.";
+  const stale = generate(id, [lesson(next, { key: "database-backups", correction: true })]);
+  assert.equal(stale.length, 1);
+  assert.equal(stale[0].op, "supersede");
+  retro.approve(stale[0].id);
+  assert.equal(scopes.get(id).items.filter((i) => i.status === "active" && i.key === "database-backups")[0].text, next);
+
+  const [rejected] = generate(id, [lesson(ukrainian[2], { key: "migrations" })]);
+  retro.reject(rejected.id);
+  assert.equal(generate(id, [lesson(ukrainian[2], { key: "migrations", correction: true })]).length, 0);
 });
 
 const review = make({ reviewOnly: true, title: "PR review #12" });
