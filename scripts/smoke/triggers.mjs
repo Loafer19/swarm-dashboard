@@ -224,7 +224,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 // 5. Full HTTP server E2E: CRUD, webhook HMAC/401/413/429, global pause, sync_events
 
 // 4b. Overlap skip/queue sees triggerId on presented missions, stop drains the queue,
-// queued deliveries survive a restart, and queued deliveries survive a restart.
+// queued deliveries survive a restart, list-valued webhook filters, reviewOnly flag.
 {
   const { createMissions } = await import("../../server/store/missions.js");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-triggers-overlap-"));
@@ -235,7 +235,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
   missions.setTriggers(eng);
   const mk = (name, concurrency) => eng.create({
     name, kind: "webhook", concurrency,
-    target: { type: "mission", missionTemplate: { goal: "Review PR {{payload.number}}" } },
+    webhook: { filter: { pathEquals: [{ path: "action", value: "opened, ready_for_review, reopened" }] } },
+    target: { type: "mission", missionTemplate: { goal: "Review PR {{payload.number}}", reviewOnly: true } },
   });
   const hook = (t, payload) => {
     const body = Buffer.from(JSON.stringify(payload));
@@ -245,14 +246,19 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const q = mk("Queue overlap", "queue");
+  assert.deepEqual(q.webhook.filter.pathEquals[0].value, "opened, ready_for_review, reopened");
+  assert.equal(q.target.missionTemplate.reviewOnly, true);
   const a = hook(q, { action: "opened", number: 1 });
   assert.equal(a.status, "fired");
   const presented = missions.list().find((m) => m.id === a.run.missionId);
   assert.equal(presented.triggerId, q.id, "presented mission exposes triggerId");
-  const b = hook(q, { action: "opened", number: 2 });
+  assert.equal(presented.reviewOnly, true, "presented mission exposes reviewOnly");
+  assert.equal(missions.get(a.run.missionId).reviewOnly, true);
+  const b = hook(q, { action: "ready_for_review", number: 2 });
   assert.equal(b.status, "queued", "second delivery is queued while the first mission runs");
-  const c = hook(q, { action: "opened", number: 3 });
+  const c = hook(q, { action: "reopened", number: 3 });
   assert.equal(c.status, "queued");
+  assert.equal(hook(q, { action: "closed", number: 4 }).status, "ignored");
   assert.equal(eng.get(q.id).queueLength, 2);
 
   // Restart: a fresh engine reads the persisted queue.
@@ -300,7 +306,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
   assert.equal(missions.get(plainRun.run.missionId).reviewOnly, false);
   const kept = eng2.update(ro.id, { name: "Review only renamed" });
   assert.equal(kept.target.missionTemplate.reviewOnly, true, "update without the flag keeps reviewOnly");
-  console.log("triggers overlap/queue smoke: ok");
+
+  // Array form of a list value round-trips and matches.
+  const arr = eng.create({
+    name: "Array filter", kind: "webhook", concurrency: "allow",
+    webhook: { filter: { pathEquals: [{ path: "action", values: ["opened", "reopened"] }] } },
+    target: { type: "mission", missionTemplate: { goal: "Review {{payload.number}}" } },
+  });
+  assert.deepEqual(arr.webhook.filter.pathEquals[0].value, ["opened", "reopened"]);
+  assert.equal(hook(arr, { action: "reopened", number: 1 }).status, "fired");
+  assert.equal(hook(arr, { action: "closed", number: 1 }).status, "ignored");
+  assert.equal(matchWebhookFilter({ pathEquals: [{ path: "draft", value: "false" }] }, { draft: false }).matched, true);
+  console.log("triggers overlap/queue/filter smoke: ok");
 }
 
 function freePort() {

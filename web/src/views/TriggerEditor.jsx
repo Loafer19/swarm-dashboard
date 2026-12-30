@@ -705,7 +705,7 @@ export default function TriggerEditor({
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs text-white/70">Payload JSON filters</label>
+                    <label className="text-xs text-white/70" title="Separate several accepted values with commas; the field matches any of them.">Payload JSON filters (comma = any of)</label>
                     <Button
                       type="button"
                       variant="ghost"
@@ -740,13 +740,13 @@ export default function TriggerEditor({
                       </div>
                       <div className="col-span-5">
                         <Input
-                          value={rule.value}
+                          value={Array.isArray(rule.value) ? rule.value.join(", ") : rule.value}
                           onChange={(e) => patch((p) => {
                             const next = [...p.webhook.filter.pathEquals];
                             next[idx] = { ...next[idx], value: e.target.value };
                             return { ...p, webhook: { ...p.webhook, filter: { ...p.webhook.filter, pathEquals: next } } };
                           })}
-                          placeholder="opened"
+                          placeholder="opened, reopened"
                           className="mono text-xs"
                         />
                       </div>

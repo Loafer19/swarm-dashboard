@@ -99,6 +99,14 @@ function extractLabels(payload) {
   return out;
 }
 
+// A pathEquals rule accepts one value, a comma-separated list ("opened, reopened") or an array
+// (value: [...] or values: [...]). The payload value must equal any of them (case-insensitive).
+export function expectedValues(rule) {
+  const raw = Array.isArray(rule?.values) ? rule.values : Array.isArray(rule?.value) ? rule.value : String(rule?.value ?? "").split(",");
+  const out = raw.map((v) => String(v ?? "").trim().toLowerCase()).filter(Boolean);
+  return out.length ? out : [""];
+}
+
 export function matchWebhookFilter(filter, payload, headers = {}) {
   if (!filter || typeof filter !== "object") return { matched: true };
   if (filter.headerEvent && String(filter.headerEvent).trim()) {
@@ -117,9 +125,9 @@ export function matchWebhookFilter(filter, payload, headers = {}) {
     for (const rule of filter.pathEquals) {
       const p = String(rule?.path || "").trim();
       if (!p) continue;
-      const expected = String(rule?.value ?? "").trim();
+      const expected = expectedValues(rule);
       const actual = getPath(payload, p);
-      if (actual === undefined || String(actual).toLowerCase() !== expected.toLowerCase()) {
+      if (actual === undefined || !expected.includes(String(actual).trim().toLowerCase())) {
         return { matched: false, reason: "path_mismatch:" + p };
       }
     }
@@ -132,6 +140,13 @@ export function matchWebhookFilter(filter, payload, headers = {}) {
     }
   }
   return { matched: true };
+}
+
+function normalizeRuleValue(r) {
+  const list = Array.isArray(r.values) ? r.values : Array.isArray(r.value) ? r.value : null;
+  if (!list) return String(r.value ?? "").trim().slice(0, 200);
+  const vals = [...new Set(list.map((v) => String(v ?? "").trim()).filter(Boolean))].slice(0, 20);
+  return vals.length === 1 ? vals[0].slice(0, 200) : vals.map((v) => v.slice(0, 200));
 }
 
 function normalizeTriggerInput(input = {}, existing = null) {
@@ -166,7 +181,7 @@ function normalizeTriggerInput(input = {}, existing = null) {
       ? rf.pathEquals
           .filter((r) => r && String(r.path || "").trim())
           .slice(0, 20)
-          .map((r) => ({ path: String(r.path).trim().slice(0, 120), value: String(r.value ?? "").trim().slice(0, 200) }))
+          .map((r) => ({ path: String(r.path).trim().slice(0, 120), value: normalizeRuleValue(r) }))
       : [];
     webhook = {
       githubComments: (raw.githubComments ?? existing?.webhook?.githubComments) === true,
