@@ -714,15 +714,21 @@ function weakening(oldText, newModel) {
     }
     for (const v of fl.f.check || []) if (!(now.f.check || []).includes(v)) issues.push("flow " + id + " check removed or changed: " + v);
     for (const v of fl.f.effects || []) if (!(now.f.effects || []).includes(v)) issues.push("flow " + id + " effect removed or changed: " + v);
+    for (const v of now.f.never || []) if (!(fl.f.never || []).includes(v)) issues.push("flow " + id + " never added (any edit to a scenario needs owner approval): " + v);
+    for (const v of now.f.effects || []) if (!(fl.f.effects || []).includes(v)) issues.push("flow " + id + " effect added (any edit to a scenario needs owner approval): " + v);
+    for (const v of now.f.check || []) if (!(fl.f.check || []).includes(v)) issues.push("flow " + id + " check added (any edit to a scenario needs owner approval): " + v);
     const nv = new Map(flowVariants(now).map((v) => [v.name, v]));
+    for (const v of flowVariants(now)) if (!flowVariants(fl).some((o) => o.name === v.name)) issues.push("flow " + id + " variant " + v.name + " added (any edit to a scenario needs owner approval)");
     for (const v of flowVariants(fl)) {
       const b = nv.get(v.name);
       if (!b) { issues.push("flow " + id + " variant " + v.name + " deleted"); continue; }
       if (b.result !== v.result) issues.push("flow " + id + " variant " + v.name + " result changed: " + v.result + " -> " + b.result);
       if (b.check !== v.check) issues.push("flow " + id + " variant " + v.name + " check removed or changed: " + v.check);
       if (b.effects !== v.effects) issues.push("flow " + id + " variant " + v.name + " effects removed or changed: " + v.effects);
+      if (b.when !== v.when) issues.push("flow " + id + " variant " + v.name + " condition changed: " + v.when + " -> " + b.when);
     }
     for (const st of words(fl.f.steps)) if (!words(now.f.steps).includes(st)) issues.push("flow " + id + " step removed or changed: " + st);
+    if (words(fl.f.steps).join(" ") !== words(now.f.steps).join(" ") && words(fl.f.steps).every((st) => words(now.f.steps).includes(st))) issues.push("flow " + id + " steps added or reordered: " + words(now.f.steps).join(" "));
   }
   for (const [id, r] of old.rules) {
     const now = newModel.rules.get(id);
@@ -864,11 +870,11 @@ function check() {
   for (const u of uniq(lastUnresolvedClients)) lines.push("unresolved client call (not linked): " + u);
   lines.push("parts " + model.parts.size + ", folders " + model.folders.size + ", links " + model.links.length + ", objects " + model.objects.size + ", rules " + model.rules.size + ", flows " + model.flows.size + (unchecked.length ? " (unchecked: " + unchecked.join(" ") + ")" : ""));
   if (problems.length) { lines.push("FAIL " + problems.length + " problem(s):"); problems.forEach((p) => lines.push("  " + p)); }
+  const approved = process.env.MAP_APPROVE_WEAKENING === "1" || (process.env.MAP_APPROVE_LABELS || "").split(",").map((x) => x.trim()).includes("map-approved");
   if (weak.length) {
-    lines.push((process.env.MAP_APPROVE_WEAKENING === "1" ? "WEAKENED (approved by the owner: map-approved label or MAP_APPROVE_WEAKENING=1)" : "WEAKENED vs " + base.ref + ": needs owner approval (PR label map-approved)") + ":");
+    lines.push((approved ? "WEAKENED (approved by the owner: map-approved label or MAP_APPROVE_WEAKENING=1)" : "WEAKENED vs " + base.ref + ": needs owner approval (PR label map-approved)") + ":");
     weak.forEach((w) => lines.push("  " + w));
   } else lines.push(base ? (base.text ? "contracts: no weakening vs " + base.ref : "contracts: base " + base.ref + " has no map yet") : "contracts: base branch not available, weakening not compared");
-  const approved = process.env.MAP_APPROVE_WEAKENING === "1" || (process.env.MAP_APPROVE_LABELS || "").split(",").map((x) => x.trim()).includes("map-approved");
   const fail = problems.length > 0 || (weak.length > 0 && !approved);
   if (!fail) lines.push("OK");
   return { text: lines.join("\n"), fail };
