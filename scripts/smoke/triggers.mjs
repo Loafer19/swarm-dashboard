@@ -471,6 +471,98 @@ try {
   }
   assert.equal((await fetch(baseUrl + "/api/health")).status, 200);
 
+  // Trigger mission project resolution + supervisor dispatch failure ends the mission.
+  {
+    const { createMissions } = await import("../../server/store/missions.js");
+    const { initRegistry } = await import("../../server/adapters/registry.js");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-triggers-project-"));
+    process.env.SWARM_DATA_DIR = tmp;
+    process.env.SWARM_ADAPTER = "local";
+    openDatabase();
+    const projectList = [
+      { id: "proj-swarm-dashboard", name: "Swarm Dashboard", repos: [{ slug: "Loafer19/swarm-dashboard", path: "/data/repos/swarm-dashboard" }] },
+      { id: "proj-vivi", name: "vivi", repos: [{ slug: "Loafer19/vivi", path: "/data/repos/vivi" }] },
+    ];
+    const projects = {
+      list: () => projectList,
+      get: (id) => { const p = projectList.find((x) => x.id === id); if (!p) { const e = new Error("project not found"); e.status = 404; throw e; } return p; },
+      inferProjectIdsForMission: () => [],
+    };
+    const agents = [{ id: "sup", name: "Architect", role: "architect" }];
+    const memory = { state: { agents, runs: [] }, sendAll() {} };
+    const missions = createMissions({ memory, refresh: () => {}, projects });
+    const eng = createTriggers({ missions, playbooks: null, projects });
+    missions.setTriggers(eng);
+    const mk = (name, projectId) => eng.create({
+      name, kind: "webhook", concurrency: "allow",
+      webhook: { filter: { headerEvent: "pull_request" } },
+      target: { type: "mission", missionTemplate: { title: "PR review #{{payload.number}}", goal: "Review PR {{payload.number}}", projectId, reviewOnly: true } },
+    });
+    const hook = (t, repo, number) => {
+      const body = Buffer.from(JSON.stringify({ action: "opened", number, repository: { full_name: repo }, pull_request: { number, draft: false } }));
+      const sig = "sha256=" + crypto.createHmac("sha256", t.webhook.secret).update(body).digest("hex");
+      return eng.handleWebhook(t.id, { rawBody: body, headers: { "x-swarm-signature": sig, "x-github-event": "pull_request" } });
+    };
+
+    const kept = mk("Configured project", "proj-swarm-dashboard");
+    const updated = eng.update(kept.id, { name: "Configured project renamed" });
+    assert.equal(updated.target.missionTemplate.projectId, "proj-swarm-dashboard", "partial update keeps the template project");
+    const r1 = hook(kept, "Loafer19/swarm-dashboard", 69);
+    assert.equal(r1.status, "fired");
+    assert.deepEqual(missions.get(r1.run.missionId).projectIds, ["proj-swarm-dashboard"], "configured trigger project is passed to the mission");
+
+    const lost = mk("Lost project", "");
+    const r2 = hook(lost, "Loafer19/swarm-dashboard", 70);
+    assert.equal(r2.status, "fired");
+    assert.deepEqual(missions.get(r2.run.missionId).projectIds, ["proj-swarm-dashboard"], "missing template project resolves by webhook repository");
+    const r3 = hook(lost, "Loafer19/vivi", 157);
+    assert.deepEqual(missions.get(r3.run.missionId).projectIds, ["proj-vivi"], "repository match picks the matching project, not another one");
+
+    const gone = mk("Deleted project", "proj-deleted");
+    const r4 = hook(gone, "Loafer19/swarm-dashboard", 71);
+    assert.deepEqual(missions.get(r4.run.missionId).projectIds, ["proj-swarm-dashboard"], "deleted template project falls back to the repository match");
+    for (const r of [r1, r2, r3, r4]) missions.stop(r.run.missionId, "smoke");
+
+    // Supervisor dispatch failure: mission ends as failed with the error visible.
+    const registry = initRegistry({ memory, demoStore: {} });
+    const calls = [];
+    const stub = {
+      id: "local",
+      peekRuns: () => [],
+      getRunLog: async () => [],
+      getComments: () => [],
+      stopRun: async () => {},
+      closeIssue: async () => {},
+      async createTask(payload) {
+        calls.push(payload);
+        const e = new Error("bad projectId");
+        e.status = 400;
+        throw e;
+      },
+    };
+    registry.local = stub;
+    registry.demo = stub;
+    registry.paperclip = stub;
+    const failing = missions.create({
+      title: "PR review #69", goal: "Review PR 69", adapterMode: "local", supervisorAgentId: "sup",
+      projectIds: ["proj-swarm-dashboard"], triggerId: kept.id, reviewOnly: true, requireIntegrationGate: false,
+    });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let view = missions.get(failing.id);
+    for (let i = 0; i < 100 && view.status === "running"; i++) {
+      await missions.tick();
+      await sleep(20);
+      view = missions.get(failing.id);
+    }
+    assert.ok(calls.length >= 1, "supervisor dispatch was attempted");
+    assert.equal(calls[0].projectId, "proj-swarm-dashboard");
+    assert.equal(view.status, "failed", "dispatch failure ends the mission as failed");
+    assert.match(String(view.error || ""), /Supervisor dispatch failed: bad projectId/);
+    assert.ok(view.finishedAt, "failed mission has finishedAt");
+    assert.ok((view.decisions || []).some((d) => d.action === "error" && /bad projectId/.test(d.summary)), "decision records the dispatch error");
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
   console.log("triggers smoke: ok");
 } finally {
   if (srv?.child && srv.child.exitCode == null) srv.child.kill("SIGTERM");

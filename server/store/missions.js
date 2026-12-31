@@ -3330,9 +3330,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       broadcast(m);
     } catch (e) {
       m.supervisorRun.status = "failed";
-      recordDecision(m, { action: "error", summary: "Supervisor dispatch failed: " + String(e.message || e).slice(0, 140) });
-      save();
-      broadcast(m);
+      const message = "Supervisor dispatch failed: " + String(e.message || e).slice(0, 140);
+      recordDecision(m, { action: "error", summary: message });
+      // Nothing can wake the supervisor again after a failed dispatch (no run, no workers),
+      // so end the mission instead of leaving it running forever.
+      if (m.status === "running") finishMission(m, "failed", { error: message, summary: message });
+      else {
+        save();
+        broadcast(m);
+      }
     }
   }
 
