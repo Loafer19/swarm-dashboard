@@ -279,7 +279,8 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
                   id={"drawer-local-on-" + localConfig.id}
                   checked={form.enabled}
                   onCheckedChange={(on) => setForm((prev) => ({ ...prev, enabled: on }))}
-                  label={form.enabled ? "Enabled" : "Disabled"}
+                  label="Enabled"
+                  ariaLabel={form.enabled ? "Agent enabled" : "Agent disabled"}
                 />
               )}
             </div>

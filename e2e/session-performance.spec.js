@@ -109,7 +109,7 @@ test("3D graph updates statuses in place and rebuilds for added or removed agent
   try {
     await page.goto("/?view=projects");
     await page.getByRole("tab", { name: "Swarm", exact: true }).click();
-    await page.getByRole("button", { name: "3D", exact: true }).click();
+    await page.getByRole("radio", { name: "3D", exact: true }).click();
     const hub = page.locator(".node-label.hub");
     await expect(hub).toHaveCount(1);
     await page.evaluate(() => {
@@ -231,7 +231,7 @@ test("3D graph rebuilds changed dependency and handoff connections", async ({ pa
   try {
     await page.goto("/?view=projects");
     await page.getByRole("tab", { name: "Swarm", exact: true }).click();
-    await page.getByRole("button", { name: "3D", exact: true }).click();
+    await page.getByRole("radio", { name: "3D", exact: true }).click();
     await expect(page.locator(".node-label.hub")).toHaveCount(1);
     await expect.poll(async () => (await graph())?.relations).toEqual([]);
 
