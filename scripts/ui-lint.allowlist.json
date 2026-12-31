@@ -1,0 +1,2867 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#07080b",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#38bdf8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#3ddc97",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#555a68",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#8b90a0",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#a78bfa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#f5c542",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#ff3b5c",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/App.jsx",
+      "excerpt": "#ff5500",
+      "count": 2
+    },
+    {
+      "rule": "raw-h1",
+      "file": "web/src/App.jsx",
+      "excerpt": "<h1 className=\"text-xl font-semibold\">Enter dashboard password</h1>",
+      "count": 1
+    },
+    {
+      "rule": "raw-h1",
+      "file": "web/src/App.jsx",
+      "excerpt": "<h1 className=\"text-xl font-semibold\">Server unreachable</h1>",
+      "count": 1
+    },
+    {
+      "rule": "custom-back",
+      "file": "web/src/features/CommandPalette.jsx",
+      "excerpt": "<button type=\"button\" onClick={() => setPendingRun(null)} className=\"h-control px-3 glass mono text-[11px]\">",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#22d3ee",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#38bdf8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#3ddc97",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#a78bfa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#f472b6",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#f5c542",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#fb7185",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/LogTerminal.jsx",
+      "excerpt": "#ff7a33",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/MissionsPanel.jsx",
+      "excerpt": "#ff5500",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#06281a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#101319",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#141821",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#171b24",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#262c3a",
+      "count": 14
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#3ddc97",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#8b90a0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#e8eaf0",
+      "count": 5
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#ff5500",
+      "count": 14
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "#fff",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "rgba(0, 0, 0, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "rgba(0, 0, 0, 0.66)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "rgba(61, 220, 151, 0.18)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/onboarding.css",
+      "excerpt": "rgba(61, 220, 151, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "custom-back",
+      "file": "web/src/features/OnboardingModal.jsx",
+      "excerpt": "<Button variant=\"secondary\" size=\"sm\" onClick={() => setStep(step - 1)} disabled={step === 0} data-ob-back=\"1\">",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/roleIcons.jsx",
+      "excerpt": "#60a5fa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#090b10",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#22d3ee",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#34d399",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#38bdf8",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#60a5fa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#818cf8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#a78bfa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#c084fc",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#f472b6",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#f59e0b",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#facc15",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#fb7185",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/RolesManager.jsx",
+      "excerpt": "#fb923c",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/Scrubber.jsx",
+      "excerpt": "#0c0e13",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/Scrubber.jsx",
+      "excerpt": "#2f6bff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/Scrubber.jsx",
+      "excerpt": "#3ddc97",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/Scrubber.jsx",
+      "excerpt": "#f5c542",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/Scrubber.jsx",
+      "excerpt": "#ff2d55",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/Scrubber.jsx",
+      "excerpt": "#ff5500",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/SettingsDrawer.jsx",
+      "excerpt": "#3ddc97",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/features/SettingsDrawer.jsx",
+      "excerpt": "#8b90a0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/heatmap.js",
+      "excerpt": "#38bdf8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/heatmap.js",
+      "excerpt": "#a78bfa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/heatmap.js",
+      "excerpt": "#f5c542",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/heatmap.js",
+      "excerpt": "#ff5500",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#000",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#000000",
+      "count": 5
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#00f0ff",
+      "count": 6
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#030303",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#03030c",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0369a1",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#047857",
+      "count": 5
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#050505",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#060513",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#07080b",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#09081a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#09090b",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0b0b0d",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0b0c10",
+      "count": 5
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0b7a52",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0c0b22",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0c0e13",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0f766e",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#0f7a4d",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#10b981",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#111",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#141416",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#147a52",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#157a52",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#171b24",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#191d27",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#1a1a20",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#1c1917",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#1d4ed8",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#1e1629",
+      "count": 25
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#1f2328",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#1f9d6a",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#222228",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#262c3a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#2a2a32",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#2c2b28",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#34d399",
+      "count": 8
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#38bdf8",
+      "count": 13
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#39ff88",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#3ddc97",
+      "count": 27
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#3f3d38",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#475569",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#4c3fb5",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#4d7c0f",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#55534d",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#56466b",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#5b3fc4",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#5b4d68",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#5cf0b0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#5cf6ff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#5eead4",
+      "count": 6
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#60a5fa",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#6b6860",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#6d28d9",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#6ee7b7",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#7dd3fc",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#7df9ff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#8a5a00",
+      "count": 7
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#8b90a0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#8fd8ff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#92400e",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#939bb0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#93c5fd",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#94a3b8",
+      "count": 5
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#9a3412",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#9aa",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#9fb4e8",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#a3e635",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#a78bfa",
+      "count": 10
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#a8b0c4",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#b3123a",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#b42318",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#b7c0d6",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#b8430a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#b91c1c",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#be123c",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#be185d",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#c2183f",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#c2185b",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#c2410c",
+      "count": 7
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#c4b5fd",
+      "count": 13
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#c9d4ff",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#cbd5e1",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#cfcbc1",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#d5d9e4",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#d6246e",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#d6fbff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#d92645",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#d9480f",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#dbeafe",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#dcfce7",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#dddad2",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#e2e8f0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#e64d00",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#e6b325",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#e6e8ee",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#e6fbff",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ef4444",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#f4f3ef",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#f59e0b",
+      "count": 7
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#f5c542",
+      "count": 28
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#f87171",
+      "count": 13
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#f8fafc",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#f9a8d4",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#faf5f8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#faf9f6",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fbbf24",
+      "count": 8
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fca5a5",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fcd34d",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fcee0a",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fdba74",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fde047",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fde68a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fdf2f7",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fee2e2",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fef3c7",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff2a85",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff3b5c",
+      "count": 7
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff4d8d",
+      "count": 5
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff5500",
+      "count": 12
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff6a1a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff6b81",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff6ba1",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff6fb0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff7a33",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff7a3d",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff7ab8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff8a4c",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff8fa3",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ff9a9a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ffb088",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ffb27a",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ffb3c0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ffd2b0",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ffe3ef",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fff",
+      "count": 15
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#fff7fb",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "#ffffff",
+      "count": 19
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.05)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.06)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.15)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.25)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.28)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.35)",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.4)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.45)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.55)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 0, 0, 0.7)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.045)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.06)",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.16)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.18)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.26)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.3)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.4)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.6)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.7)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.75)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0, 240, 255, 0.8)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0,0,0,.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(0,0,0,0.32)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(12, 11, 34, 0.92)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(12, 11, 34, 0.96)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(12, 14, 19, 0.96)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(12, 14, 19, 0.97)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(127, 127, 127, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(138, 90, 0, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(148, 163, 184, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(148, 163, 184, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(15, 122, 77, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(15, 122, 77, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(15, 122, 77, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(15, 122, 77, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(154, 52, 18, 0.8)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(16, 185, 129, 0.12)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(167, 139, 250, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(18, 16, 46, 0.92)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(180, 35, 24, 0.07)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(180, 35, 24, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(180, 35, 24, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(180, 35, 24, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(183, 121, 31, 0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(194, 65, 12, 0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(196, 181, 253, 0.3)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(196, 181, 253, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(20, 20, 22, 0.03)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(20, 20, 22, 0.035)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(20, 20, 22, 0.045)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(20, 20, 22, 0.05)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(20, 20, 22, 0.08)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(20, 20, 22, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(20, 20, 22, 0.3)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(217, 38, 69, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(217, 38, 69, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(236, 238, 244, 0.92)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(245, 158, 11, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(245, 158, 11, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(245, 158, 11, 0.16)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(245, 197, 66, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(245, 197, 66, 0.16)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(245, 197, 66, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(248, 113, 113, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(248, 113, 113, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(248, 113, 113, 0.16)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(248, 113, 113, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(248, 113, 113, 0.4)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(248, 113, 113, 0.65)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(249, 115, 22, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(249, 115, 22, 0.18)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(249, 115, 22, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(249, 115, 22, 0.6)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(251, 191, 36, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(251, 191, 36, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(251, 191, 36, 0.38)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(251, 191, 36, 0.4)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(251, 191, 36, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(251, 191, 36, 0.7)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(252, 238, 10, 0.10)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(252, 238, 10, 0.7)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(254, 202, 202, 0.9)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 106, 26, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 106, 26, 0.22)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 122, 48, 0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 140, 70, 0.85)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.018)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.03)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.04)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.05)",
+      "count": 6
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.06)",
+      "count": 7
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.07)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.08)",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.1)",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.12)",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.14)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.16)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.2)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.28)",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.42)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.5)",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.55)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.65)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.72)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.75)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 255, 255, 0.8)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 42, 133, 0.12)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 42, 133, 0.14)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 42, 133, 0.16)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 42, 133, 0.45)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 42, 133, 0.7)",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 59, 92, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 59, 92, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 59, 92, 0.12)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 59, 92, 0.2)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 59, 92, 0.4)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 59, 92, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 59, 92, 0.55)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 77, 141, 0.16)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 77, 141, 0.18)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 77, 141, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 80, 80, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 80, 80, 0.3)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.07)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.10)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.16)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.18)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.24)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.45)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.5)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 85, 0, 0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 90, 90, 0.05)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255, 90, 90, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,.08)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,0.015)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,0.045)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,0.06)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,0.07)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,0.12)",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,0.14)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,255,255,0.25)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,85,0,0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,85,0,0.45)",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(255,85,0,0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(30, 22, 41, 0.22)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(31, 157, 106, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(31, 157, 106, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(31, 157, 106, 0.5)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(31, 157, 106, 0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(52, 211, 153, 0.32)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(52, 211, 153, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(56, 120, 255, 0.05)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(56, 189, 248, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(57, 255, 136, 0.10)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(57, 255, 136, 0.55)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(59, 130, 246, 0.16)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(59, 130, 246, 0.28)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(6, 5, 19, 0.94)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(61, 220, 151, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(61, 220, 151, 0.14)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(61, 220, 151, 0.35)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(61, 220, 151, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(61, 220, 151, 0.6)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(7, 8, 11, 0.94)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(71, 85, 105, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(71, 85, 105, 0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/styles.css",
+      "excerpt": "rgba(96, 165, 250, 0.4)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#000000",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#00f0ff",
+      "count": 6
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#060513",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#0ea5e9",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#101319",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#10b981",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#141416",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#171b24",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#1d84c7",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#1e1629",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#1f9d6a",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#39ff88",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#3a3f4b",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#4b5563",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#55534d",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#5b4d68",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#5b5a8a",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#666a78",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#667088",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#6b7280",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#77746c",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#7a79a8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#7c5cd6",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#7df9ff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#88aaff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#8a877f",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#8b5cf6",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#8b7f99",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#8fd8ff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#94a3b8",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#a7adbd",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#b7791f",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#b967ff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#bfe6fb",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#c9c5ba",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#d6246e",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#d92645",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#d9480f",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#e64d00",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#e6e8ee",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#e6fbff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ef4444",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#f3b6cf",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#f4f3ef",
+      "count": 4
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#f59e0b",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#f5c542",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#f8fafc",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#faf5f8",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#fcee0a",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ff2a85",
+      "count": 6
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ff4d8d",
+      "count": 5
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ff5500",
+      "count": 14
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ff6a1f",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ff7a33",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ffb088",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ffd1e3",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "#ffffff",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(0, 0, 0, 0)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(0, 240, 255, 0.12)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(14, 165, 233, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(148, 163, 184, 0.03)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(16, 19, 25, 0)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(20, 20, 22, 0.04)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(244, 243, 239, 0)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(250, 245, 248, 0)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(255, 120, 60, 0.10)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(255, 42, 133, 0.06)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(255, 77, 141, 0.14)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(255, 85, 0, 0.07)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(255, 85, 0, 0.08)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(6, 5, 19, 0)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/theme.js",
+      "excerpt": "rgba(90, 110, 160, 0.05)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/MatrixView.jsx",
+      "excerpt": "#f87171",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/PlaybooksView.jsx",
+      "excerpt": "#22d3ee",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/PlaybooksView.jsx",
+      "excerpt": "#38bdf8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/PlaybooksView.jsx",
+      "excerpt": "#3ddc97",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/PlaybooksView.jsx",
+      "excerpt": "#a78bfa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/PlaybooksView.jsx",
+      "excerpt": "#f5c542",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/PlaybooksView.jsx",
+      "excerpt": "#fb923c",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/PlaybooksView.jsx",
+      "excerpt": "#ff2a85",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/ProjectsView.jsx",
+      "excerpt": "#38bdf8",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/ProjectsView.jsx",
+      "excerpt": "#3ddc97",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/ProjectsView.jsx",
+      "excerpt": "#a78bfa",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/ProjectsView.jsx",
+      "excerpt": "#f472b6",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/ProjectsView.jsx",
+      "excerpt": "#f5c542",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/ProjectsView.jsx",
+      "excerpt": "#ff5500",
+      "count": 4
+    },
+    {
+      "rule": "page-container",
+      "file": "web/src/views/ProjectsView.jsx",
+      "excerpt": "max-w-4xl :: space-y-4 max-w-4xl",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm2D.jsx",
+      "excerpt": "#1e1629",
+      "count": 3
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "0x101319",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "0x1e1629",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "0x667088",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "0x88aaff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "0xff5500",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "0xffffff",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "rgba(255,255,255,0.45)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "rgba(255,255,255,0)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/Swarm3D.jsx",
+      "excerpt": "rgba(255,255,255,1)",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/TimelineView.jsx",
+      "excerpt": "#0b0d12",
+      "count": 1
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/TimelineView.jsx",
+      "excerpt": "#0c0e13",
+      "count": 2
+    },
+    {
+      "rule": "hardcoded-color",
+      "file": "web/src/views/TimelineView.jsx",
+      "excerpt": "#8b90a0",
+      "count": 1
+    },
+    {
+      "rule": "unnamed-switch",
+      "file": "web/src/views/TriggerEditor.jsx",
+      "excerpt": "<Toggle id=\"trigger-github-comments\" checked={form.webhook.githubComments === true} onCheckedChange={(v) => patch((p) => ({ ...p, webhook: { ...p.webhook, githubComments: v } }))} ",
+      "count": 1
+    }
+  ]
+}
