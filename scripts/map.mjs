@@ -663,6 +663,19 @@ function changedFiles(args) {
   return sorted(set);
 }
 
+
+function importersOfMissing(target) {
+  const out = [];
+  for (const f of repoFiles().filter(isSource)) {
+    const src = read(f);
+    for (const m of src.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.[^"']+)["']/g)) {
+      const p = path.posix.normalize(path.posix.join(dirOf(f), m[1].split("?")[0]));
+      if ([p, p + ".js", p + ".jsx", p + ".mjs", p + ".css", p + "/index.js", p + "/index.jsx"].includes(target)) { out.push(f); break; }
+    }
+  }
+  return out;
+}
+
 function impact(args) {
   const model = current();
   const files = changedFiles(args);
@@ -671,15 +684,20 @@ function impact(args) {
   const parts = files.filter((f) => model.parts.has(f));
   const gone = files.filter((f) => !model.parts.has(f) && !exists(f));
   // Deleted parts are still in the stored map; include them from there.
-  const stored = exists(CODE) ? loadMap(read(CODE), "") : model;
+  const stored = model;
   const affected = new Set(parts);
   const users = (f) => (model.parts.get(f) || stored.parts.get(f));
   for (const f of files) {
     const p = users(f);
-    if (!p) continue;
-    affected.add(f);
-    for (const u of usersOf(model, stored, f)) affected.add(u);
-    for (const l of linkedParts(model, f)) affected.add(l);
+    if (p) {
+      affected.add(f);
+      for (const u of usersOf(model, stored, f)) affected.add(u);
+      for (const l of linkedParts(model, f)) affected.add(l);
+    } else if (gone.includes(f)) {
+      // The deleted file is absent from the current graph: find current files whose imports resolved to it.
+      affected.add(f);
+      for (const u of importersOfMissing(f)) affected.add(u);
+    }
   }
   out.push("parts: " + (sorted([...affected].filter((f) => files.includes(f))).join(" ") || "none"));
   const dep = sorted([...affected].filter((f) => !files.includes(f)));

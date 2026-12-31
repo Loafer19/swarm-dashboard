@@ -18,7 +18,7 @@ flow storage-retention
   when: GET /api/storage or POST /api/storage/prune
   then: storage stats are returned, or retention prunes growth-only data; missions, projects, playbooks and triggers themselves are not deleted
   via: server/routes/storage.js server/store/retention.js server/store/sync-log.js
-  effects: writes retention-state.json and prunes table:sync_events and table:trigger_runs
+  effects: writes retention-state.json, prunes table:sync_events and table:trigger_runs, and updates table:sync_meta
   check: unchecked no dedicated smoke covers storage routes
 
 flow backup-snapshot
@@ -38,7 +38,7 @@ flow dashboard-reads
   when: GET /api/state, GET /api/issues/:id, GET /api/logs, GET /api/issues/:id/comments, GET /api/history, GET /api/metrics or GET /api/missions/:id/ci-gate
   then: the dashboard snapshot, issue details, logs, comments, replay history, quality metrics and mission CI gate are returned
   via: server/routes/read.js server/routes/history.js server/routes/metrics.js server/routes/snapshot-sync.js
-  effects: records table:sync_events and table:sync_meta
+  effects: none; GET requests do not append sync events
   check: node scripts/smoke/sync-events.mjs
 
 flow stability-alerts
