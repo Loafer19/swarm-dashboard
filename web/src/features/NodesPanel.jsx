@@ -198,7 +198,7 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
   const hostname = String(node.hostname || "").trim() || "—";
   const os = String(node.os || "").trim() || "—";
   const repoEmpty = isLocalHub
-    ? "Configured via SWARM_REPOS_DIR or agent repo paths"
+    ? "No repositories configured"
     : "None detected";
 
   return (
@@ -218,7 +218,7 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
           <CopyButton value={String(node.id)} label={"Copy node ID (" + node.id + ")"} />
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          {node.draining && <span className="nodes-drain-badge" data-draining-badge="1">DRAINING</span>}
+          {node.draining && <span className="nodes-drain-badge" data-draining-badge="1">Draining</span>}
           <Badge variant={online ? "idle" : "error"} dot pulse={online}>{status}</Badge>
           {!isLocalHub && !online && slots.active === 0 && onRemove && (
             <ConfirmDeleteButton
@@ -337,7 +337,7 @@ function ConnectCommand({ command }) {
     <Panel as="section" className="nodes-connect" aria-label="Connect a remote node">
       <div className="nodes-connect-head">
         <div className="min-w-0">
-          <div className="nodes-k">Add an Omarchy / Linux node</div>
+          <div className="nodes-k">Add a Linux machine</div>
           <p className="nodes-muted">
             One line from the hub. The token stays in <code>$SWARM_WORKER_TOKEN</code> and is never shown here.
           </p>
@@ -531,7 +531,7 @@ export default function NodesPanel({ subnav = null, state }) {
         <PageHeader
           icon={Server}
           title="Machines"
-          subtitle={"Hub and remote worker machines" + (loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : "")}
+          subtitle={"This server and remote worker machines" + (loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : "")}
           actions={<>
           <Button
             variant={connectOpen ? "secondary" : "primary"}

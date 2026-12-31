@@ -402,12 +402,12 @@ function NewMissionModal({
   ].join(" · ");
 
   return (
-    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="New Supervisor Mission" className="pb-launch msn-launch-modal">
+    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="New mission" className="pb-launch msn-launch-modal">
       <form onSubmit={submit} className="msn-modal-form" data-new-mission-form="1">
         <div className="msn-modal-head">
           <div className="min-w-0">
-            <div className="mono text-[10px] tracking-[0.2em] text-accent">{followUp ? "FOLLOW-UP MISSION" : "NEW SUPERVISOR MISSION"}</div>
-            <div className="text-[15px] font-semibold">{followUp ? "Continue from: " + followUpParent.title : "Launch an active orchestrator loop"}</div>
+            <div className="mono text-[10px] tracking-[0.2em] text-accent">{followUp ? "Follow-up mission" : "New mission"}</div>
+            <div className="text-[15px] font-semibold">{followUp ? "Continue from: " + followUpParent.title : "Describe the goal"}</div>
           </div>
           <button type="button" className="close-x" onClick={onClose} aria-label="Close"><X size={16} strokeWidth={1.75} /></button>
         </div>
@@ -521,7 +521,7 @@ function NewMissionModal({
               )}
             </label>
             <label className="pb-field">
-              <span>Base Branch (baseRef)</span>
+              <span>Base branch</span>
               {selectedRepo && branchChoice !== "__custom__" ? (
                 <Select ariaLabel="Base branch" value={branchChoice} onValueChange={setBranchChoice} options={branchOptions} data-field="branch-picker" />
               ) : (
@@ -594,9 +594,9 @@ function NewMissionModal({
                     />
                   </label>
                   <label className="pb-field">
-                    <span>Supervisor Mode</span>
+                    <span>Supervisor mode</span>
                     <Select
-                      ariaLabel="Supervisor Mode"
+                      ariaLabel="Supervisor mode"
                       value={supervisorMode}
                       onValueChange={setSupervisorMode}
                       options={[
@@ -1010,7 +1010,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
 
         {RESUMABLE_STATUS.has(mission.status) && (
           <div className="msn-resume-bar">
-            <span className="mono text-[11px] text-white/60">Mission paused/stopped — Resume continues from Blackboard &amp; current branch.</span>
+            <span className="mono text-[11px] text-white/60">Paused or stopped. Resume continues from the shared notes and the current branch.</span>
             <Button type="button" variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "resume")} data-action="resume-mission">
               <RotateCcw size={12} /> Resume Mission
             </Button>
@@ -1403,7 +1403,7 @@ function BlackboardPanel({ mission, onUpdated }) {
         </div>
       </div>
       {blackboardCount(bb) === 0 && (
-        <div className="mono text-[11px] text-white/40 py-3 text-center">Blackboard is empty. The Supervisor and workers share decisions, contracts, locked files and findings here.</div>
+        <div className="mono text-[11px] text-white/40 py-3 text-center">No shared notes yet. The supervisor and workers share decisions, contracts, locked files, and findings here.</div>
       )}
       {blackboardCount(bb) > 0 && visible.length === 0 && !(filter === "lockedFiles" && missionEnded) && (
         <div className="mono text-[11px] text-white/40 py-3 text-center">No entries match.</div>
@@ -2190,18 +2190,19 @@ export default function MissionsPanel({
   return (
     <div className="msn-panel" data-missions-panel="1">
       <PageHeader
-        icon={shown ? undefined : Cpu}
-        title={shown ? (
+        back={shown ? (
           <Button variant="ghost" size="sm" onClick={() => selectMission(null)} data-action="back-to-missions-list">
-            <ArrowLeft size={14} strokeWidth={1.75} /> All Missions
+            <ArrowLeft size={14} strokeWidth={1.75} /> All missions
           </Button>
-        ) : "Missions"}
-        subtitle={shown ? null : "Mission = a goal-driven supervisor loop that spawns workers dynamically · DAG/playbook = fixed steps"}
+        ) : null}
+        icon={shown ? undefined : Cpu}
+        title={shown ? shown.title : "Missions"}
+        subtitle={shown ? (shown.requireHumanApproval ? "Waits for your approval when it finishes" : "Finishes on its own") : "Goals a supervisor splits across workers and brings back for your approval"}
         actions={(
           <>
             <Button variant="ghost" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
             <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
-              <Plus size={14} strokeWidth={1.75} /> New Mission
+              <Plus size={14} strokeWidth={1.75} /> New mission
             </Button>
           </>
         )}
@@ -2210,14 +2211,14 @@ export default function MissionsPanel({
       {initialLoading && missions.length === 0 ? (
         <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">
           <RefreshCw size={16} strokeWidth={1.75} className="msn-loading-spin text-white/45" />
-          <div className="mono text-[11px] text-white/50">Loading Supervisor Missions…</div>
+          <div className="mono text-[11px] text-white/50">Loading missions…</div>
         </Panel>
       ) : !shown && loadError ? (
         <LoadError title="missions" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
       ) : missions.length === 0 ? (
-        <EmptyState icon={Cpu} title="No Supervisor Missions yet" action={(
+        <EmptyState icon={Cpu} title="No missions yet" action={(
           <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission-empty">
-            <Plus size={14} strokeWidth={1.75} /> Launch First Mission
+            <Plus size={14} strokeWidth={1.75} /> New mission
           </Button>
         )}>
           A mission is a goal the Supervisor splits across parallel workers and brings back to you for approval.
@@ -2407,17 +2408,16 @@ export default function MissionsPanel({
           <Panel className="msn-graph-card msn-detail-card" data-mission-detail="1" data-mission-archived={missionIsArchived(shown) ? "1" : "0"}>
             <div className="flex items-start justify-between gap-2 pb-2 mb-3 border-b border-white/10 flex-wrap">
               <div className="min-w-0">
-                <div className="text-[15px] font-semibold">{shown.title}</div>
-                <div className="copy-host inline-flex items-center gap-1 mono text-[10px] text-white/45 mt-0.5">
-                  <span>{shown.id} · mode: {shown.adapterMode} · {shown.requireHumanApproval ? "human gate on" : "auto-complete"}</span>
+                <div className="copy-host inline-flex items-center gap-1 mono text-[10px] text-white/45">
+                  <span>{shown.requireHumanApproval ? "Needs your approval" : "Finishes automatically"}</span>
                   <CopyButton value={shown.id} label="Copy mission ID" />
                 </div>
               </div>
               <div className="msn-detail-actions flex items-center gap-1.5 flex-wrap min-w-0 max-w-full">
                 <IntegrationGatePill gate={shown.integrationGate} />
-                <Hint content="Run dry-run Integration & Merge-Conflict Gate" side="top">
+                <Hint content="Check whether this mission can merge without conflicts" side="top">
                   <Button variant="secondary" size="sm" className="msn-gate-run" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate">
-                    <GitMerge size={14} strokeWidth={1.75} /> Run Gate
+                    <GitMerge size={14} strokeWidth={1.75} /> Check merge
                   </Button>
                 </Hint>
                 <PolicyPill policy={shown.autonomyPolicy} />
@@ -2527,15 +2527,15 @@ export default function MissionsPanel({
                 <span className="msn-detail-tab-count mono">{((shown.prUrl ? 1 : 0) + (shown.workers || []).filter((w) => w.branch).length)}</span>
               </button>
               <button type="button" role="tab" id="msn-tab-feed" aria-controls="msn-tabpanel" aria-selected={feedTab === "feed"} className={"msn-detail-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => switchTab("feed")} data-feed-tab="feed">
-                <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Feed
+                <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Activity
                 <span className="msn-detail-tab-count mono" data-feed-count="1">{(shown.decisions || []).length}</span>
               </button>
               <button type="button" role="tab" id="msn-tab-blackboard" aria-controls="msn-tabpanel" aria-selected={feedTab === "blackboard"} className={"msn-detail-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => switchTab("blackboard")} data-feed-tab="blackboard">
-                <ClipboardList size={14} strokeWidth={1.75} className="shrink-0" /> Blackboard
+                <ClipboardList size={14} strokeWidth={1.75} className="shrink-0" /> Shared notes
                 <span className="msn-detail-tab-count mono" data-blackboard-count="1">{blackboardCount(shown.blackboard)}</span>
               </button>
               <button type="button" role="tab" id="msn-tab-telemetry" aria-controls="msn-tabpanel" aria-selected={feedTab === "telemetry"} className={"msn-detail-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => switchTab("telemetry")} data-feed-tab="telemetry">
-                <BarChart3 size={14} strokeWidth={1.75} className="shrink-0" /> Telemetry
+                <BarChart3 size={14} strokeWidth={1.75} className="shrink-0" /> Usage
               </button>
             </div>
 

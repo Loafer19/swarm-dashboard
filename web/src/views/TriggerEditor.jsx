@@ -421,7 +421,7 @@ export default function TriggerEditor({
       <PageHeader
         icon={Zap}
         title={isNew ? "New trigger" : (form.name || "Edit trigger")}
-        subtitle={(isNew ? "Unsaved" : triggerId) + (dirty ? " · unsaved changes" : "")}
+        subtitle={(isNew ? "Not saved yet" : dirty ? "Unsaved changes" : "Saved")}
         back={<Button type="button" variant="ghost" size="sm" onClick={handleBack} data-action="back"><ArrowLeft size={14} /> Triggers</Button>}
         actions={<>
           {!isNew && (
@@ -571,7 +571,7 @@ export default function TriggerEditor({
             {/* CRON CONFIG */}
             {form.kind === "cron" && (
               <section className="glass p-4 space-y-3" data-kind-panel="cron">
-                <div className="mono text-[10px] uppercase tracking-[0.2em] text-accent">Schedule (5-field cron)</div>
+                <div className="mono text-[10px] uppercase tracking-[0.2em] text-accent">Schedule</div>
                 <div className="flex flex-wrap gap-1.5">
                   {CRON_PRESETS.map((pr) => (
                     <button
@@ -645,7 +645,7 @@ export default function TriggerEditor({
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-xs text-white/70">HMAC Secret (X-Swarm-Signature / X-Hub-Signature-256)</label>
+                  <label className="block text-xs text-white/70">Signing secret</label>
                   <div className="flex items-center gap-1.5">
                     <Input
                       value={isNew ? "Generated on save" : (showSecret ? secretVal : "•".repeat(28))}
@@ -925,7 +925,7 @@ export default function TriggerEditor({
               {form.target.type === "mission" ? (
                 <div className="space-y-3">
                   <div className="space-y-1">
-                    <label className="block text-xs text-white/70">Mission title (supports template vars)</label>
+                    <label className="block text-xs text-white/70">Mission title</label>
                     <Input
                       value={form.target.missionTemplate.title}
                       onChange={(e) => patch((p) => ({

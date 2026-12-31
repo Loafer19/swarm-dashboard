@@ -44,7 +44,7 @@ export default function MemoryView({ subnav = null, initialMemoryFilter = null, 
         <PageHeader
           icon={Database}
           title="Memory"
-          subtitle="Global, domain, role handbook, and project scopes shared across missions"
+          subtitle="Facts and rules that agents reuse across missions"
           actions={<Button variant="ghost" size="sm" onClick={loadScopes} disabled={loading}><RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Refresh</Button>}
         />
         {subnav}

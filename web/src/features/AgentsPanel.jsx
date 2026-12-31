@@ -459,7 +459,7 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
       <PageHeader
         icon={Bot}
         title="Agents"
-        subtitle="CLI runtime, repo defaults, and spend caps live on each agent card. Click Configure to open the drawer."
+        subtitle="Command-line agents, their defaults, and spend caps"
         actions={<>
           <div className="cli-pills" aria-label="Detected CLIs">
             {["grok", "claude", "codex"].map((id) => {
@@ -481,7 +481,7 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
       {merged.length === 0 ? (
         <div className="glass p-8 text-center space-y-2">
           <div className="text-sm font-medium text-white/80">No agents configured</div>
-          <p className="text-xs text-white/45">Add a local CLI agent to start running tasks and missions.</p>
+          <p className="text-xs text-white/45">Add a command-line agent to start running tasks and missions.</p>
           <Button variant="primary" size="sm" onClick={() => setDrawer({ mode: "create" })}><Plus size={12} /> Add agent</Button>
         </div>
       ) : (

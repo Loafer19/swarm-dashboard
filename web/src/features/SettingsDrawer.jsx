@@ -159,11 +159,11 @@ function TriggersKillSwitchSection() {
   };
   return (
     <section className="glass p-3 space-y-2" aria-labelledby="settings-triggers-title" data-settings-triggers="1">
-      <div id="settings-triggers-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Triggers Kill Switch</div>
+      <div id="settings-triggers-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Triggers</div>
       <p className="text-[11px] text-white/45">
         {envPaused
-          ? "Paused via SWARM_TRIGGERS_PAUSED=1 environment variable."
-          : "Globally pause or resume all cron, webhook, and event triggers."}
+          ? "Paused by the server configuration."
+          : "Pause or resume every scheduled, webhook, and event trigger."}
       </p>
       <Toggle
         id="settings-triggers-active"
@@ -398,7 +398,7 @@ export default function SettingsDrawer({
         <StorageSection />
 
         <section className="glass p-3 space-y-2" aria-label="Moved settings">
-          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agent Profiles Moved</div>
+          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agent profiles</div>
           <p className="text-[11px] text-white/50 leading-relaxed">
             Local CLI agent profiles and per-agent spend caps live in <strong>Machines › Agents</strong>.
           </p>

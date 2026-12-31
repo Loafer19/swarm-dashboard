@@ -689,7 +689,6 @@ export default function PlaybooksView({ subnav = null, state, container, initial
   const [runs, setRuns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [topologies, setTopologies] = useState([]);
-  const [mode, setMode] = useState(null);
   const [selectedRunId, setSelectedRunId] = useState(() => initialRunId || null);
   const [runFilter, setRunFilter] = useState("all");
   useEffect(() => { if (initialRunId) setSelectedRunId(initialRunId); }, [initialRunId]);
@@ -717,7 +716,6 @@ export default function PlaybooksView({ subnav = null, state, container, initial
       setRuns(r.runs || []);
       setProjects(prj.projects || []);
       setTopologies(topo.topologies || []);
-      setMode(p.mode || null);
       loaded.current = true;
       setInitialLoading(false);
       setLoadError("");
@@ -877,11 +875,10 @@ export default function PlaybooksView({ subnav = null, state, container, initial
           icon={Workflow}
           title="Playbooks"
           subtitle={(tab === "topology"
-            ? "Design agent graphs, memory links, and which scopes a mission can read or write"
-            : "Fixed pipelines with parallel steps, budget caps, and approve gates")
-            + (mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip") : "")}
+            ? "Design which agents run, and which memory they can read or write"
+            : "Fixed pipelines with parallel steps, budget caps, and approval gates")}
           actions={tab === "dag" ? (
-            <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
+            <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New playbook</Button>
           ) : null}
         />
         {subnav}
@@ -910,7 +907,7 @@ export default function PlaybooksView({ subnav = null, state, container, initial
               q ? (
                 <div className="pb-list-empty mono text-[11px] text-white/50">No playbooks match this search.</div>
               ) : (
-                <EmptyState icon={Workflow} title="No playbooks yet" data-playbooks-empty="1" action={<Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook-empty"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>}>
+                <EmptyState icon={Workflow} title="No playbooks yet" data-playbooks-empty="1" action={<Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook-empty"><Plus size={14} strokeWidth={1.75} /> New playbook</Button>}>
                   A playbook is a fixed chain of steps that runs the same way every time.
                 </EmptyState>
               )

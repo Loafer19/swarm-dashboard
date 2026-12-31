@@ -828,7 +828,7 @@ export default function ProjectsView({
         <PageHeader
           icon={Folder}
           title="Projects"
-          subtitle="Repositories, memory scopes, environments, default topologies, and missions grouped by project."
+          subtitle="Repositories, environments, and missions grouped by project."
           actions={<Button variant="primary" size="md" onClick={() => setNewOpen(true)}><Plus size={14} strokeWidth={1.75} /> New project</Button>}
         />
         {subnav}
@@ -842,7 +842,7 @@ export default function ProjectsView({
         {gettingStarted}
 
         {!loading && !loadError && projects.length === 0 && (
-          <EmptyState icon={Folder} title="No projects yet" action={<Button variant="primary" size="md" onClick={() => setNewOpen(true)}><Plus size={12} /> Create project</Button>}>
+          <EmptyState icon={Folder} title="No projects yet" action={<Button variant="primary" size="md" onClick={() => setNewOpen(true)}><Plus size={12} /> New project</Button>}>
             Create a project to link repositories, memory scopes, environments, and missions.
           </EmptyState>
         )}

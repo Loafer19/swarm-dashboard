@@ -83,3 +83,11 @@ Colours: only theme CSS variables (`--text`, `--text-muted`, `--accent`, `--bord
 - [ ] Selected chip, tab, and subnav item: colour changes, size and weight do not.
 - [ ] Title, icon, subtitle, and primary action line up with the other pages.
 - [ ] No console errors.
+
+## Wording
+
+- Use plain words. Prefer "schedule" over "cron", "shared notes" over "Blackboard", "runs" over "fires".
+- Buttons start with a verb, in sentence case: "New mission", "Add entry", "Save changes".
+- Page subtitle is one line and says what the page is for, not how it is built.
+- Do not show internal ids, environment variable names, or protocol header names as visible labels.
+- Keep product names that are already navigation labels: Playbooks, Topology Studio, Missions.

@@ -242,7 +242,7 @@ export default function RolesManager({ subnav = null, container = null, initialR
       <PageHeader
         icon={Shield}
         title="Roles"
-        subtitle="Agent roles, base types, model tiers, and role handbooks"
+        subtitle="What each agent role does, and the checks it follows"
         actions={(
           <>
             <Button variant="ghost" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh roles">

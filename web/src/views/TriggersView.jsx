@@ -198,7 +198,7 @@ export default function TriggersView({
       <PageHeader
         icon={Zap}
         title="Triggers"
-        subtitle="Schedule missions on cron, accept signed webhooks, or chain runs on internal events."
+        subtitle="Start missions on a schedule, from a webhook, or when another run finishes."
         actions={(
           <>
             <div className="glass px-2.5 h-control flex items-center gap-2">
@@ -267,7 +267,7 @@ export default function TriggersView({
           title={triggers.length ? "No triggers match your filter" : "No triggers yet"}
           action={!triggers.length ? (
             <Button variant="primary" size="md" onClick={() => { setEditorTab("config"); onEditChange?.("new"); }}>
-              <Plus size={14} /> Create first trigger
+              <Plus size={14} /> New trigger
             </Button>
           ) : null}
         >
@@ -391,7 +391,7 @@ export default function TriggersView({
       {/* Recent fires across all triggers */}
       {recentRuns.length > 0 && (
         <section className="glass p-4 space-y-2.5" data-recent-runs="1">
-          <div className="mono text-[10px] uppercase tracking-[0.2em] text-accent">Recent Fires</div>
+          <div className="mono text-[10px] uppercase tracking-[0.2em] text-accent">Recent runs</div>
           <div className="space-y-1.5">
             {recentRuns.slice(0, 10).map((r) => (
               <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-white/5 last:border-b-0 text-xs">
