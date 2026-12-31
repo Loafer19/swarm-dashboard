@@ -26,7 +26,7 @@ flow login-session
 flow logout-revokes-session
   given: two signed-in sessions
   when: POST /api/logout with the first session cookie
-  then: the first session fails /api/session and protected API with 401; the second stays valid
+  then: the first session gets authed false from /api/session and 401 from the protected API; the second stays valid
   via: server/routes/auth.js
   rules: sessions-server-side
   effects: deletes that session from table:sessions
