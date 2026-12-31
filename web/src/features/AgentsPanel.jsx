@@ -402,7 +402,7 @@ export function AgentsPageHeader({ onAddAgent }) {
         if (next?.detected) updateHeaderStatus({ ...(cachedHeaderStatus || {}), detected: next.detected });
         return;
       }
-      updateHeaderStatus(next);
+      if (next || !cachedHeaderStatus) updateHeaderStatus(next);
     } catch {}
   }, []);
   useEffect(() => { loadStatus(); }, [loadStatus]);

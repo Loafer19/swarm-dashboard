@@ -1718,15 +1718,15 @@ function MissionArtifactsPanel({ mission, state }) {
           {prs.length === 0 ? (
             <div className="msn-inline-empty">No pull requests opened yet.</div>
           ) : prs.map((pr) => (
-            <div key={pr.url} className="flex items-center justify-between gap-2 py-1 border-t border-white/[0.06] first:border-t-0">
-              <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-xs text-white/90 hover:text-accent inline-flex items-center gap-1.5 min-w-0">
+            <div key={pr.url} className="flex items-center justify-between gap-2 py-1 border-t border-[color:var(--border)] first:border-t-0">
+              <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-xs text-[color:var(--text)] hover:text-accent inline-flex items-center gap-1.5 min-w-0">
                 <GitPullRequest size={13} className="text-accent shrink-0" />
                 <span className="font-medium truncate">{pr.label}</span>
-                {pr.branch && <span className="mono text-[10px] text-white/45 truncate">· {pr.branch}</span>}
+                {pr.branch && <span className="mono text-[10px] text-[color:var(--text-muted)] truncate">· {pr.branch}</span>}
                 <ExternalLink size={10} className="shrink-0 opacity-60" />
               </a>
               <span className="inline-flex items-center gap-2 shrink-0">
-                <span className="mono text-[10px] text-white/45">{pr.by}</span>
+                <span className="mono text-[10px] text-[color:var(--text-muted)]">{pr.by}</span>
                 <PullStateBadge info={pullStates[pr.url]} />
               </span>
             </div>
@@ -1738,33 +1738,33 @@ function MissionArtifactsPanel({ mission, state }) {
           {branches.length === 0 ? (
             <div className="msn-inline-empty">No worker branches recorded yet.</div>
           ) : branches.map((b) => (
-            <div key={b.branch} className="flex items-center justify-between gap-2 py-1 border-t border-white/[0.06] first:border-t-0">
-              <span className="mono text-xs text-white/85 inline-flex items-center gap-1.5 truncate">
-                <GitBranch size={12} className="text-white/45 shrink-0" /> {b.branch}
+            <div key={b.branch} className="flex items-center justify-between gap-2 py-1 border-t border-[color:var(--border)] first:border-t-0">
+              <span className="mono text-xs text-[color:var(--text)] inline-flex items-center gap-1.5 truncate">
+                <GitBranch size={12} className="text-[color:var(--text-muted)] shrink-0" /> {b.branch}
               </span>
-              <span className="mono text-[10px] text-white/45 shrink-0">{b.agent} · {b.status}</span>
+              <span className="mono text-[10px] text-[color:var(--text-muted)] shrink-0">{b.agent} · {b.status}</span>
             </div>
           ))}
         </div>
       </div>
 
-      <div className="lg:col-span-5 glass p-3 space-y-2 min-w-0">
+      <div className="lg:col-span-5 glass msn-section min-w-0">
         <div className="msn-section-title">Handoffs &amp; events ({handoffEvents.length})</div>
         {handoffEvents.length === 0 ? (
           <div className="msn-inline-empty">No agent handoffs derived yet. Handoffs appear here automatically as agents delegate and review work.</div>
         ) : (
           <div className="space-y-2">
             {handoffEvents.map((ev) => (
-              <div key={ev.id} className="p-2 rounded border border-white/[0.06] bg-white/[0.02] text-xs">
+              <div key={ev.id} className="p-2 rounded border border-[color:var(--border)] bg-[color:var(--surface-2)] text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-white/90 inline-flex items-center gap-1 truncate">
+                  <span className="font-medium text-[color:var(--text)] inline-flex items-center gap-1 truncate">
                     {ev.from} <ArrowRight size={11} className="text-accent shrink-0" /> {ev.to}
                   </span>
-                  <span className="mono text-[10px] text-white/40 shrink-0">
+                  <span className="mono text-[10px] text-[color:var(--text-muted)] shrink-0">
                     {ev.at ? new Date(ev.at).toLocaleTimeString("en-GB", { timeZone: "Europe/Kyiv", hour12: false, hour: "2-digit", minute: "2-digit" }) : ""}
                   </span>
                 </div>
-                <div className="mono text-[10px] text-white/45 mt-0.5">{ev.kind}{ev.count > 1 ? " · ×" + ev.count : ""}</div>
+                <div className="mono text-[10px] text-[color:var(--text-muted)] mt-0.5">{ev.kind}{ev.count > 1 ? " · ×" + ev.count : ""}</div>
               </div>
             ))}
           </div>
@@ -2337,7 +2337,7 @@ export default function MissionsPanel({
             <EmptyState icon={Search} title="No matching missions" action={(
               <Button variant="secondary" size="md" onClick={() => {
                 setSearchQuery("");
-                if (missionFilter !== "archived") setMissionFilter("all");
+                setMissionFilter("all");
                 if (projectFilter && projectFilter !== "all") onProjectFilterChange?.("all");
               }}>
                 Clear filters

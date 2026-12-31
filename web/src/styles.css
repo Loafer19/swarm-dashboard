@@ -3719,7 +3719,7 @@ button.kpi-tile:hover {
 .proj-tab.is-active {
   color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: 600;
+  font-weight: 400;
 }
 .proj-tab-count {
   font-size: 10px;
@@ -5396,7 +5396,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 .detail-back-btn:hover,
 .detail-back .ui-btn:hover { color: var(--text); }
@@ -5619,3 +5619,10 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 
 /* Monospace Enabled/Disabled labels keep the same width in both states. */
 .detail-toggle-text { display: inline-block; min-width: 8ch; text-align: left; }
+
+[data-missions-panel] .msn-detail-body .msn-feed > .page-empty { grid-column: 1 / -1; }
+
+@media (max-width: 720px), (pointer: coarse) {
+  .page-header .page-header-actions .ui-btn,
+  .page-toolbar .ui-btn { height: 44px; min-height: 44px; min-width: 44px; }
+}

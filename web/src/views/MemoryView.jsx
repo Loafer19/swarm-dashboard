@@ -45,7 +45,7 @@ export default function MemoryView({ subnav = null, initialMemoryFilter = null, 
           icon={Database}
           title="Memory"
           subtitle="Facts and rules that agents reuse across missions"
-          actions={<Button variant="ghost" onClick={loadScopes} disabled={loading} title="Refresh memory" aria-label="Refresh memory"><RefreshCw size={14} strokeWidth={1.75} className={loading ? "animate-spin" : ""} /></Button>}
+          actions={<Button variant="ghost" size="md" onClick={loadScopes} disabled={loading} title="Refresh memory" aria-label="Refresh memory"><RefreshCw size={14} strokeWidth={1.75} className={loading ? "animate-spin" : ""} /></Button>}
         />
         {subnav}
 

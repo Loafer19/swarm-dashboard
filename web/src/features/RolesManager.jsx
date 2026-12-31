@@ -256,7 +256,7 @@ export default function RolesManager({ subnav = null, container = null, initialR
           options={[{ value: "all", label: "All " + roles.length, icon: null }, ...BASE_TYPE_LIST.map((bt) => ({ value: bt, label: BASE_TYPE_META[bt].label + " " + roles.filter((r) => r.baseType === bt).length, icon: BASE_TYPE_META[bt].icon }))].map((f) => ({ ...f, selected: filterBase === f.value, onSelect: () => setFilterBase(f.value), data: { "data-role-filter": f.value } }))}
         />
         <div className="page-toolbar-end">
-          <Button variant="ghost" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh roles">
+          <Button variant="ghost" size="md" onClick={loadAll} disabled={loading} aria-label="Refresh roles">
             <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
           </Button>
           <Button variant="primary" size="md" onClick={openCreate} data-action="new-role">
