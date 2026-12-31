@@ -23,3 +23,11 @@ flow trigger-webhook-signature
   steps: trigger.fire
   via: server/store/triggers.js server/routes/triggers.js
   check: node scripts/smoke/triggers.mjs
+
+flow trigger-manage
+  when: GET /api/triggers, POST /api/triggers, GET /api/triggers/:id, PUT /api/triggers/:id, DELETE /api/triggers/:id, PUT /api/triggers/settings, POST /api/triggers/cron-preview, POST /api/triggers/:id/rotate-secret, GET /api/triggers/:id/runs or POST /api/triggers/:id/fire
+  then: triggers are listed, saved, changed or deleted, settings are saved, a cron preview is returned, a webhook secret is rotated, run history is returned, and a trigger can be fired
+  steps: trigger.create trigger.update trigger.delete trigger.fire
+  via: server/routes/triggers.js server/store/triggers.js server/store/cron.js
+  effects: writes table:triggers and table:trigger_runs
+  check: node scripts/smoke/triggers.mjs

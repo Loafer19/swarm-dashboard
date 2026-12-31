@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { measureCoverage, ratchet, coverageLines, storeWrites } from "./map-coverage.mjs";
 import { clientCalls, matchRoute, exportedConstants, queryParamEvidence, parseJs, walk, parameterLiterals } from "./map-links.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -825,6 +826,30 @@ function checkIndex(model, problems) {
   }
 }
 
+
+const COVERAGE_IGNORE = MAP_DIR + "/coverage-ignore.txt";
+const COVERAGE_BASELINE = MAP_DIR + "/coverage-baseline.json";
+function coverageReport(model) {
+  const routes = new Set();
+  for (const p of model.parts.values()) for (const r of p.f.routes || []) for (const x of r.split(", ")) routes.add(x);
+  const texts = new Map(repoFiles().filter((f) => /^(server|worker)\//.test(f) && /\.m?js$/.test(f)).map((f) => [f, read(f)]));
+  const cov = measureCoverage({
+    model,
+    parts: [...model.parts.keys()],
+    routes,
+    stores: storeWrites(texts),
+    indexText: exists(INDEX) ? read(INDEX) : "",
+    ignoreText: exists(COVERAGE_IGNORE) ? read(COVERAGE_IGNORE) : "",
+    repoFiles: new Set(repoFiles()),
+  });
+  const baseline = exists(COVERAGE_BASELINE) ? JSON.parse(read(COVERAGE_BASELINE)) : null;
+  const problems = [...cov.problems, ...ratchet(cov, baseline)];
+  if (process.env.MAP_COVERAGE_LIST) {
+    for (const k of ["files", "routes", "stores"]) for (const x of cov[k].uncovered) console.error("uncovered " + k + ": " + x);
+  }
+  return { problems, lines: coverageLines(cov), cov };
+}
+
 function check() {
   const problems = [];
   const fresh = generate();
@@ -913,6 +938,9 @@ function check() {
     if (walk(id)) problems.push("flow " + id + " child flows form a cycle");
   }
 
+  const cov = coverageReport(model);
+  problems.push(...cov.problems);
+
   const base = baseNotes();
   const weak = base && base.text ? weakening(base.text, model) : [];
   const unchecked = [...model.flows].filter(([, f]) => isUnchecked(f)).map(([id]) => id);
@@ -925,6 +953,7 @@ function check() {
     lines.push((approved ? "WEAKENED (approved by the owner: map-approved label or MAP_APPROVE_WEAKENING=1)" : "WEAKENED vs " + base.ref + ": needs owner approval (PR label map-approved)") + ":");
     weak.forEach((w) => lines.push("  " + w));
   } else lines.push(base ? (base.text ? "contracts: no weakening vs " + base.ref : "contracts: base " + base.ref + " has no map yet") : "contracts: base branch not available, weakening not compared");
+  lines.push(...cov.lines);
   const fail = problems.length > 0 || (weak.length > 0 && !approved);
   if (!fail) lines.push("OK");
   return { text: lines.join("\n"), fail };

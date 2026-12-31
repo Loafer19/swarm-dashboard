@@ -42,4 +42,22 @@ const mm = matchRoute(routes, "DELETE", "/api/triggers/*");
 const mmOk = mm.none === true;
 if (!mmOk) fail++;
 console.log((mmOk ? "ok   " : "FAIL ") + "method mismatch is not linked");
+
+// Coverage ratchet: a newly uncovered file, route or store fails; mapped baseline items do not.
+import { ratchet, readIgnore } from "../map-coverage.mjs";
+const cov = (files, routes, stores) => ({ files: { uncovered: files }, routes: { uncovered: routes }, stores: { uncovered: stores } });
+const base = { files: ["old.js"], routes: ["GET /api/old"], stores: ["old.json"] };
+const cases = [
+  ["baseline uncovered stays allowed", ratchet(cov(["old.js"], ["GET /api/old"], ["old.json"]), base).length === 0],
+  ["covered baseline item may disappear", ratchet(cov([], [], []), base).length === 0],
+  ["new uncovered file fails", ratchet(cov(["old.js", "new.js"], [], []), base).some((p) => p.includes("new.js"))],
+  ["new uncovered route fails", ratchet(cov([], ["POST /api/new"], []), base).some((p) => p.includes("POST /api/new"))],
+  ["new uncovered store fails", ratchet(cov([], [], ["new.json"]), base).some((p) => p.includes("new.json"))],
+  ["missing baseline fails", ratchet(cov([], [], []), null).length === 1],
+  ["ignore entry needs a reason", readIgnore("a.js\n").errors.length === 1 && readIgnore("a.js | generated fixture\n").entries[0].reason === "generated fixture"],
+];
+for (const [why, ok] of cases) {
+  if (!ok) fail++;
+  console.log((ok ? "ok   " : "FAIL ") + why);
+}
 process.exitCode = fail ? 1 : 0;

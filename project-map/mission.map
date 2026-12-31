@@ -18,3 +18,18 @@ object mission
   rel: runs-on machine
   rel: reads memory
   rel: started-by trigger
+
+flow mission-control
+  when: GET /api/missions, POST /api/missions, DELETE /api/missions, GET /api/missions/:id, DELETE /api/missions/:id, POST /api/missions/:id/approve, POST /api/missions/:id/reject, POST /api/missions/:id/nudge, POST /api/missions/:id/blackboard, GET /api/missions/:id/locks, POST /api/missions/:id/locks, DELETE /api/missions/:id/locks, POST /api/missions/:id/integration-gate, POST /api/missions/:id/mailbox, POST /api/missions/:id/stop, POST /api/missions/:id/resume or PATCH /api/missions/:id/workers/:workerId
+  then: missions are listed, created, read or deleted, and a mission is approved, rejected, nudged, stopped or resumed; its blackboard, locks, integration gate, mailbox and worker settings are updated
+  steps: mission.create mission.approve mission.reject mission.stop mission.resume mission.nudge
+  via: server/routes/missions.js server/store/missions.js
+  effects: writes missions.json
+  check: node scripts/smoke/missions-archive.mjs
+
+flow mission-artifacts
+  when: GET /api/missions/:id/artifacts, POST /api/missions/:id/artifacts, GET /api/artifacts/:id or GET /api/artifacts/:id/download
+  then: mission artifacts are listed or uploaded, and one artifact is returned or downloaded
+  via: server/routes/artifacts.js server/store/artifacts.js
+  effects: writes artifacts/index.json
+  check: unchecked no dedicated smoke covers artifact routes

@@ -42,3 +42,13 @@ Client URLs are read from the JS/JSX syntax tree (parser: `rolldown/parseAst`, f
 Compared with the base branch (`MAP_BASE` or merge-base with `origin/main`), `check` fails when a rule text is changed, added to or deleted, a rule scope is narrowed, a scenario or variant is deleted, or its `given`, `when`, `then`, `never`, effects, steps or check is changed or removed, a `then` line is added, or an object action line changes. Approval: the owner adds the PR label `map-approved`, which CI passes to the check, or sets `MAP_APPROVE_WEAKENING=1` locally. Limits: anyone who can label the PR, including an agent using the owner's account, can approve. Agents must not add the label themselves. A passing check means the map is consistent and named tests exist; it does not run tests or prove behaviour.
 
 Flows about behaviour with no product object (login, logout, session, health, theme) stay in their area file and are not attached to an object.
+
+## Coverage
+
+`node scripts/map.mjs check` prints coverage for three kinds:
+
+- files: a source file is linked when an area in `index.map` lists it (or a parent directory), or an object, rule or flow names it in `via:`, `where:`, an action implementation or a `check:`. A file may instead be listed in `project-map/coverage-ignore.txt` as `<path> | <one-line reason>`.
+- routes: an API route is covered when a flow names its path, or when a flow step names an object action that names that path.
+- stores: a persisted store is covered when a flow `effects:` line (including variant effects) names the JSON file or `table:<name>`. Stores are the JSON documents passed to `writeJson`, plus SQLite tables written outside the `db.js` mirrors.
+
+`project-map/coverage-baseline.json` stores the uncovered files, routes and stores that are still accepted. Check fails when an uncovered item is not in that baseline, so coverage cannot drop and a new file, route or store must be mapped or added to the baseline on purpose. Items that become covered may stay in the baseline; they no longer count as uncovered.

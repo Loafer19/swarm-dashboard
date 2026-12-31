@@ -1,25 +1,46 @@
 # Index: area -> file -> code paths. Open the file for the area before editing. Structure (imports, routes, client links) is derived from code by scripts/map.mjs.
 area mission
   file: project-map/mission.map
-  code: server/store/missions.js server/routes/missions.js server/store/review-report.js
+  code: server/store/missions.js server/routes/missions.js server/store/review-report.js server/store/artifacts.js server/routes/artifacts.js server/runtime/mission-tick.js server/store/handoffs.js server/store/stuck.js server/runtime/stuck-watchdog.js
 area review
   file: project-map/review.map project-map/review-comment.map
   code: server/store/pr-review-comments.js server/store/review-report.js server/store/triggers.js server/store/missions.js
 area trigger
   file: project-map/trigger.map
-  code: server/store/triggers.js server/routes/triggers.js
+  code: server/store/triggers.js server/routes/triggers.js server/store/cron.js
 area memory
   file: project-map/memory.map
-  code: server/store/memory-scopes.js server/store/memory-retro.js server/store/memory-quality.js server/store/memory-token.js server/routes/memory-scopes.js
+  code: server/store/memory-scopes.js server/store/memory-retro.js server/store/memory-quality.js server/store/memory-token.js server/routes/memory-scopes.js server/store/memory.js server/store/memory-search.js server/store/memory-context.js server/store/memory-events.js server/store/memory-checks.js server/store/check-suggestions.js
 area topology
   file: project-map/topology.map
   code: server/store/topologies.js server/routes/topologies.js server/store/roles.js server/routes/roles.js web/src/features/TopologyStudio.jsx
 area machine
   file: project-map/machine.map
-  code: server/store/workers.js server/routes/workers.js worker/index.js
+  code: server/store/workers.js server/routes/workers.js worker/index.js server/store/node-inventory.js
 area ui
   file: project-map/ui.map
-  code: web/src/ui web/src/theme.js web/src/styles.css web/src/features web/src/views
+  code: web/src web/vite.config.js
 area auth
   file: project-map/auth.map
-  code: server/routes/auth.js server/routes/index.js server/routes/health.js server/store/data-dir.js web/src/App.jsx
+  code: server/routes/auth.js server/routes/index.js server/routes/health.js server/store/data-dir.js web/src/App.jsx server/security
+area playbook
+  file: project-map/playbook.map
+  code: server/store/playbooks.js server/store/playbook-dag.js server/store/playbook-activity.js server/routes/playbooks.js
+area project
+  file: project-map/project.map
+  code: server/store/projects.js server/routes/projects.js server/store/github-prs.js
+area telegram
+  file: project-map/telegram.map
+  code: server/adapters/telegram.js server/adapters/telegram-panel.js server/adapters/telegram-ui.js server/routes/telegram.js server/runtime/telegram-webhook.js
+area control
+  file: project-map/control.map
+  code: server/routes/control.js server/routes/local.js server/store/tasks.js server/adapters/localCli.js server/adapters/paperclip.js server/adapters/registry.js server/adapters/base.js server/adapters/demo.js server/routes/demo.js
+area ops
+  file: project-map/ops.map
+  code: server/store/budgets.js server/store/budget-enforce.js server/routes/budgets.js server/store/plugins.js server/routes/plugins.js server/store/retention.js server/routes/storage.js server/routes/backup.js server/store/onboarding.js server/routes/onboarding.js server/routes/metrics.js server/store/quality-metrics.js server/routes/history.js server/routes/read.js server/store/analytics.js server/store/db.js server/store/runtime.js server/store/snapshot-json.js server/routes/snapshot-sync.js server/store/sync-log.js server/store/slim-state.js server/runtime/stability-alerts.js server/store/agent-env.js server/store/prompt-cap.js server/store/run-preview.js server/store/self-check.js server/store/ci-gate.js server/store/integration-gate.js server/app.js server/index.js server/config.js server/runtime/health-url.js bin
+area checks
+  file: project-map/checks.map
+  code: e2e scripts/smoke server/smoke playwright.config.js
+area map-tooling
+  file: project-map/map-tooling.map
+  code: scripts/map.mjs scripts/map-links.mjs scripts/map-coverage.mjs scripts/map-fixtures

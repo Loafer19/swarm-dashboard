@@ -25,3 +25,17 @@ flow topology-save
   steps: topology.save
   via: server/routes/topologies.js server/store/topologies.js web/src/features/TopologyStudio.jsx web/src/features/TopologyMatrix.jsx
   check: npx playwright test e2e/smoke.spec.js # "topology studio: toggle a cell, move the head, save"
+
+flow topology-manage
+  when: GET /api/topologies, POST /api/topologies, PATCH /api/topologies/:id, DELETE /api/topologies/:id or POST /api/topologies/:id/clone
+  then: topologies are listed, saved, changed, removed or cloned
+  via: server/routes/topologies.js server/store/topologies.js
+  effects: writes topologies.json
+  check: node scripts/smoke/topology-head.mjs
+
+flow role-manage
+  when: GET /api/roles, GET /api/roles/:id, POST /api/roles, PATCH /api/roles/:id, DELETE /api/roles/:id or POST /api/roles/:id/handbook
+  then: roles are listed, saved, changed or removed, and a role handbook memory scope is returned or created
+  via: server/routes/roles.js server/store/roles.js
+  effects: writes roles.json
+  check: node scripts/smoke/roles-registry.mjs

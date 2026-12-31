@@ -37,3 +37,27 @@ flow memory-run-token
   then: memory search and its own mission artifacts work; other endpoints, writes and other missions get 403; no token gets 401
   via: server/routes/index.js server/store/memory-token.js server/store/memory-scopes.js
   check: node server/smoke/memory-run-token.js
+
+flow memory-scopes-api
+  when: GET /api/memory-scopes, POST /api/memory-scopes, GET /api/memory-scopes/:id, PATCH /api/memory-scopes/:id, DELETE /api/memory-scopes/:id, POST /api/memory-scopes/:id/items, PATCH /api/memory-scopes/:id/items/:itemId, POST /api/memory-scopes/:id/items/:itemId/supersede, DELETE /api/memory-scopes/:id/items/:itemId, GET /api/memory-scopes/search, GET /api/memory-scopes/entries/:entryId, GET /api/memory-scopes/events or POST /api/memory-scopes/promote
+  then: memory scopes and entries are listed, saved, changed, superseded or deleted, search and entry reads return allowed memory, and events are listed
+  steps: memory.add memory.edit memory.supersede
+  via: server/routes/memory-scopes.js server/store/memory-scopes.js server/store/memory-search.js server/store/memory-events.js
+  effects: writes memory-scopes.json and table:mem_fts
+  check: node scripts/smoke/memory-quality.mjs
+
+flow memory-proposals-api
+  when: GET /api/memory-scopes/retro, POST /api/memory-scopes/retro/generate, POST /api/memory-scopes/retro/:id/approve or POST /api/memory-scopes/retro/:id/reject
+  then: lesson proposals are listed or generated as pending, and only owner approval writes a proposal into memory; reject keeps it rejected
+  steps: proposal.propose proposal.approve proposal.reject
+  via: server/routes/memory-scopes.js server/store/memory-retro.js
+  effects: writes memory-retro.json; approval also writes memory-scopes.json
+  rules: memory-owner-approval
+  check: node scripts/smoke/memory-quality.mjs
+
+flow memory-checks-api
+  when: GET /api/memory-checks, POST /api/memory-checks/suggestions/:id/accept or POST /api/memory-checks/suggestions/:id/reject
+  then: memory checks and suggestions are returned, and a suggestion is accepted into checks or rejected
+  via: server/routes/memory-scopes.js server/store/memory-checks.js server/store/check-suggestions.js
+  effects: writes memory-check-suggestions.json
+  check: node scripts/smoke/memory-checks.mjs

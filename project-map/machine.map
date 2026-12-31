@@ -25,3 +25,11 @@ flow worker-token-auth
   rules: worker-token-header
   check: node scripts/smoke/audit-security.mjs
   check: node server/smoke/worker-nodes.js
+
+flow machine-list
+  when: GET /api/workers, POST /api/workers/:id/refresh-repos, POST /api/workers/:id/drain or DELETE /api/workers/:id
+  then: worker nodes are listed, repositories are refreshed, the draining flag is set or cleared without changing online or offline status, and an offline remote node can be removed
+  steps: machine.drain machine.remove
+  via: server/routes/workers.js server/store/workers.js
+  effects: writes worker-drains.json
+  check: node server/smoke/worker-nodes.js

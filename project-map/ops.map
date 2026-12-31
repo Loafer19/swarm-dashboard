@@ -1,0 +1,56 @@
+# ops: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+flow budgets
+  when: GET /api/budgets, GET /api/budgets/company, PUT /api/budgets/company or PUT /api/budgets/:agentId
+  then: agent and company budgets are returned or saved
+  via: server/routes/budgets.js server/store/budgets.js server/store/budget-enforce.js
+  effects: writes budgets.json
+  check: unchecked no dedicated smoke covers budget routes
+
+flow plugins
+  when: GET /api/plugins or PUT /api/plugins
+  then: optional UI plugin flags are returned or saved for every browser
+  via: server/routes/plugins.js server/store/plugins.js
+  effects: writes plugins.json
+  check: unchecked no dedicated smoke covers plugin routes
+
+flow storage-retention
+  when: GET /api/storage or POST /api/storage/prune
+  then: storage stats are returned, or retention prunes growth-only data; missions, projects, playbooks and triggers themselves are not deleted
+  via: server/routes/storage.js server/store/retention.js server/store/sync-log.js
+  effects: writes retention-state.json and prunes table:sync_events and table:trigger_runs
+  check: unchecked no dedicated smoke covers storage routes
+
+flow backup-snapshot
+  when: GET /api/backup
+  then: an authenticated snapshot of SQLite tables is returned; artifact bytes stay on disk
+  via: server/routes/backup.js server/store/db.js
+  check: unchecked no dedicated smoke covers backup
+
+flow onboarding
+  when: GET /api/onboarding or POST /api/onboarding/complete
+  then: the getting-started checklist is returned, or onboarding is marked complete
+  via: server/routes/onboarding.js server/store/onboarding.js
+  effects: writes onboarding completion in table meta
+  check: node scripts/smoke/onboarding.mjs
+
+flow dashboard-reads
+  when: GET /api/state, GET /api/issues/:id, GET /api/logs, GET /api/issues/:id/comments, GET /api/history, GET /api/metrics or GET /api/missions/:id/ci-gate
+  then: the dashboard snapshot, issue details, logs, comments, replay history, quality metrics and mission CI gate are returned
+  via: server/routes/read.js server/routes/history.js server/routes/metrics.js server/routes/snapshot-sync.js
+  effects: records table:sync_events and table:sync_meta
+  check: node scripts/smoke/sync-events.mjs
+
+flow stability-alerts
+  when: stability alerts record their state
+  then: alert state is persisted
+  via: server/runtime/stability-alerts.js
+  effects: writes stability-alerts.json
+  check: node scripts/smoke/stability.mjs
+
+flow sync-events
+  when: GET /api/events
+  then: sync events are returned
+  via: server/routes/index.js server/store/sync-log.js
+  effects: reads table:sync_events
+  check: node scripts/smoke/sync-events.mjs

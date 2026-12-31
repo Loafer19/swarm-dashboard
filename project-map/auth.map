@@ -29,6 +29,7 @@ flow logout-revokes-session
   then: the first session fails /api/session and protected API with 401; the second stays valid
   via: server/routes/auth.js
   rules: sessions-server-side
+  effects: deletes that session from table:sessions
   check: node scripts/smoke/audit-security.mjs
 
 flow session-survives-outage
@@ -44,3 +45,11 @@ flow health-public
   then: 200 with ok and db status
   via: server/routes/health.js
   check: npx playwright test e2e/smoke.spec.js # "health endpoint is public"
+
+flow login-creates-session
+  when: POST /api/login with the dashboard password
+  then: a wrong password is rejected and the right password creates a server-side session
+  via: server/routes/auth.js
+  effects: writes table:sessions
+  rules: sessions-server-side
+  check: npx playwright test e2e/smoke.spec.js # "login rejects a wrong password and accepts the right one"
