@@ -874,12 +874,10 @@ export default function PlaybooksView({ subnav = null, state, container, initial
         <PageHeader
           icon={Workflow}
           title="Playbooks"
-          subtitle={(tab === "topology"
-            ? "Design which agents run, and which memory they can read or write"
-            : "Fixed pipelines with parallel steps, budget caps, and approval gates")}
-          actions={tab === "dag" ? (
+          subtitle="Fixed pipelines with parallel steps, budget caps, and approval gates"
+          actions={
             <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New playbook</Button>
-          ) : null}
+          }
         />
         {subnav}
         {tab === "topology" ? (

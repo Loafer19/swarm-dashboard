@@ -12,4 +12,4 @@ export { TooltipProvider, Hint } from "./Tooltip.jsx";
 export { MenuPopover } from "./Popover.jsx";
 export { Toggle } from "./Switch.jsx";
 export { Segmented, ModelTierPicker, MODEL_TIERS } from "./Segmented.jsx";
-export { PageShell, PageHeader, PageSubnav, PageToolbar, PageSearch, EmptyState } from "./Page.jsx";
+export { PageShell, PageHeader, DetailHeader, DetailBack, PageSubnav, PageToolbar, PageSearch, EmptyState } from "./Page.jsx";

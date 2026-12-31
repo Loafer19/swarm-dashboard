@@ -4,7 +4,7 @@ import {
   Link2, Play, Plus, RefreshCw, Save, Trash2, Webhook, Workflow, Zap,
 } from "lucide-react";
 import { api } from "../api.js";
-import { Badge, Button, CopyButton, Input, PageHeader, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, CopyButton, Input, PageHeader, DetailHeader, DetailBack, Select, Textarea, Toggle } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 
 const KIND_OPTIONS = [
@@ -418,11 +418,12 @@ export default function TriggerEditor({
   return (
     <form onSubmit={handleSave} className="pb-view scroll-thin pb-view-inner page-shell-inner" data-trigger-editor="1">
       {/* Top sticky header */}
-      <PageHeader
+      <DetailHeader
         icon={Zap}
         title={isNew ? "New trigger" : (form.name || "Edit trigger")}
-        subtitle={(isNew ? "Not saved yet" : dirty ? "Unsaved changes" : "Saved")}
-        back={<Button type="button" variant="ghost" size="sm" onClick={handleBack} data-action="back"><ArrowLeft size={14} /> Triggers</Button>}
+        status={<Badge variant={form.enabled ? "idle" : "paused"}>{form.enabled ? "Enabled" : "Disabled"}</Badge>}
+        meta={(isNew ? "Not saved yet" : dirty ? "Unsaved changes" : "Saved")}
+        back={<DetailBack onClick={handleBack} data-action="back"><ArrowLeft size={14} strokeWidth={1.75} /> Triggers</DetailBack>}
         actions={<>
           {!isNew && (
             <div className="flex items-center rounded-md border border-white/10 p-0.5 bg-white/[0.03]" role="tablist">

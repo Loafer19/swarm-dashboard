@@ -32,7 +32,7 @@ import { PageShell, PageHeader, PageSubnav, PageToolbar, PageSearch, EmptyState,
 </PageShell>
 ```
 
-Detail pages (mission, project, trigger editor) use the same header. Put the back control in `back`, or as the title when the entity name is already shown below.
+Detail pages use `DetailHeader` (see below).
 
 Sub-navigation is built in `App.jsx` and passed down as the `subnav` prop. Render `{subnav}` right after the header.
 
@@ -100,3 +100,30 @@ Order: Missions, Projects, Playbooks, Triggers, Agents, Memory, Machines, Analyt
 - Agents sub-views: Agents, Roles.
 - Machines and Memory have no sub-view tabs.
 - Old links still work: `view=nodes&sub=agents` and `view=agents` open Agents; `view=memory&sub=roles` opens Agents → Roles.
+
+
+## Sub-view switching
+
+Sub-views of one page share the same `PageShell`, `PageHeader`, and `PageSubnav`. Switching changes only the content under the tabs.
+
+- `PageSubnav` is a compact box, left aligned, never a full-width bar.
+- The header, its title, subtitle, actions, and the subnav keep the same position, size, and content on every sub-view of that page. Only the content under the tabs changes. The selected tab is the only difference in the subnav.
+- Agents and Roles share one header (`AgentsPageHeader`): title Agents, the same subtitle, and the same actions (detected CLIs, adapter, Add agent). New role and Refresh roles sit in the Roles toolbar, not in the page header. Add agent from Roles opens the Agents sub-view with the create drawer.
+- Playbooks and Topologies share the Playbooks title, subtitle, and New playbook action.
+- A project record (Overview) keeps the Projects header and the Projects subnav, then shows the record with `DetailHeader` below the tabs.
+
+## Detail header
+
+Record pages and editors use `DetailHeader` from `web/src/ui/Page.jsx`.
+
+Top to bottom:
+
+1. Back control on its own row, left, same ghost style (`DetailBack`: `ArrowLeft` + parent name). Keep the existing `data-action`.
+2. Title, optional status chip (`Badge`) beside it, actions on the right.
+3. One-line meta under the title.
+
+Used by mission detail, project record, trigger editor, and playbook editor.
+
+Drawers (agent configure, role editor, memory entry, inspector) keep `DrawerShell`: title, optional badge, one-line subtitle, close on the right. They do not use a back button.
+
+Machines have no separate detail page.

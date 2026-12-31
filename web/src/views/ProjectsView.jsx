@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity, ArrowRight, CheckCircle2, Database, ExternalLink, Folder, FolderGit2,
+  Activity, ArrowLeft, ArrowRight, CheckCircle2, Database, ExternalLink, Folder, FolderGit2,
   GitBranch, GitPullRequest, Globe, LayoutGrid, Plus, RefreshCw, Server, Settings,
   Pencil, Sparkles, Trash2, Workflow, X, XCircle, AlertCircle,
 } from "lucide-react";
@@ -9,7 +9,7 @@ import {
 } from "../api.js";
 import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, EmptyState, Input, Modal, PageHeader, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, EmptyState, Input, Modal, PageHeader, DetailHeader, Select, Textarea } from "../ui/index.js";
 import WorkGrid from "../features/WorkGrid.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList } from "../ui/ArtifactList.jsx";
@@ -1007,46 +1007,23 @@ export default function ProjectsView({
   return (
     <div className="pb-view scroll-thin page-shell" data-projects-view="detail" data-project-id={activeProject.id}>
     <div className="pb-view-inner page-shell-inner">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 mono text-[11px] text-white/45">
-        <button type="button" onClick={() => onSubView?.("all")} className="hover:text-white transition">Projects</button>
-        <span>›</span>
-        <span className="text-white/85">{activeProject.name}</span>
-      </div>
-
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <span
-            className="proj-avatar proj-avatar-lg mono shrink-0"
-            style={{ background: (activeProject.color || "#ff5500") + "22", borderColor: (activeProject.color || "#ff5500") + "66", color: activeProject.color || "#ff5500" }}
-          >
-            {initials(activeProject.name)}
-          </span>
-          <div className="min-w-0">
-            <h1 className="page-title">{activeProject.name}</h1>
-            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-              {(activeProject.repos || []).slice(0, 2).map((r, i) => (
-                <span key={i} className="proj-chip mono">
-                  <FolderGit2 size={11} /> {r.slug || r.path}
-                </span>
-              ))}
-              {topo && (
-                <span className="proj-chip proj-chip-accent mono">
-                  <Workflow size={11} /> Default topology: {topo.name}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Button variant="primary" size="md" onClick={() => onLaunchMission?.({ projectIds: [activeProject.id], repoPath: activeProject.repos?.[0]?.path || "", topologyId: activeProject.defaultTopologyId || "", projectScopeId: activeProject.memoryScopeId || "" })}>
-            <Plus size={14} /> New mission
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        icon={Folder}
+        title="Projects"
+        subtitle="Repositories, environments, and missions grouped by project."
+        actions={<Button variant="primary" size="md" onClick={() => setNewOpen(true)}><Plus size={14} strokeWidth={1.75} /> New project</Button>}
+      />
       {subnav}
 
+      {/* Project record */}
+      <DetailHeader
+        className="detail-record"
+        as="h2"
+        back={<button type="button" className="detail-back-btn" onClick={() => onSubView?.("all")} data-action="back-to-projects"><ArrowLeft size={14} strokeWidth={1.75} /> All projects</button>}
+        title={activeProject.name}
+        meta={[(activeProject.repos || []).slice(0, 2).map((r) => r.slug || r.path).filter(Boolean).join(" · "), topo ? "Default topology: " + topo.name : ""].filter(Boolean).join(" · ") || null}
+        actions={<Button variant="primary" size="md" onClick={() => onLaunchMission?.({ projectIds: [activeProject.id], repoPath: activeProject.repos?.[0]?.path || "", topologyId: activeProject.defaultTopologyId || "", projectScopeId: activeProject.memoryScopeId || "" })}><Plus size={14} /> New mission</Button>}
+      />
       {/* Project tabs */}
       <div className="proj-tabs border-b border-white/[0.08] flex items-center gap-1 overflow-x-auto scroll-thin" role="tablist" aria-label="Project sections">
         {detailTabs.map((t) => {
@@ -1409,6 +1386,14 @@ export default function ProjectsView({
               onSubView?.("all");
             }
           }}
+        />
+      )}
+      {newOpen && (
+        <NewProjectModal
+          scopes={scopes}
+          topologies={topologies}
+          onClose={() => setNewOpen(false)}
+          onCreated={(created) => { loadAll(); if (created) openProject(created); }}
         />
       )}
     </div>

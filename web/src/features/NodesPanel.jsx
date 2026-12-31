@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronUp, Copy, Pause, Play, Plus, RefreshCw, Serv
 import { deleteWorkerNode, listWorkers, refreshWorkerRepos, setWorkerDraining } from "../api.js";
 import { pushToast } from "../toast.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, PageHeader, Panel } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, PageHeader, Panel, EmptyState } from "../ui/index.js";
 import {
   WORKERS_POLL_MS,
   isNodeOnline,
@@ -564,22 +564,13 @@ export default function NodesPanel({ subnav = null, state }) {
             </div>
           </Panel>
         ) : visible.length === 0 ? (
-          <Panel className="pb-empty nodes-empty" data-nodes-empty="1">
-            <Server size={16} strokeWidth={1.75} />
-            <div>
-              <div className="font-semibold">{error ? "Could not load nodes" : "No machines yet"}</div>
-              <p className="nodes-muted">
-                {error
-                  ? error
-                  : "Machines run your agents: the hub itself, plus remote machines you connect over Tailscale."}
-              </p>
-            </div>
-            {!error && (
-              <Button variant="primary" size="sm" onClick={() => setConnectOpen(true)} data-action="connect-machine-empty">
-                <Plus size={13} strokeWidth={1.75} /> Connect machine
+          <EmptyState icon={Server} title={error ? "Could not load machines" : "No machines yet"} data-nodes-empty="1" action={!error ? (
+              <Button variant="primary" size="md" onClick={() => setConnectOpen(true)} data-action="connect-machine-empty">
+                <Plus size={14} strokeWidth={1.75} /> Connect machine
               </Button>
-            )}
-          </Panel>
+            ) : null}>
+            {error ? error : "Machines run your agents: the hub itself, plus remote machines you connect over Tailscale."}
+          </EmptyState>
         ) : (
           <div className="nodes-grid" role="list">
             {visible.map((node) => (

@@ -5355,3 +5355,69 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   font-size: 9px;
   letter-spacing: -0.03em;
 }
+
+
+/* Sub-view tabs stay a compact box even when the parent is not a flex column. */
+.page-subnav {
+  width: max-content;
+  align-self: flex-start;
+}
+.roles-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--page-gap);
+  min-width: 0;
+}
+.page-timeline {
+  gap: var(--page-gap);
+}
+@media (max-width: 639px) {
+  .roles-wrap { gap: var(--space-3); }
+  .page-timeline { gap: var(--space-3); }
+}
+
+/* Detail / record header: back on its own row, title + status, one-line meta, actions right. */
+.detail-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.detail-back { display: flex; align-items: center; }
+.detail-back-btn,
+.detail-back .ui-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.detail-back-btn:hover,
+.detail-back .ui-btn:hover { color: var(--text); }
+.detail-status { display: inline-flex; align-items: center; flex-shrink: 0; }
+.detail-record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.detail-back-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.detail-back-inline:hover { color: var(--text); }
+.pbe-head .detail-header { flex: 1 1 auto; width: 100%; min-width: 0; }

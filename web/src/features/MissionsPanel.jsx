@@ -13,7 +13,7 @@ import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { parentsOf } from "./topologyMatrixModel.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, EmptyState, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, PageHeader, PageSearch, PageToolbar, Panel, Segmented, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, EmptyState, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, PageHeader, DetailHeader, DetailBack, PageSearch, PageToolbar, Panel, Segmented, Select, Textarea } from "../ui/index.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 import { summarizeMission } from "../missionSummary.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
@@ -2189,24 +2189,40 @@ export default function MissionsPanel({
 
   return (
     <div className="msn-panel" data-missions-panel="1">
-      <PageHeader
-        back={shown ? (
-          <Button variant="ghost" size="sm" onClick={() => selectMission(null)} data-action="back-to-missions-list">
-            <ArrowLeft size={14} strokeWidth={1.75} /> All missions
-          </Button>
-        ) : null}
-        icon={shown ? undefined : Cpu}
-        title={shown ? shown.title : "Missions"}
-        subtitle={shown ? (shown.requireHumanApproval ? "Waits for your approval when it finishes" : "Finishes on its own") : "Goals a supervisor splits across workers and brings back for your approval"}
-        actions={(
-          <>
-            <Button variant="ghost" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
-            <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
-              <Plus size={14} strokeWidth={1.75} /> New mission
-            </Button>
-          </>
-        )}
-      />
+      {shown ? (
+        <DetailHeader
+          back={(
+            <DetailBack onClick={() => selectMission(null)} data-action="back-to-missions-list">
+              <ArrowLeft size={14} strokeWidth={1.75} /> All missions
+            </DetailBack>
+          )}
+          title={shown.title}
+          status={<MissionStatusPill status={shown.status} />}
+          meta={shown.requireHumanApproval ? "Waits for your approval when it finishes" : "Finishes on its own"}
+          actions={(
+            <>
+              <Button variant="ghost" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
+              <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
+                <Plus size={14} strokeWidth={1.75} /> New mission
+              </Button>
+            </>
+          )}
+        />
+      ) : (
+        <PageHeader
+          icon={Cpu}
+          title="Missions"
+          subtitle="Goals a supervisor splits across workers and brings back for your approval"
+          actions={(
+            <>
+              <Button variant="ghost" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
+              <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
+                <Plus size={14} strokeWidth={1.75} /> New mission
+              </Button>
+            </>
+          )}
+        />
+      )}
 
       {initialLoading && missions.length === 0 ? (
         <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">

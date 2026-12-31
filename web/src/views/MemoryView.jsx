@@ -6,7 +6,7 @@ import { LoadError } from "../ui/LoadError.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
 import RolesManager from "../features/RolesManager.jsx";
 
-export default function MemoryView({ subnav = null, initialMemoryFilter = null, sub = "scopes", initialLayer = "all", initialRoleId = null, container = null }) {
+export default function MemoryView({ subnav = null, initialMemoryFilter = null, sub = "scopes", initialLayer = "all", initialRoleId = null, container = null, onAddAgent = null }) {
   const [scopes, setScopes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -30,22 +30,22 @@ export default function MemoryView({ subnav = null, initialMemoryFilter = null, 
 
   if (sub === "roles") {
     return (
-      <div className="pb-view scroll-thin" data-view="roles">
-        <div className="pb-view-inner space-y-4">
-          <RolesManager subnav={subnav} container={container} initialRoleId={initialRoleId} onChanged={loadScopes} />
+      <div className="pb-view scroll-thin page-shell" data-view="roles">
+        <div className="pb-view-inner page-shell-inner">
+          <RolesManager subnav={subnav} container={container} initialRoleId={initialRoleId} onChanged={loadScopes} onAddAgent={onAddAgent} />
         </div>
       </div>
     );
   }
 
   return (
-    <div className="pb-view scroll-thin" data-view="memory">
-      <div className="pb-view-inner space-y-4">
+    <div className="pb-view scroll-thin page-shell" data-view="memory">
+      <div className="pb-view-inner page-shell-inner">
         <PageHeader
           icon={Database}
           title="Memory"
           subtitle="Facts and rules that agents reuse across missions"
-          actions={<Button variant="ghost" size="sm" onClick={loadScopes} disabled={loading}><RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Refresh</Button>}
+          actions={<Button variant="ghost" onClick={loadScopes} disabled={loading} title="Refresh memory" aria-label="Refresh memory"><RefreshCw size={14} strokeWidth={1.75} className={loading ? "animate-spin" : ""} /></Button>}
         />
         {subnav}
 
