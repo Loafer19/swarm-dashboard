@@ -1,0 +1,19 @@
+# review: automatic pull request review scenarios. Trigger and mission objects are in trigger.map and mission.map. See FORMAT.md.
+
+flow pr-review
+  why: every pull request change gets an automatic review whose progress and verdict appear in one GitHub comment
+  given: a webhook trigger with a reviewOnly mission template; GitHub comments are opt-in per trigger
+  when: a signed pull_request delivery arrives
+  then: a review mission is started, queued or skipped, and with comments enabled the PR has one comment that ends with the outcome
+  never: an invalid signature starts a review; a repeated delivery creates a second comment
+  steps: trigger.fire flow:pr-review-mission flow:pr-review-comment
+  via: server/routes/triggers.js server/store/triggers.js server/store/missions.js server/store/pr-review-comments.js
+  rules: no-secrets-in-output
+  effects: starts a review mission (flow:pr-review-mission); with githubComments, posts or edits one GitHub comment on the PR (flow:pr-review-comment)
+  check: node scripts/smoke/pr-review-comments.mjs
+  variant: success | review mission done with a verdict -> the same comment is edited to the verdict and blockers, secrets and mentions redacted | effects: GitHub comment edited | node scripts/smoke/pr-review-comments.mjs
+  variant: failure | review mission failed, stopped or budget_stopped -> the comment says the review ended with an error, was stopped, or stopped by budget | effects: GitHub comment edited | node scripts/smoke/pr-review-comments.mjs
+  variant: queued | concurrency queue and a review already running -> delivery queued, no comment until it starts; it starts after the running review settles | effects: flow:pr-review-queue | node scripts/smoke/pr-review-comments.mjs
+  variant: skipped | concurrency skip and a review already running -> delivery skipped; a skipped notice never replaces a finished verdict | effects: GitHub comment "skipped" only when the PR has no review yet | node scripts/smoke/pr-review-comments.mjs
+  variant: bad-signature | invalid HMAC signature -> rejected, no mission | node scripts/smoke/pr-review-comments.mjs
+  variant: cancel | review mission cancelled by the owner -> comment outcome | unchecked no test covers a cancelled review comment

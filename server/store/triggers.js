@@ -608,12 +608,13 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
         }
         const mt = trigger.target.missionTemplate || {};
         const goal = renderTemplate(mt.goal || "", ctx).trim();
+        const projectId = resolveMissionProjectId(mt, payload);
         if (!goal) throw new Error("rendered mission goal is empty");
         const title = renderTemplate(mt.title || trigger.name, ctx).trim().slice(0, 100);
         const created = missionsRef.create({
           title,
           goal,
-          projectIds: mt.projectId ? [mt.projectId] : [],
+          projectIds: projectId ? [projectId] : [],
           topologyId: mt.topologyId || null,
           budgetCapUsd: mt.budgetCapUsd,
           maxTokens: mt.maxTokens,
@@ -642,6 +643,22 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     } catch (e) {
       return recordResult(trigger, { ...baseRun, status: "error", reason: String(e?.message || e).slice(0, 300) });
     }
+  }
+
+  // Mission project for a trigger fire. The template's project wins while it still exists.
+  // A template without a project, or one whose project was deleted, falls back to the
+  // single Swarm project whose repo slug matches the webhook repository.
+  function resolveMissionProjectId(mt, payload) {
+    const configured = String(mt?.projectId || "").trim();
+    const repo = typeof payload?.repository?.full_name === "string" ? payload.repository.full_name.trim().toLowerCase() : "";
+    let list = null;
+    if (projectsRef && typeof projectsRef.list === "function") {
+      try { list = projectsRef.list() || []; } catch { list = null; }
+    }
+    if (configured && (!list || list.some((p) => p && String(p.id) === configured))) return configured;
+    if (!repo || !list) return configured;
+    const hits = list.filter((p) => (p?.repos || []).some((r) => r?.slug && String(r.slug).trim().toLowerCase() === repo));
+    return hits.length === 1 ? String(hits[0].id) : configured;
   }
 
   function fireManual(id, body = {}) {

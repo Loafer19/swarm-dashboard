@@ -1,0 +1,17 @@
+# project: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+object project
+  does: a repository project with environment health
+  via: server/store/projects.js
+  action: create | POST /api/projects -> project saved | /api/projects
+  action: update | PUT /api/projects/:id -> project changed | /api/projects/:id
+  action: delete | DELETE /api/projects/:id -> project removed | /api/projects/:id
+  action: merge | POST /api/projects/:id/merge -> projects merged | /api/projects/:id/merge
+
+flow project-manage
+  when: GET /api/projects, POST /api/projects, GET /api/projects/:id, PUT /api/projects/:id, DELETE /api/projects/:id, POST /api/projects/:id/merge, GET /api/projects/:id/health or GET /api/github/pulls
+  then: projects are listed, saved, changed, removed or merged, project health is reported, and GitHub pull requests are listed
+  steps: project.create project.update project.delete project.merge
+  via: server/routes/projects.js server/store/projects.js server/store/github-prs.js
+  effects: writes projects.json
+  check: unchecked no dedicated smoke covers the project CRUD routes
