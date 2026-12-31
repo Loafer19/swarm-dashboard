@@ -6,11 +6,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { clientCalls, matchRoute, exportedConstants, queryParamEvidence } from "./map-links.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAP_DIR = "project-map";
-const CODE = MAP_DIR + "/code.map";
-const NOTES = MAP_DIR + "/notes.map";
+const CODE = "<generated>";
+const NOTES = MAP_DIR;
+const INDEX = MAP_DIR + "/index.map";
+// Hand-written area files: every project-map/*.map except the index.
+function noteFiles() {
+  const d = path.join(ROOT, MAP_DIR);
+  if (!fs.existsSync(d)) return [];
+  return fs.readdirSync(d).filter((f) => f.endsWith(".map") && f !== "index.map").sort().map((f) => MAP_DIR + "/" + f);
+}
+function readNotes() {
+  return noteFiles().map((f) => [f, read(f)]);
+}
 const SOURCE_ROOTS = ["bin/", "server/", "web/src/", "web/vite.config.js", "worker/", "scripts/", "e2e/", "playwright.config.js"];
 const SOURCE_EXT = /\.(js|jsx|mjs|cjs|css)$/;
 
@@ -57,6 +68,8 @@ function generate() {
   const parts = new Map(files.map((f) => [f, { imp: new Set(), use: new Set(), routes: [], calls: new Set() }]));
   const unresolved = [];
   lastUnresolved = unresolved;
+  const unresolvedClients = [];
+  lastUnresolvedClients = unresolvedClients;
   const texts = new Map(files.map((f) => [f, read(f)]));
 
   for (const f of files) {
@@ -88,20 +101,37 @@ function generate() {
     if (!ends.has(role)) ends.set(role, new Set());
     ends.get(role).add(file);
   };
-  const wilds = (p) => p.split("/").filter((s) => s.startsWith(":")).length;
-  for (const f of files.filter((f) => f.startsWith("web/src/") || f.startsWith("worker/"))) {
-    for (const m of texts.get(f).matchAll(/["'`](\/api\/[^"'`\s]*)/g)) {
-      const lit = m[1];
-      const hit = routes.filter((r) => routeMatches(r.path, lit));
-      if (!hit.length) continue;
-      hit.sort((a, b) => (wilds(a.path) - wilds(b.path)) || b.path.length - a.path.length);
-      const exact = hit.filter((r) => normSegs(r.path).length === normSegs(lit).length);
-      const chosen = exact.length ? exact : hit.slice(0, 1);
-      for (const r of chosen) {
-        parts.get(f).calls.add(r.path);
-        link("http", r.path, "server", r.file);
-        link("http", r.path, "client", f);
+  const clientFiles = files.filter((f) => (f.startsWith("web/src/") || f.startsWith("worker/")) && /\.(jsx?|mjs)$/.test(f));
+  const sharedFns = new Map(), sharedConsts = new Map(), parsed = [];
+  for (const f of clientFiles) {
+    const r = clientCalls(texts.get(f), f);
+    for (const [k, v] of r.fns) sharedFns.set(k, v);
+    for (const [k, v] of exportedConstants(texts.get(f), f)) sharedConsts.set(k, v);
+  }
+  const results = clientFiles.map((f) => [f, clientCalls(texts.get(f), f, sharedFns, sharedConsts)]);
+  const asts = results.map(([, r]) => r.ast);
+  for (const [f, r] of results) {
+    for (const u of r.unresolved) {
+      // "/api/logs" + params: a parameter that every caller fills with "" or "?..." is a query string.
+      const m = u.text.match(/^(\/api\/[^?]*)\{\}$/);
+      if (m && u.reason.startsWith("dynamic text inside a path segment")) {
+        const pm = texts.get(f).split("\n")[u.line - 1].match(/\+\s*([A-Za-z_$][\w$]*)\s*\)/);
+        if (pm && queryParamEvidence(r.ast, texts.get(f), pm[1], asts)) { r.calls.push({ file: f, line: u.line, method: "GET", pattern: m[1] }); continue; }
       }
+      unresolvedClients.push(f + ":" + u.line + " " + u.reason + ": " + u.text.split(DYN).join("*").split(UNK).join("{?}"));
+    }
+    for (const c of r.calls) {
+      const m = matchRoute(routes, c.method, c.pattern);
+      if (m.none) {
+        const other = routes.some((x) => matchRoute([x], x.method, c.pattern).route);
+        unresolvedClients.push(f + ":" + c.line + " " + (other ? "no " + c.method + " route for " : "no route for ") + c.method + " " + c.pattern);
+        continue;
+      }
+      if (m.ambiguous) { unresolvedClients.push(f + ":" + c.line + " " + c.method + " " + c.pattern + " matches several routes: " + m.ambiguous.join(", ")); continue; }
+      const name = m.route.method + " " + m.route.path;
+      parts.get(f).calls.add(name);
+      for (const rr of routes.filter((x) => x.path === m.route.path && (x.method === m.route.method))) link("http", name, "server", rr.file);
+      link("http", name, "client", f);
     }
   }
   for (const f of files) {
@@ -159,6 +189,9 @@ function unresolvedImports() {
   return uniq(lastUnresolved);
 }
 let lastUnresolved = [];
+let lastUnresolvedClients = [];
+const DYN = "\u0000", UNK = "\u0001";
+export function unresolvedClientCalls() { generate(); return uniq(lastUnresolvedClients); }
 
 // ---------- parser: one grammar for both files ----------
 function parse(text, origin) {
@@ -169,7 +202,7 @@ function parse(text, origin) {
     const ln = idx + 1;
     if (!line.trim() || line.startsWith("#")) return;
     let m;
-    if ((m = line.match(/^(folder|part|rule|flow|link|object) (.+?)(?: \((\d+)\))?$/))) {
+    if ((m = line.match(/^(folder|part|rule|flow|link|object|area) (.+?)(?: \((\d+)\))?$/))) {
       cur = { kind: m[1], name: m[2], count: m[3] ? Number(m[3]) : null, f: {}, edges: { ">": [], "<": [] }, line: ln, origin };
       blocks.push(cur);
       return;
@@ -186,25 +219,29 @@ function parse(text, origin) {
   return { blocks, errors };
 }
 
-function loadMap(codeText, notesText) {
-  const a = parse(codeText ?? "", CODE), b = parse(notesText ?? "", NOTES);
-  const model = { folders: new Map(), parts: new Map(), rules: new Map(), flows: new Map(), objects: new Map(), links: [], errors: [...a.errors, ...b.errors], purposes: new Map() };
+function loadMap(codeText, notes) {
+  const a = parse(codeText ?? "", CODE);
+  const parts = typeof notes === "string" ? [[NOTES, notes]] : (notes || []);
+  const parsedNotes = parts.map(([origin, text]) => parse(text ?? "", origin));
+  const b = { blocks: parsedNotes.flatMap((x) => x.blocks), errors: parsedNotes.flatMap((x) => x.errors) };
+  const model = { folders: new Map(), parts: new Map(), rules: new Map(), flows: new Map(), objects: new Map(), links: [], errors: [...a.errors, ...b.errors], purposes: new Map(), areas: new Map() };
   for (const blk of [...a.blocks, ...b.blocks]) {
+    if (blk.kind === "area") { model.errors.push(blk.origin + ":" + blk.line + ": area blocks belong in " + INDEX); continue; }
     if (blk.kind === "folder") model.folders.set(blk.name, blk);
     else if (blk.kind === "link") model.links.push(blk);
     else if (blk.kind === "part") {
-      if (blk.origin === NOTES) {
+      if (blk.origin !== CODE) {
         if (blk.f.does) model.purposes.set(blk.name, blk.f.does[0]);
-        for (const k of Object.keys(blk.f)) if (k !== "does") model.errors.push(NOTES + ":" + blk.line + ": part blocks in notes.map may only carry 'does:'");
-        if (blk.edges[">"].length || blk.edges["<"].length) model.errors.push(NOTES + ":" + blk.line + ": edges belong in code.map");
+        for (const k of Object.keys(blk.f)) if (k !== "does") model.errors.push(blk.origin + ":" + blk.line + ": part blocks in area files may only carry 'does:'");
+        if (blk.edges[">"].length || blk.edges["<"].length) model.errors.push(blk.origin + ":" + blk.line + ": edges are generated from code");
       } else model.parts.set(blk.name, blk);
     } else if (blk.kind === "object") {
-      if (blk.origin === CODE) model.errors.push(CODE + ":" + blk.line + ": object blocks belong in notes.map");
+      if (blk.origin === CODE) model.errors.push(CODE + ":" + blk.line + ": object blocks belong in area files");
       if (model.objects.has(blk.name)) model.errors.push(blk.origin + ":" + blk.line + ": duplicate object " + blk.name);
       model.objects.set(blk.name, blk);
     } else if (blk.kind === "rule" || blk.kind === "flow") {
       const bag = blk.kind === "rule" ? model.rules : model.flows;
-      if (blk.origin === CODE) model.errors.push(CODE + ":" + blk.line + ": " + blk.kind + " blocks belong in notes.map");
+      if (blk.origin === CODE) model.errors.push(CODE + ":" + blk.line + ": " + blk.kind + " blocks belong in area files");
       if (bag.has(blk.name)) model.errors.push(blk.origin + ":" + blk.line + ": duplicate " + blk.kind + " " + blk.name);
       bag.set(blk.name, blk);
     }
@@ -533,7 +570,7 @@ function exportJson(model) {
 }
 
 function current() {
-  return loadMap(exists(CODE) ? read(CODE) : "", exists(NOTES) ? read(NOTES) : "");
+  return loadMap(generate(), readNotes());
 }
 
 function show(arg) {
@@ -644,8 +681,9 @@ function baseNotes() {
   for (const ref of refs) {
     try {
       const mb = env ? git(["rev-parse", ref]).trim() : git(["merge-base", "HEAD", ref]).trim();
-      let text = "";
-      try { text = git(["show", mb + ":" + NOTES]); } catch { text = ""; }
+      let names = [];
+      try { names = git(["ls-tree", "--name-only", mb + ":" + MAP_DIR]).split("\n").filter((f) => f.endsWith(".map") && f !== "index.map"); } catch { names = []; }
+      const text = names.sort().map((f) => git(["show", mb + ":" + MAP_DIR + "/" + f])).join("\n");
       return { ref: mb.slice(0, 7), text };
     } catch {}
   }
@@ -658,6 +696,10 @@ function weakening(oldText, newModel) {
   for (const [id, fl] of old.flows) {
     const now = newModel.flows.get(id);
     if (!now) { issues.push("flow " + id + " deleted"); continue; }
+    for (const k of ["given", "when"]) {
+      if ((fl.f[k] || []).join("\n") !== (now.f[k] || []).join("\n")) issues.push("flow " + id + " " + k + " changed: " + (fl.f[k] || []).join(" "));
+    }
+    for (const v of now.f.then || []) if (!(fl.f.then || []).includes(v)) issues.push("flow " + id + " then added (any edit to an expected result needs owner approval): " + v);
     for (const k of ["then", "never"]) {
       for (const v of fl.f[k] || []) if (!(now.f[k] || []).includes(v)) issues.push("flow " + id + " " + k + " removed or changed: " + v);
     }
@@ -688,21 +730,44 @@ function weakening(oldText, newModel) {
     for (const a of objectActions(o)) {
       const b = na.get(a.name);
       if (!b) { issues.push("object " + id + "." + a.name + " deleted"); continue; }
-      if (a.result !== b.result) issues.push("object " + id + "." + a.name + " result changed: " + a.result + " -> " + b.result);
+      if (a.raw !== b.raw) issues.push("object " + id + "." + a.name + " action text changed: " + a.raw + " -> " + b.raw);
+      else if (a.result !== b.result) issues.push("object " + id + "." + a.name + " result changed: " + a.result + " -> " + b.result);
       if (a.state !== b.state) issues.push("object " + id + "." + a.name + " state change changed: " + a.state + " -> " + b.state);
     }
   }
   return issues;
 }
 
+// index.map: area -> file -> code paths. Every area file must be listed once.
+function checkIndex(model, problems) {
+  if (!exists(INDEX)) { problems.push(INDEX + " missing"); return; }
+  const idx = parse(read(INDEX), INDEX);
+  problems.push(...idx.errors);
+  const listed = new Map();
+  const all = new Set(repoFiles());
+  for (const a of idx.blocks) {
+    if (a.kind !== "area") { problems.push(INDEX + ":" + a.line + ": only area blocks belong in the index"); continue; }
+    for (const f of words(a.f.file)) {
+      if (!exists(f)) problems.push(INDEX + ": area " + a.name + " points to missing file " + f);
+      listed.set(f, (listed.get(f) || 0) + 1);
+    }
+    if (!words(a.f.file).length) problems.push(INDEX + ": area " + a.name + " has no 'file:'");
+    for (const c of words(a.f.code)) if (!all.has(c) && !all.has(c.replace(/\/$/, "")) && ![...all].some((x) => x.startsWith(c.replace(/\/$/, "") + "/"))) problems.push(INDEX + ": area " + a.name + " code path not found: " + c);
+  }
+  for (const f of noteFiles()) {
+    if (!listed.has(f)) problems.push(INDEX + ": " + f + " is not listed in the index");
+    else if (listed.get(f) > 1) problems.push(INDEX + ": " + f + " is listed more than once");
+  }
+}
+
 function check() {
   const problems = [];
   const fresh = generate();
-  const stored = exists(CODE) ? read(CODE) : null;
   for (const u of unresolvedImports()) problems.push("relative import does not resolve: " + u);
-  if (stored === null) problems.push(CODE + " missing: run node scripts/map.mjs build");
-  else if (stored !== fresh) problems.push(CODE + " is stale: run node scripts/map.mjs build");
-  const model = loadMap(fresh, exists(NOTES) ? read(NOTES) : "");
+  if (exists(MAP_DIR + "/code.map")) problems.push(MAP_DIR + "/code.map is no longer used: delete it");
+  if (exists(MAP_DIR + "/notes.map")) problems.push(MAP_DIR + "/notes.map was split into area files: move its blocks and delete it");
+  const model = loadMap(fresh, readNotes());
+  checkIndex(model, problems);
   problems.push(...model.errors);
   const all = new Set(repoFiles());
   for (const f of model.purposes.keys()) if (!model.parts.has(f)) problems.push("notes part is not a mapped source file: " + f);
@@ -750,7 +815,7 @@ function check() {
       if (!a.state) continue;
       const [from, to] = a.state.split("->").map((x) => (x || "").trim());
       if (to === undefined) { problems.push("object " + id + "." + a.name + " state change needs 'from -> to': " + a.state); continue; }
-      for (const tok of [...from.split(","), to].map((x) => x.trim()).filter(Boolean)) {
+      for (const tok of [...from.split(","), ...to.split(",")].map((x) => x.trim()).filter(Boolean)) {
         for (const one of tok.split(/\s+or\s+/)) if (!knownStates.has(one.trim())) problems.push("object " + id + "." + a.name + " uses a state not listed on the object: " + one.trim());
       }
     }
@@ -787,13 +852,15 @@ function check() {
   const weak = base && base.text ? weakening(base.text, model) : [];
   const unchecked = [...model.flows].filter(([, f]) => isUnchecked(f)).map(([id]) => id);
   const lines = [];
+  for (const u of uniq(lastUnresolvedClients)) lines.push("unresolved client call (not linked): " + u);
   lines.push("parts " + model.parts.size + ", folders " + model.folders.size + ", links " + model.links.length + ", objects " + model.objects.size + ", rules " + model.rules.size + ", flows " + model.flows.size + (unchecked.length ? " (unchecked: " + unchecked.join(" ") + ")" : ""));
   if (problems.length) { lines.push("FAIL " + problems.length + " problem(s):"); problems.forEach((p) => lines.push("  " + p)); }
   if (weak.length) {
-    lines.push((process.env.MAP_APPROVE_WEAKENING === "1" ? "WEAKENED (approved via MAP_APPROVE_WEAKENING=1)" : "WEAKENED vs " + base.ref + ": needs owner approval (MAP_APPROVE_WEAKENING=1)") + ":");
+    lines.push((process.env.MAP_APPROVE_WEAKENING === "1" ? "WEAKENED (approved by the owner: map-approved label or MAP_APPROVE_WEAKENING=1)" : "WEAKENED vs " + base.ref + ": needs owner approval (PR label map-approved)") + ":");
     weak.forEach((w) => lines.push("  " + w));
   } else lines.push(base ? (base.text ? "contracts: no weakening vs " + base.ref : "contracts: base " + base.ref + " has no map yet") : "contracts: base branch not available, weakening not compared");
-  const fail = problems.length > 0 || (weak.length > 0 && process.env.MAP_APPROVE_WEAKENING !== "1");
+  const approved = process.env.MAP_APPROVE_WEAKENING === "1" || (process.env.MAP_APPROVE_LABELS || "").split(",").map((x) => x.trim()).includes("map-approved");
+  const fail = problems.length > 0 || (weak.length > 0 && !approved);
   if (!fail) lines.push("OK");
   return { text: lines.join("\n"), fail };
 }
@@ -801,11 +868,7 @@ function check() {
 const [cmd, ...args] = process.argv.slice(2);
 try {
   if (cmd === "build") {
-    fs.mkdirSync(path.join(ROOT, MAP_DIR), { recursive: true });
-    const next = generate();
-    const prev = exists(CODE) ? read(CODE) : null;
-    fs.writeFileSync(path.join(ROOT, CODE), next);
-    console.log(prev === next ? CODE + " unchanged" : CODE + " written (" + next.split("\n").length + " lines)");
+    process.stdout.write(generate());
   } else if (cmd === "show" && args.includes("--json")) console.log(exportJson(current()));
   else if (cmd === "show") console.log(show(args[0]));
   else if (cmd === "impact") console.log(impact(args));

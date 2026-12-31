@@ -1,0 +1,27 @@
+# topology: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+object topology
+  does: graph of agent nodes and memory nodes with control, peer and memory edges, plus a head node
+  via: server/store/topologies.js
+  action: create | POST /api/topologies {name, nodes, edges, headNodeId?} -> topology saved | /api/topologies
+  action: save | PATCH /api/topologies/:id {changes} -> updated topology persisted | /api/topologies/:id
+  action: clone | POST /api/topologies/:id/clone -> copy saved as a new topology | /api/topologies/:id/clone
+  action: delete | DELETE /api/topologies/:id -> topology removed | /api/topologies/:id
+  rel: uses role
+  rel: reads memory
+
+object role
+  does: named agent role with base type, default model tier and handbook
+  via: server/store/roles.js
+  action: create | POST /api/roles {name, baseType} -> role saved | /api/roles
+  action: update | PATCH /api/roles/:id -> role changed | /api/roles/:id
+  action: handbook | POST /api/roles/:id/handbook -> returns the role's handbook memory scope, creating it if missing | /api/roles/:id/handbook
+  action: delete | DELETE /api/roles/:id -> role removed | /api/roles/:id
+
+flow topology-save
+  given: Topology Studio open on a preset
+  when: the user toggles a memory access cell, moves the head and saves
+  then: the changed access and head are saved
+  steps: topology.save
+  via: server/routes/topologies.js server/store/topologies.js web/src/features/TopologyStudio.jsx web/src/features/TopologyMatrix.jsx
+  check: npx playwright test e2e/smoke.spec.js # "topology studio: toggle a cell, move the head, save"

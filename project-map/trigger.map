@@ -1,0 +1,26 @@
+# trigger: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+part server/store/triggers.js
+  does: cron, webhook and event triggers, queues, concurrency and run history
+
+object trigger
+  does: starts missions from cron, a signed webhook or an internal event
+  states: enabled disabled
+  via: server/store/triggers.js
+  action: create | POST /api/triggers {kind, target, concurrency} -> trigger saved | /api/triggers
+  action: update | PUT /api/triggers/:id -> trigger changed | /api/triggers/:id
+  action: fire | webhook, cron, event or POST /api/triggers/:id/fire -> run fired, skipped or queued | /api/triggers/:id/fire /api/hooks/:triggerId
+  action: delete | DELETE /api/triggers/:id -> trigger removed | /api/triggers/:id
+  rel: starts mission
+
+rule no-secrets-in-output
+  rule: tokens, passwords and webhook secrets never appear in API responses, logs or docs
+  where: server/routes server/adapters
+
+flow trigger-webhook-signature
+  given: a webhook trigger with a secret
+  when: a webhook arrives with a valid or invalid HMAC signature
+  then: a valid signature is accepted and an invalid one is rejected
+  steps: trigger.fire
+  via: server/store/triggers.js server/routes/triggers.js
+  check: node scripts/smoke/triggers.mjs

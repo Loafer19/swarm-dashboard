@@ -1,0 +1,40 @@
+# memory: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+object memory
+  does: memory scope (global, project, domain, mission, handbook) holding entries agents receive
+  states: active stale superseded
+  via: server/store/memory-scopes.js
+  action: add | POST /api/memory-scopes/:id/items {text} -> entry stored in the scope | /api/memory-scopes/:id/items
+  action: edit | PATCH /api/memory-scopes/:id/items/:itemId -> entry updated | /api/memory-scopes/:id/items/:itemId
+  action: supersede | POST /api/memory-scopes/:id/items/:itemId/supersede -> old entry replaced | active -> superseded | /api/memory-scopes/:id/items/:itemId/supersede
+  action: propose | mission lessons -> pending proposals, nothing written yet | -> pending | server/store/memory-retro.js /api/memory-scopes/retro/generate
+  rel: uses mission
+
+object proposal
+  in: memory
+  does: lesson proposed from a finished mission, waiting for the owner to approve or reject it
+  states: pending approved rejected
+  via: server/store/memory-retro.js
+  action: approve | POST /api/memory-scopes/retro/:id/approve -> entry written to the target scope | pending -> approved | /api/memory-scopes/retro/:id/approve
+  action: reject | POST /api/memory-scopes/retro/:id/reject -> proposal kept as rejected, nothing written | pending -> rejected | /api/memory-scopes/retro/:id/reject
+  rel: uses mission
+
+rule memory-owner-approval
+  rule: lessons proposed from missions become memory only after owner approval
+  where: proposal.approve memory.propose proposal server/store/memory-retro.js
+
+flow memory-approval
+  given: a finished mission produced lessons
+  when: proposals are generated, then the owner approves one
+  then: nothing is written before approval; an approved proposal becomes an active entry
+  steps: memory.propose proposal.approve
+  via: server/store/memory-retro.js server/routes/memory-scopes.js
+  rules: memory-owner-approval
+  check: node scripts/smoke/memory-quality.mjs
+
+flow memory-run-token
+  given: a mission worker holding a scoped run token
+  when: it calls memory and artifact endpoints
+  then: memory search and its own mission artifacts work; other endpoints, writes and other missions get 403; no token gets 401
+  via: server/routes/index.js server/store/memory-token.js
+  check: node server/smoke/memory-run-token.js

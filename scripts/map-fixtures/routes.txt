@@ -1,0 +1,13 @@
+POST /api/tasks/:id/stop
+POST /api/tasks/:id/retry
+POST /api/missions/:id/approve
+POST /api/missions/:id/nudge
+PUT /api/triggers/settings
+PUT /api/triggers/:id
+GET /api/triggers/:id
+GET /api/memory-scopes/search
+GET /api/memory-scopes/:id
+POST /api/topologies/:id/clone
+DELETE /api/roles/:id
+GET /api/roles/:id
+POST /api/login

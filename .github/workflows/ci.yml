@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -18,9 +19,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: node scripts/map-fixtures/run.mjs
+      # A weakened map contract fails unless the owner adds the PR label "map-approved".
+      # Agents must not add that label themselves.
       - run: node scripts/map.mjs check
         env:
           MAP_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MAP_APPROVE_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
       - run: npm --prefix web run build
 
   e2e:
