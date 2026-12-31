@@ -93,7 +93,7 @@ function StorageSection() {
           <br />Last prune {fmtWhen(stats.lastPruneAt)} · last VACUUM {fmtWhen(stats.lastVacuumAt)}
         </p>
       )}
-      {err && <div className="mono text-[11px] text-red-300" role="alert">{err}</div>}
+      {err && <div className="ui-field-error" role="alert">{err}</div>}
     </section>
   );
 }
@@ -170,7 +170,8 @@ function TriggersKillSwitchSection() {
         checked={!paused}
         disabled={envPaused || busy}
         onCheckedChange={onToggle}
-        label={paused ? "All triggers paused" : "Triggers active"}
+        label="Triggers"
+        ariaLabel={paused ? "All triggers paused" : "Triggers active"}
       />
     </section>
   );
@@ -239,7 +240,7 @@ function BudgetsSection({ sectionRef, onOpenAgents, onClose, todayCents = null }
           {saved && <span className="text-emerald-300 ml-2">saved</span>}
         </div>
       </div>
-      {err && <div className="mono text-[11px] text-red-300">{err}</div>}
+      {err && <div className="ui-field-error" role="alert">{err}</div>}
     </section>
   );
 }
@@ -391,7 +392,7 @@ export default function SettingsDrawer({
               <Download size={12} /> {backupBusy ? "Preparing…" : "Download backup"}
             </Button>
           </div>
-          {backupErr && <div className="mono text-[11px] text-red-300" role="alert">{backupErr}</div>}
+          {backupErr && <div className="ui-field-error" role="alert">{backupErr}</div>}
         </section>
 
         <ThemeSection />
@@ -423,27 +424,27 @@ export default function SettingsDrawer({
                     <div className="text-sm text-white/90 flex items-center gap-2 flex-wrap">{pl.title}<span className="mono text-[9px] uppercase tracking-wider text-white/35 border border-white/10 rounded px-1">{pl.defaultEnabled ? "on" : "off"} by default</span></div>
                     <div className="text-[11px] text-white/45 mt-0.5">{pl.description}</div>
                   </div>
-                  <Toggle id={"plugin-" + pl.id} checked={!!on} onCheckedChange={(next) => onPlugin(pl.id, next)} label={<span className="sr-only">{pl.title}</span>} />
+                  <Toggle id={"plugin-" + pl.id} checked={!!on} onCheckedChange={(next) => onPlugin(pl.id, next)} ariaLabel={pl.title} label="" />
                 </div>
               );
             })}
           </div>
-          {pluginErr && <div className="mono text-[10px] text-red-300 mt-1">{pluginErr}</div>}
+          {pluginErr && <div className="ui-field-error" role="alert">{pluginErr}</div>}
         </section>
 
         {onToggleNotify && (
           <section className="glass p-3 space-y-2" aria-labelledby="settings-alerts-title">
             <div id="settings-alerts-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Browser alerts</div>
             <p className="text-[11px] text-white/45">Desktop notifications when approvals, playbook gates, or failed/stuck runs need attention.</p>
-            <Toggle id="browser-alerts" checked={!!notifyOn} onCheckedChange={() => onToggleNotify()} label={notifyOn ? "Browser alerts enabled" : "Enable browser alerts"} />
-            {notifyErr && <div className="mono text-[10px] text-yellow-300">{notifyErr}</div>}
+            <Toggle id="browser-alerts" checked={!!notifyOn} onCheckedChange={() => onToggleNotify()} label="Browser alerts" ariaLabel={notifyOn ? "Browser alerts enabled" : "Enable browser alerts"} />
+            {notifyErr && <div className="ui-field-error" role="alert">{notifyErr}</div>}
           </section>
         )}
 
         <div ref={telegramRef} id="settings-telegram" className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-1">Telegram bridge</div>
         <div className="glass p-3 space-y-1 mono text-[11px]">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full" style={{ background: status?.configured ? "#3ddc97" : "#8b90a0" }} />
+            <span className={"status-dot " + (status?.configured ? "status-done" : "status-stopped")} />
             {status?.configured ? "configured" : "not configured"}
             {status?.polling ? " · polling" : ""}
             {isMuted ? " · muted until " + mutedLabel : ""}
@@ -451,7 +452,7 @@ export default function SettingsDrawer({
           <div className="text-white/50">chat {status?.chatId || "—"}</div>
           <div className="text-white/50">token {status?.tokenSet ? status.tokenMasked : "—"}</div>
           <div className="text-white/50">last sent {status?.lastSentAt || "—"}</div>
-          {status?.lastError && <div className="text-red-300 break-words">last error {status.lastError}</div>}
+          {status?.lastError && <div className="status-failed break-words" role="alert">last error {status.lastError}</div>}
           {isMuted && (
             <div className="pt-1">
               <Button variant="secondary" size="sm" disabled={busy} onClick={unmute}>Unmute now</Button>

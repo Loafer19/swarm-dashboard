@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { ArrowLeft } from "lucide-react";
-import { statusColor, fmtDur, ago } from "../App.jsx";
+import { fmtDur, ago } from "../App.jsx";
+import { Badge, statusTone } from "../ui/Badge.jsx";
 import { Btn, useAction, StatusPill, StuckBadge } from "./CardsView.jsx";
 
 const COLS = [
@@ -67,7 +68,7 @@ function IssueChip({ issue, agent, role, setSelected }) {
       <div className="mono text-[9px] uppercase tracking-wider text-white/35">{role}</div>
       <div className="text-xs text-white/85 truncate">{agent}</div>
       <div className="mono text-[10.5px] truncate"><span className="text-accent/90">{issue.identifier}</span> <span className="text-white/60">{issue.title}</span></div>
-      <div className="mt-1"><span className="mono text-[9.5px] px-1.5 py-0.5 rounded border" style={{ color: statusColor(issue.status), borderColor: statusColor(issue.status) + "66" }}>{issue.status}</span></div>
+      <div className="mt-1"><Badge variant={issue.status}>{issue.status}</Badge></div>
     </button>
   );
 }
@@ -163,7 +164,7 @@ export default function MatrixView({ state, setSelected }) {
             {cols.map((c) => (
               <div key={c.key} className="bg-black/25 rounded-md p-2 flex flex-col min-h-0">
                 <div className="flex items-center justify-between mono text-[10px] uppercase tracking-wider mb-2 px-1">
-                  <span style={{ color: c.key === "cancelled" ? "#f87171" : statusColor(c.key) }}>{c.label}</span><span className="text-white/35">{c.items.length}</span>
+                  <span className={"status-" + statusTone(c.key)}>{c.label}</span><span className="text-white/35">{c.items.length}</span>
                 </div>
                 <div className="space-y-1.5 overflow-y-auto scroll-thin">
                   {c.items.map((i) => {

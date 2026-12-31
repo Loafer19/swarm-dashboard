@@ -155,7 +155,7 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
       bodyClassName={tab === "console" && (agent || focusRun) ? "flex flex-col overflow-hidden" : "space-y-4"}
       footer={steerIssueId && !panelSteer ? (
         <div className="flex gap-2 w-full">
-          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder={previewActive ? "Steer this run…" : "Steer: comment + wake agent…"} className="flex-1 text-xs mono" />
+          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder={previewActive ? "Steer this run…" : "Comment and wake the agent…"} aria-label="Steer this run" className="flex-1 text-xs mono" />
           <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
         </div>
       ) : null}

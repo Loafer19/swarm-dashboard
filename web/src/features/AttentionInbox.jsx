@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { BellRing, CheckCircle2 } from "lucide-react";
 import { ago, fmtCost } from "../App.jsx";
 import { Btn, StuckBadge, FailedBadge, useAction } from "../views/CardsView.jsx";
-import { DrawerShell } from "../ui/index.js";
+import { DrawerShell, EmptyState } from "../ui/index.js";
 import { useCiGate, CiGateBadge, ciGateBlocks } from "../ui/CiGate.jsx";
 
 function approvalText(a) {
@@ -20,9 +20,9 @@ function MissionEscalationItem({ escItem, busy, run }) {
     run("approve", "/api/missions/" + encodeURIComponent(escItem.missionId) + "/approve", { note: "Approved from Attention Inbox" });
   };
   return (
-              <div className="bg-black/30 rounded-md px-2.5 py-2 border border-amber-400/20" data-inbox-mission={escItem.missionId}>
+              <div className="inbox-card" data-inbox-mission={escItem.missionId}>
                 <div className="flex items-center gap-1.5 text-xs min-w-0">
-                  <span className="mono text-[10px] text-amber-300 uppercase shrink-0">SUPERVISOR</span>
+                  <span className="mono inbox-kicker status-waiting shrink-0">Supervisor</span>
                   <span className="text-white/90 font-medium truncate">{escItem.title}</span>
                 </div>
                 <div className="text-[11px] text-white/70 mt-0.5">{escItem.question}</div>
@@ -88,13 +88,13 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
         </div>
       }
     >
-      {empty && <div className="text-sm text-white/40 py-8 text-center flex flex-col items-center gap-2"><CheckCircle2 size={16} strokeWidth={1.75} /> {activeFilter === "all" ? "All clear." : "Nothing in this filter."}</div>}
+      {empty && <EmptyState icon={CheckCircle2} title={activeFilter === "all" ? "All clear" : "Nothing in this filter"} />}
       {visibleGroups.map((g) => g.items.length === 0 ? null : (
         <section key={g.key} className="mb-3">
           <div className="drawer-section-title">{g.label} · {g.items.length}</div>
           <div className="space-y-1.5">
             {g.key === "stuck" && g.items.map((r) => (
-              <div key={r.id} className="bg-black/30 rounded-md px-2.5 py-2">
+              <div key={r.id} className="inbox-card">
                 <div className="flex items-center gap-1.5 text-xs"><StuckBadge minutes={r.stuckMinutes} /><span className="text-white/85">{agentName(r.agentId)}</span> <span className="mono text-accent/90">{r.issueIdentifier}</span></div>
                 <div className="text-[11px] text-white/55 truncate" title={r.issueTitle || ""}>{r.issueTitle || "no recent output"}</div>
                 <div className="flex gap-1.5 mt-2">
@@ -112,7 +112,7 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
               const stepId = gate.stepId || gate.nodeId || null;
               const body = stepId ? { stepId } : {};
               return (
-              <div key={gate.id} className="bg-black/30 rounded-md px-2.5 py-2" data-playbook-gate={gate.id}>
+              <div key={gate.id} className="inbox-card" data-playbook-gate={gate.id}>
                 <div className="text-xs text-white/85"><span className="mono text-accent/90">{gate.playbookName}</span> · step {gate.stepIndex + 1}/{gate.stepCount} {gate.stepLabel}{gate.reason === "push" ? " (approve before push)" : ""}</div>
                 <div className="text-[11px] text-white/55 truncate" title={gate.task || ""}>{gate.task}</div>
                 <div className="mono text-[10px] text-white/35 mt-0.5">waiting since {ago(gate.since)}{gate.agentName ? " · " + gate.agentName : ""} · ${Number(gate.costUsd || 0).toFixed(2)}{gate.budgetCapUsd ? " / $" + Number(gate.budgetCapUsd).toFixed(2) : ""}</div>
@@ -124,7 +124,7 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
               );
             })}
             {g.key === "checkSuggestions" && g.items.map((sg) => (
-              <div key={sg.id} className="bg-black/30 rounded-md px-2.5 py-2 mchk-suggestion" data-inbox-check-suggestion={sg.id}>
+              <div key={sg.id} className="inbox-card mchk-suggestion" data-inbox-check-suggestion={sg.id}>
                 <div className="flex items-center gap-1.5 text-xs min-w-0">
                   <span className="mchk-sug-count mono" title="Reviews that requested changes for this reason">×{sg.count}</span>
                   <span className="text-white/90 flex-1">{sg.text}</span>
@@ -139,7 +139,7 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
               </div>
             ))}
             {g.key === "approvals" && g.items.map((a) => (
-              <div key={a.id} className="bg-black/30 rounded-md px-2.5 py-2">
+              <div key={a.id} className="inbox-card">
                 <div className="text-xs text-white/85">{approvalText(a)}</div>
                 <div className="mono text-[10px] text-white/35 mt-0.5">{a.type} · {agentName(a.agentId)} · {ago(a.createdAt)}</div>
                 <div className="flex gap-1.5 mt-2">
@@ -150,10 +150,10 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
               </div>
             ))}
             {g.key === "failed" && g.items.map((r) => (
-              <div key={r.id} className="bg-black/30 rounded-md px-2.5 py-2">
+              <div key={r.id} className="inbox-card">
                 <div className="flex items-center gap-1.5 text-xs"><FailedBadge /><span className="text-white/85">{agentName(r.agentId)}</span> <span className="mono text-accent/90">{r.issueIdentifier}</span></div>
                 <div className="text-[11px] text-white/55 truncate" title={r.issueTitle || r.error || ""}>{r.issueTitle || r.error || "failed"}</div>
-                <div className="mono text-[10px] text-red-300/80 truncate">{r.error || "failed"} · {ago(r.finishedAt || r.createdAt)}</div>
+                <div className="mono inbox-kicker status-failed truncate">{r.error || "failed"} · {ago(r.finishedAt || r.createdAt)}</div>
                 <div className="flex gap-1.5 mt-2">
                   <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(r.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>
                   <Btn disabled={!!busy} onClick={() => inspectRun(r)}>Inspect</Btn>
@@ -161,28 +161,28 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
               </div>
             ))}
             {g.key === "blocked" && g.items.map((i) => (
-              <button key={i.id} type="button" title={i.title} onClick={() => { setSelected({ kind: "issue", id: i.id }); onClose(); }} className="w-full text-left bg-black/30 rounded-md px-2.5 py-2 hover:border-accent/40 border border-transparent">
+              <button key={i.id} type="button" title={i.title} onClick={() => { setSelected({ kind: "issue", id: i.id }); onClose(); }} className="inbox-card inbox-card-btn">
                 <div className="mono text-[10px] text-accent/90">{i.identifier} · {i.priority}</div>
                 <div className="text-xs text-white/80 truncate">{i.title}</div>
                 <div className="mono text-[10px] text-white/35">{agentName(i.assigneeAgentId)}</div>
               </button>
             ))}
             {g.key === "budget" && g.items.map((a) => (
-              <button key={a.id} type="button" onClick={() => { setSelected({ kind: "agent", id: a.id }); onClose(); }} className="w-full text-left bg-black/30 rounded-md px-2.5 py-2 hover:border-accent/40 border border-transparent">
-                <div className="flex items-center gap-2 text-xs min-w-0"><span className={"truncate " + (a.level === "over" ? "text-red-300" : "text-yellow-200")}>{a.name}</span><span className="mono text-[10px] uppercase shrink-0">{a.level} · {Math.round(a.pct || 0)}%</span></div>
+              <button key={a.id} type="button" onClick={() => { setSelected({ kind: "agent", id: a.id }); onClose(); }} className="inbox-card inbox-card-btn">
+                <div className="flex items-center gap-2 text-xs min-w-0"><span className={"truncate " + (a.level === "over" ? "status-failed" : "status-waiting")}>{a.name}</span><span className="mono inbox-kicker shrink-0">{a.level} · {Math.round(a.pct || 0)}%</span></div>
                 <div className="mono text-[10px] text-white/40">today {fmtCost(a.spentTodayCents)}{a.dailyUsd != null ? " / $" + Number(a.dailyUsd).toFixed(2) : ""} · month {fmtCost(a.spentMonthCents)}{a.monthlyUsd != null ? " / $" + Number(a.monthlyUsd).toFixed(2) : ""}</div>
               </button>
             ))}
             {g.key === "errors" && g.items.map((a) => (
-              <button key={a.id} type="button" onClick={() => { setSelected({ kind: "agent", id: a.id }); onClose(); }} className="w-full text-left bg-black/30 rounded-md px-2.5 py-2 hover:border-accent/40 border border-transparent">
-                <div className="text-xs text-red-300 truncate">{a.name}</div>
+              <button key={a.id} type="button" onClick={() => { setSelected({ kind: "agent", id: a.id }); onClose(); }} className="inbox-card inbox-card-btn">
+                <div className="text-xs status-failed truncate">{a.name}</div>
                 <div className="text-[11px] text-white/50 truncate" title={a.errorReason || a.status}>{a.errorReason || a.status}</div>
               </button>
             ))}
           </div>
         </section>
       ))}
-      {msg && <div className={"mono text-[10px] " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</div>}
+      {msg && <div className={"mono inbox-kicker " + (msg.ok ? "status-done" : "status-failed")} role="status">{msg.text}</div>}
     </DrawerShell>
   );
 }

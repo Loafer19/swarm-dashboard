@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { ChartColumn, GanttChart } from "lucide-react";
-import { STATUS_COLORS, fmtCost, fmtDur, fmtNum, timeKyiv } from "../App.jsx";
+import { statusColor, fmtCost, fmtDur, fmtNum, timeKyiv } from "../App.jsx";
+import { statusTone } from "../ui/Badge.jsx";
 import { StuckBadge, FailedBadge } from "./CardsView.jsx";
 import { Button, PageHeader } from "../ui/index.js";
 
@@ -109,7 +110,7 @@ export default function TimelineView({ subnav = null, state, setSelected, loadLo
                 {placed.map((b) => {
                   const left = xOf(b.start);
                   const width = Math.max(0.6, xOf(b.end) - left);
-                  const color = STATUS_COLORS[b.run.status] || "#8b90a0";
+                  const color = statusColor(b.run.status);
                   return (
                     <button
                       key={b.run.id}
@@ -120,7 +121,7 @@ export default function TimelineView({ subnav = null, state, setSelected, loadLo
                       onMouseMove={(e) => setTip({ run: b.run, x: e.clientX, y: e.clientY })}
                       onMouseLeave={() => setTip(null)}
                       className={"absolute rounded-md border hover:brightness-125 " + (b.run.stuck ? "stuck-stripe border-amber-300/70" : "border-white/10")}
-                      style={{ left: left + "%", width: width + "%", top: 4 + b.track * 22, height: 16, background: color + "cc" }}
+                      style={{ left: left + "%", width: width + "%", top: 4 + b.track * 22, height: 16, background: "color-mix(in srgb, " + color + " 80%, transparent)" }}
                     />
                   );
                 })}
@@ -134,7 +135,7 @@ export default function TimelineView({ subnav = null, state, setSelected, loadLo
         <div className="ui-tooltip fixed pointer-events-none space-y-0.5" role="tooltip" style={{ left: Math.min(tip.x + 12, (typeof window !== "undefined" ? window.innerWidth : 800) - 270), top: Math.max(8, tip.y - 78) }}>
           <div className="text-white/90">{state.agents.find((a) => a.id === tip.run.agentId)?.name}</div>
           <div className="text-accent/90">{tip.run.issueIdentifier} <span className="text-white/70">{tip.run.issueTitle}</span></div>
-          <div style={{ color: STATUS_COLORS[tip.run.status] }}>{tip.run.status}{tip.run.stuck ? " · STUCK" + (tip.run.stuckMinutes ? " " + tip.run.stuckMinutes + "m" : "") : ""} · {fmtDur(tip.run.startedAt || tip.run.createdAt, tip.run.finishedAt)}</div>
+          <div className={"status-" + statusTone(tip.run.stuck ? "stuck" : tip.run.status)}>{tip.run.status}{tip.run.stuck ? " · STUCK" + (tip.run.stuckMinutes ? " " + tip.run.stuckMinutes + "m" : "") : ""} · {fmtDur(tip.run.startedAt || tip.run.createdAt, tip.run.finishedAt)}</div>
           <div className="text-white/50">{fmtNum((tip.run.inputTokens || 0) + (tip.run.outputTokens || 0))} tok · {fmtCost(tip.run.costCents)}{tip.run.model ? " · " + tip.run.model : ""}</div>
         </div>
       )}

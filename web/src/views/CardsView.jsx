@@ -4,22 +4,9 @@ import { api, statusColor, fmtNum, fmtCost, fmtDur, ago } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import { Badge, Button, CopyButton, Hint } from "../ui/index.js";
 
-const SEMANTIC = {
-  running: "running",
-  idle: "idle",
-  active: "idle",
-  succeeded: "idle",
-  paused: "paused",
-  error: "error",
-  failed: "error",
-};
-
 export function StatusPill({ status }) {
-  const variant = SEMANTIC[status];
-  const c = statusColor(status);
-  const style = variant ? undefined : { color: c, borderColor: c + "66", background: c + "14" };
   return (
-    <Badge variant={variant || "paused"} dot pulse={status === "running"} style={style}>
+    <Badge variant={status || "stopped"} dot pulse={status === "running"}>
       {status || "unknown"}
     </Badge>
   );

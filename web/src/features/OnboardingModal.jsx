@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Bot, Check, Circle, Clock, Copy, ExternalLink, Folder, GitPullRequest, Inbox, Play, Send, Server, ShieldCheck, Workflow, X, Zap } from "lucide-react";
 import { api } from "../api.js";
-import { Button } from "../ui/index.js";
+import { Button, DetailBack } from "../ui/index.js";
 import "./onboarding.css";
 
 const STEPS = ["What is Swarm", "How to start", "Telegram", "Checklist"];
@@ -273,7 +273,7 @@ export default function OnboardingModal({ onClose, onPick, onChecklistGo, onPast
         <footer className="ob-foot">
           <button type="button" className="ob-link" onClick={() => finish(false)} data-ob-skip="1">Skip</button>
           <div className="ob-foot-nav">
-            <Button variant="secondary" size="sm" onClick={() => setStep(step - 1)} disabled={step === 0} data-ob-back="1"><ArrowLeft size={13} /> Back</Button>
+            <DetailBack onClick={() => setStep(step - 1)} disabled={step === 0} data-ob-back="1" aria-label="Previous step"><ArrowLeft size={14} strokeWidth={1.75} /> Back</DetailBack>
             {step < STEPS.length - 1
               ? <Button variant="primary" size="sm" onClick={() => setStep(step + 1)} data-ob-next="1">Next <ArrowRight size={13} /></Button>
               : <Button variant="primary" size="sm" onClick={() => finish(true)} data-ob-done="1"><Check size={13} /> Done</Button>}

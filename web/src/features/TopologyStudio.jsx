@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Copy, Crown, ExternalLink, Plus, Rocket, Save, Trash2 } from "lucide-react";
-import { Button, ConfirmDeleteButton, Hint, Input, ModelTierPicker, Segmented, Select } from "../ui/index.js";
+import { Copy, Crown, ExternalLink, Plus, Rocket, Save, Trash2, X } from "lucide-react";
+import { Badge, Button, ConfirmDeleteButton, Hint, Input, ModelTierPicker, Segmented, Select } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import { TopologyCards } from "./TopologyExplain.jsx";
 import {
@@ -341,8 +341,9 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
         <div className="topo-actions">
           <Button variant="ghost" onClick={clone} disabled={!draft || busy} data-action="clone-topology"><Copy size={13} /> Clone</Button>
           <Button variant="ghost" onClick={createNew} disabled={busy} data-action="new-topology"><Plus size={13} /> New</Button>
+          <Badge variant="stopped" className={dirty ? "" : "is-reserved"} aria-hidden={dirty ? undefined : true}>Unsaved</Badge>
           <Button variant={dirty ? "primary" : "secondary"} onClick={save} disabled={!draft || !dirty || busy} data-action="save-topology">
-            <Save size={13} /> {dirty ? "Save *" : "Save"}
+            <Save size={13} /> Save
           </Button>
           <ConfirmDeleteButton label="Delete" tooltip={draft?.builtin ? "Built-in presets cannot be deleted" : "Delete custom topology"} disabled={!draft || draft.builtin || busy} dataAction="delete-topology" onConfirm={remove} />
           <Button variant="primary" onClick={launch} disabled={!draft || busy} data-action="launch-topology">
@@ -414,13 +415,16 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
         </section>
 
         {panelOpen && <aside ref={inspectorRef} className="topo-inspector tm-inspector" data-inspector="1" aria-label="Topology settings">
-          <div className="tm-inspector-close">
+          <header className="tm-inspector-head">
+            <h2 className="overlay-title">Settings</h2>
             <Hint content="Close settings">
-              <button type="button" className="tm-del" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings">×</button>
+              <button type="button" className="drawer-close-btn" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings">
+                <X size={14} strokeWidth={1.75} />
+              </button>
             </Hint>
-          </div>
+          </header>
           {!draft ? (
-            <div className="mono text-[11px] text-white/45 p-3">Loading topologies…</div>
+            <div className="ui-state" role="status">Loading topologies…</div>
           ) : (
             <div className="topo-inspector-body scroll-thin">
               <div className="tm-inspector-meta">
@@ -434,7 +438,7 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
                 </label>
               </div>
               {!selectedNode && !selectedEdge && (
-                <p className="mono text-[11px] text-white/45">Select a node to edit its role and links, or click a matrix cell or mobile chip to cycle access. Off removes the memory edge.</p>
+                <p className="ui-field-hint">Select a node to edit its role and links, or click a matrix cell to cycle access. Off removes the memory edge.</p>
               )}
               {selectedEdge && (
                 <div className="topo-link-card">

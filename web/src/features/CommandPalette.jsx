@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Box, CheckSquare, CircleDot, Columns3, Command, Compass, Cpu, Eye, Flame, FolderKanban, GanttChart, Inbox, Layers, LayoutGrid, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal } from "lucide-react";
+import { Box, CheckSquare, CircleDot, Columns3, Command, Compass, Cpu, Eye, Flame, FolderKanban, GanttChart, Inbox, Layers, LayoutGrid, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal, X } from "lucide-react";
 import { api, missionIsArchived, MISSIONS_LIST_PATH } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Modal } from "../ui/index.js";
+import { Button, Field, Input, Modal, ModalFrame } from "../ui/index.js";
 
 function normalizeMissionKey(m) {
   const raw = String(m?.title || m?.goal || m?.id || "")
@@ -238,75 +238,81 @@ export default function CommandPalette({
 
   let lastGroup = "";
   return (
-    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="Command palette" className="cmdk-modal">
-      <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
-        {pendingRun ? (
-          <form onSubmit={submitPending} className="p-4 space-y-3">
-            <div className="mono text-[10px] tracking-[0.2em] text-accent">RUN PLAYBOOK · {pendingRun.name}</div>
+    <Modal open onOpenChange={(o) => { if (!o) onClose(); }} label="Command palette" className="cmdk-shell">
+      {pendingRun ? (
+        <ModalFrame
+          as="form"
+          onSubmit={submitPending}
+          title={"Run " + pendingRun.name}
+          subtitle="Describe the task for this playbook"
+          onClose={() => setPendingRun(null)}
+          closeLabel="Cancel run"
+          footer={<>
+            <Button type="button" variant="secondary" size="md" onClick={() => setPendingRun(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" size="md" disabled={!task.trim()}>Run</Button>
+          </>}
+        >
+          <Field label="Task" required>
+            <Input autoFocus value={task} onChange={(e) => setTask(e.target.value)} placeholder="What should this playbook do?" aria-label="Playbook task" />
+          </Field>
+          {error ? <div className="ui-field-error" role="alert">{error}</div> : null}
+        </ModalFrame>
+      ) : (
+        <div className="overlay-frame">
+          <header className="overlay-head">
+            <Search size={16} strokeWidth={1.75} aria-hidden="true" />
             <input
+              ref={inputRef}
               autoFocus
-              value={task}
-              onChange={(e) => setTask(e.target.value)}
-              placeholder="Describe the task for this playbook…"
-              className="ui-input w-full"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder="Search projects, missions, agents, playbooks, views…"
+              className="overlay-search"
+              aria-label="Search commands"
+              data-cmdk-input="1"
             />
-            {error && <div className="mono text-[11px] text-red-400">{error}</div>}
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setPendingRun(null)} className="h-control px-3 glass mono text-[11px]">Back</button>
-              <button type="submit" disabled={!task.trim()} className="h-control px-3 bg-accent text-black font-bold rounded mono text-[11px]">Run</button>
-            </div>
-          </form>
-        ) : (
-          <>
-            <div className="flex items-center gap-2 px-3 py-2.5 border-b border-white/10 shrink-0">
-              <Search size={15} className="text-white/45 shrink-0" />
-              <input
-                ref={inputRef}
-                autoFocus
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={onKeyDown}
-                placeholder="Search projects, missions, agents, playbooks, views…"
-                className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-white/35"
-                data-cmdk-input="1"
-              />
-              <span className="mono text-[10px] text-white/35">ESC</span>
-            </div>
-            {error && <div className="px-3 py-1.5 mono text-[11px] text-red-400 border-b border-white/10">{error}</div>}
-            <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto scroll-thin py-1">
-              {filtered.length === 0 ? (
-                <div className="px-4 py-8 text-center mono text-[11px] text-white/40">No matches for "{q}"</div>
-              ) : filtered.map((it, i) => {
-                const Icon = it.icon || Command;
-                const showGroup = it.group !== lastGroup;
-                const isFirst = lastGroup === "";
-                lastGroup = it.group;
-                return (
-                  <React.Fragment key={it.id}>
-                    {showGroup && (
-                      <div className={"cmdk-group" + (isFirst ? " first" : "")}>
-                        <span>{it.group}</span>
-                        <span className="cmdk-group-line" />
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      data-cmdk-idx={i}
-                      onMouseEnter={() => setIdx(i)}
-                      onClick={() => runItem(it)}
-                      className={"w-full flex items-center gap-2.5 px-3 py-2 text-left transition " + (i === idx ? "bg-accent/15 text-white" : "text-white/80 hover:bg-white/[0.04]")}
-                    >
-                      <Icon size={14} strokeWidth={1.75} className={"shrink-0 " + (i === idx ? "text-accent" : "text-white/45")} />
-                      <span className="flex-1 min-w-0 truncate text-[12px] font-medium">{it.label}</span>
-                      {it.hint && <span className="mono text-[10px] text-white/45 shrink-0 max-w-[200px] truncate">{it.hint}</span>}
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </div>
+            <span className="mono overlay-kbd" aria-hidden="true">Esc</span>
+            <button type="button" className="drawer-close-btn" onClick={onClose} aria-label="Close command palette">
+              <X size={14} strokeWidth={1.75} />
+            </button>
+          </header>
+          {error ? <div className="ui-field-error overlay-inline-error" role="alert">{error}</div> : null}
+          <div ref={listRef} className="overlay-body scroll-thin" role="listbox" aria-label="Commands">
+            {filtered.length === 0 ? (
+              <div className="ui-state" role="status">No matches</div>
+            ) : filtered.map((it, i) => {
+              const Icon = it.icon || Command;
+              const showGroup = it.group !== lastGroup;
+              const isFirst = lastGroup === "";
+              lastGroup = it.group;
+              return (
+                <React.Fragment key={it.id}>
+                  {showGroup && (
+                    <div className={"cmdk-group" + (isFirst ? " first" : "")}>
+                      <span>{it.group}</span>
+                      <span className="cmdk-group-line" />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={i === idx}
+                    data-cmdk-idx={i}
+                    onMouseEnter={() => setIdx(i)}
+                    onClick={() => runItem(it)}
+                    className={"cmdk-item" + (i === idx ? " is-active" : "")}
+                  >
+                    <Icon size={14} strokeWidth={1.75} className="cmdk-item-icon" aria-hidden="true" />
+                    <span className="cmdk-item-label">{it.label}</span>
+                    {it.hint && <span className="mono cmdk-item-hint">{it.hint}</span>}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }

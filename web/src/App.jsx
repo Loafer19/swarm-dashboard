@@ -23,6 +23,7 @@ import { emitWsMessage, isWsLive, onWsMessage, setWsLive } from "./wsBus.js";
 import { noteWsMessage } from "./sync.js";
 import { Button, Hint, Input, MenuPopover, Panel, Select, TooltipProvider } from "./ui/index.js";
 import { themeStatusColor, useTheme } from "./theme.js";
+import { statusToneColor } from "./ui/Badge.jsx";
 import ThemeSwitcher from "./features/ThemeSwitcher.jsx";
 import NodesPanel from "./features/NodesPanel.jsx";
 import { isNodeOnline, WORKERS_POLL_MS } from "./features/workerNodes.js";
@@ -44,7 +45,7 @@ export const STATUS_COLORS = {
   cancelled: "#8b90a0",
   timed_out: "#f5c542",
 };
-export const statusColor = (s) => themeStatusColor(s) || STATUS_COLORS[s] || "#8b90a0";
+export const statusColor = (s) => statusToneColor(s) || themeStatusColor(s) || STATUS_COLORS[s] || "currentColor";
 
 export function fmtNum(n) {
   n = Number(n || 0);

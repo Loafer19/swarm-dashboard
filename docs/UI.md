@@ -47,7 +47,12 @@ Sub-navigation is built in `App.jsx` and passed down as the `subnav` prop. Rende
 | Filter chips | `Segmented` with `chips row` | same |
 | On/off toolbar toggle | `button.page-toggle` (+ `on` when active) | CSS |
 | Empty list | `EmptyState` | `web/src/ui/index.js` |
-| Buttons, inputs, panels | `Button`, `Input`, `Panel` | same |
+| Buttons, inputs, panels | `Button`, `Input`, `Textarea`, `Panel` | same |
+| Label, hint, error | `Field` | same |
+| Modal shell | `Modal`, `ModalFrame` | same |
+| Drawer and side panel | `Drawer`, `DrawerShell` | same |
+| Status chip | `Badge` | same |
+| On/off switch | `Toggle` | same |
 
 ## Tokens
 
@@ -143,3 +148,68 @@ State in the header:
 - Mission detail puts the mission's own actions in `DetailHeader`: Refresh, Check merge, Clone, Delete, and Follow-up as the primary action for a finished mission.
 - Mission tabs use `PageSubnav` directly under `DetailHeader`. Tabs keep their `data-feed-tab` attributes and deep links.
 - Detail content is a stack of cards without an outer wrapper. Section cards use 16px padding (12px under 640px), and an empty result uses `EmptyState`.
+
+## Modals, drawers, and side panels
+
+Overlays share one header: icon (16px), visible title (`h2`), optional one-line subtitle, and a close control on the right. The close control is an X button with an accessible name (`Close …`). It does not say "Back". A wizard that moves between steps uses `DetailBack` for the previous step and keeps its `data-*` attribute.
+
+`Modal` (Radix dialog) supplies the scrim, focus trap, and Escape-to-close. The accessible dialog name is on `Modal`. `ModalFrame` is the visible frame:
+
+1. Header (`.overlay-head`): icon, title, subtitle, close.
+2. Body (`.overlay-body`): the form or list. It scrolls. The header and footer stay put.
+3. Footer (`.overlay-foot`): actions, right-aligned, same button size. Cancel is a `Button` (default `type="button"`). The primary action is on the right and uses `type="submit"` inside a form.
+
+Do not put a raw `h1` in an overlay. Do not size a page or a modal with `max-w-*` or `mx-auto`. A narrower dialog adds `overlay-modal-narrow` on `Modal`.
+
+`DrawerShell` is the side panel (settings, agent configure, inspector). Same header parts: title, optional badge, one-line subtitle, close on the right. No back button. The docked inspector keeps `data-action="close-inspector"`. Wide content stays full width; a drawer is only for a record that sits over the page.
+
+Command palette uses the same header and close. Its search field is the header control (`data-cmdk-input`). Results are a listbox. An empty result uses `.ui-state`.
+
+The onboarding wizard keeps its stepper shell and every `data-ob-*` attribute. Close, previous step (`DetailBack`), and footer actions follow this section.
+
+## Forms
+
+Use `Field` for every labelled control.
+
+- The label is visible. A required field shows an asterisk that is `aria-hidden`, and the control sets `required` or `aria-required`.
+- A hint is one short line under the control (`.ui-field-hint`). Put longer explanations in a tooltip.
+- An error replaces the hint (`.ui-field-error`, `role="alert"`) and the field gets `is-error`.
+- Fields in one row use `.overlay-fields` so the labels share one line and the controls share one height. Under 640px the row becomes one column.
+- Do not show internal ids. A created task may show its public identifier, not a database id.
+
+`Toggle` is the on/off control. A few fixed choices use `Segmented` (icon, short label, tooltip), not a set of unrelated buttons. A long list uses `Select`.
+
+## States
+
+| State | What to render |
+|---|---|
+| Loading | `.ui-state` with `role="status"`. One short line, such as "Loading 3D…". |
+| Empty | `EmptyState` on a page (icon, title, one line, optional action). `.ui-state` inside an overlay or a log. |
+| Error | `.ui-field-error` with `role="alert"` next to the control that failed. A failed action that should not stay on the form uses `pushToast({ ok: false, text })`. |
+| Success toast | `pushToast({ ok: true, text })`. The toast is the confirmation. Do not also leave a paragraph that repeats it, except a status line that replaces the form while it closes. |
+
+Loading, empty, and error copy stays short. Do not add a second explanation under it.
+
+## Status colours
+
+Running, waiting, done, failed, and stopped use the same five colours on every screen. Map a status with `statusTone` / `Badge`, or colour text and dots with `.status-running`, `.status-waiting`, `.status-done`, `.status-failed`, `.status-stopped`. Do not pick a one-off hex for a status.
+
+| Tone | Statuses | Token |
+|---|---|---|
+| running | `running`, `in_progress` | `--status-running` |
+| waiting | `queued`, `pending_approval`, `timed_out`, `stuck`, `todo`, `backlog`, `in_review`, `blocked`, `review` | `--status-warn` |
+| done | `idle`, `active`, `succeeded`, `done` | `--status-idle` |
+| failed | `error`, `failed` | `--status-error` |
+| stopped | `paused`, `cancelled`, `terminated`, `stopped`, and any unknown status | `--status-muted` |
+
+`Badge` renders `ui-badge-{tone}`. Themes set the five tokens. Anime and Paper Studio (light) set `--status-muted` dark enough to read. A selected or hover state changes colour and background only. Size, font weight, and position stay the same, including a reserved "Unsaved" chip (`.is-reserved` keeps the width while it is hidden).
+
+Canvas and graph code reads the token through `statusToneColor` so the swatch follows the active theme. It does not paint from a hardcoded palette when the token is available.
+
+## Accessibility
+
+- Every `Toggle` has a visible `label` or an `ariaLabel` (`aria-label`). The accessible name does not change the width of the row: keep the visible label stable, and put the on/off detail in `ariaLabel` or a tooltip.
+- `:focus-visible` uses a 2px `--accent` outline. Do not remove it. The dialog container may use `outline: none` on mouse focus only.
+- On viewports at or under 720px, and on a coarse pointer, these are at least `--touch-min` (44px): back (`DetailBack`), close, overlay footer buttons, drawer buttons, segmented scene controls, graph tools, project section tabs (`.proj-tab`), live-run tabs and the raw-log toggle, command-palette rows, and onboarding steps.
+- Icon-only buttons have an accessible name. Decorative icons are `aria-hidden`.
+- Keep every e2e `data-*` attribute and every deep link. Do not rename routes.

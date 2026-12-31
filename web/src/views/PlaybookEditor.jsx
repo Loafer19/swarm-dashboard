@@ -1112,7 +1112,7 @@ export default function PlaybookEditor({ initial, agents = [], projects = [], to
           as="h2"
           icon={Workflow}
           title={(editing ? "Edit playbook" : "New playbook") + (m.form.name ? " · " + m.form.name : "")}
-          status={m.dirty ? <Badge variant="paused">Unsaved</Badge> : null}
+          status={<Badge variant="stopped" className={m.dirty ? "" : "is-reserved"} aria-hidden={m.dirty ? undefined : true}>Unsaved</Badge>}
           meta={m.form.steps.length + (m.form.steps.length === 1 ? " step" : " steps") + " · $" + Number(m.form.budgetCapUsd || 0).toFixed(2) + " cap · ~" + fmtDur(criticalPath(m.form.steps))}
           back={<DetailBack onClick={attemptClose} aria-label="Back to playbooks" data-action="editor-back"><ArrowLeft size={14} strokeWidth={1.75} /> Playbooks</DetailBack>}
           actions={<>
