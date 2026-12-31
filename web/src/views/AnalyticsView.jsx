@@ -457,7 +457,7 @@ export default function AnalyticsView({ subnav = null, state, subView = "overvie
           </div>
           {onOpenAgents && (
             <Button variant="ghost" size="sm" onClick={onOpenAgents} data-action="edit-caps-agents">
-              Configure in Machines › Agents <ArrowRight size={12} strokeWidth={1.75} />
+              Configure in Agents <ArrowRight size={12} strokeWidth={1.75} />
             </Button>
           )}
         </div>

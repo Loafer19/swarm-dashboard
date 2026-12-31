@@ -56,7 +56,7 @@ async function openStudio(page, large = false) {
     await modal.locator('[data-ob-skip="1"]').click();
     await expect(modal).toBeHidden();
   }
-  const studioTab = page.getByText("Topology Studio", { exact: true }).first();
+  const studioTab = page.getByText("Topologies", { exact: true }).first();
   if (await studioTab.isVisible().catch(() => false)) await studioTab.click();
   else await page.locator('[data-subnav="topology"]').click();
   await page.locator('[data-topology="' + topology.id + '"]').click();

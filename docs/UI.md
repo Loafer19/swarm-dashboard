@@ -90,4 +90,13 @@ Colours: only theme CSS variables (`--text`, `--text-muted`, `--accent`, `--bord
 - Buttons start with a verb, in sentence case: "New mission", "Add entry", "Save changes".
 - Page subtitle is one line and says what the page is for, not how it is built.
 - Do not show internal ids, environment variable names, or protocol header names as visible labels.
-- Keep product names that are already navigation labels: Playbooks, Topology Studio, Missions.
+- Keep product names that are already navigation labels: Playbooks, Topologies, Missions.
+
+## Main menu
+
+Order: Missions, Projects, Playbooks, Triggers, Agents, Memory, Machines, Analytics. The optional Swarm view stays named Swarm.
+
+- Playbooks sub-views: Pipelines, Topologies.
+- Agents sub-views: Agents, Roles.
+- Machines and Memory have no sub-view tabs.
+- Old links still work: `view=nodes&sub=agents` and `view=agents` open Agents; `view=memory&sub=roles` opens Agents → Roles.

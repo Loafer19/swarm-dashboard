@@ -5335,3 +5335,19 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 
 .msn-panel { gap: var(--page-gap); }
 @media (max-width: 639px) { .msn-panel { gap: var(--space-3); } }
+
+/* Eight top-level items do not fit as equal columns at 390px. */
+.mobile-bottom-nav {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mobile-bottom-nav::-webkit-scrollbar { display: none; }
+.mobile-nav-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 1px;
+  padding-right: 1px;
+  font-size: 9px;
+  letter-spacing: -0.03em;
+}
