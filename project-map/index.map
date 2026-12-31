@@ -1,4 +1,4 @@
-# Index: area -> file -> code paths. Open the file for the area before editing. Structure (imports, routes, client links) is derived from code by scripts/map.mjs.
+# Index: area -> file -> code paths. Use the file for the area when updating the map. Structure (imports, routes, client links) is derived from code by scripts/map.mjs.
 area mission
   file: project-map/mission.map
   code: server/store/missions.js server/routes/missions.js server/store/review-report.js server/store/artifacts.js server/routes/artifacts.js server/runtime/mission-tick.js server/store/handoffs.js server/store/stuck.js server/runtime/stuck-watchdog.js

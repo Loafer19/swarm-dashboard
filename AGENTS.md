@@ -2,9 +2,14 @@
 
 ## Project map
 
-Before editing, open `project-map/index.map` and the area file it names for the code you will change. Read that file directly.
+The project map is a CI guard and documentation for this project. You do not need to read it at the start of every task.
 
-- If the request conflicts with a rule, or would change a scenario, its result or its effects, say so before the change or in your final answer, and name the rule or scenario.
-- After the change, run `node scripts/map.mjs impact` and the checks it lists.
-- If behaviour changed on purpose, update the area file. `node scripts/map.mjs check` fails when a rule, scenario, result, effect or action text is changed or removed; only the owner may approve that (PR label `map-approved`). Do not rewrite the map to fit your change, and do not add that label yourself.
-- Do not read `scripts/map.mjs`. Format: `project-map/FORMAT.md`.
+- CI checks the map with `node scripts/map.mjs check`.
+- If your change makes `check` fail (a new file, route or store is not covered, a rule is weakened, or a contract is broken), update the relevant `project-map/*.map` entries in the same PR. `project-map/index.map` shows which area file covers which code.
+- `node scripts/map.mjs impact` is optional help for finding what a change affects.
+- If a rule, scenario, result, effect or action text is changed or removed on purpose, only the owner may approve that (PR label `map-approved`). Otherwise fix the code rather than rewriting the map to fit your change, and do not add that label yourself.
+- Format: [`project-map/FORMAT.md`](project-map/FORMAT.md).
+
+## UI
+
+Follow [`docs/UI.md`](docs/UI.md) when changing the UI layout.
