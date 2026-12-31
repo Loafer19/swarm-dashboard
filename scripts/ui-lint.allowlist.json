@@ -934,12 +934,6 @@
     {
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
-      "excerpt": "#ffb088",
-      "count": 2
-    },
-    {
-      "rule": "hardcoded-color",
-      "file": "web/src/styles.css",
       "excerpt": "#ffb27a",
       "count": 1
     },
@@ -959,7 +953,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "#fff",
-      "count": 15
+      "count": 14
     },
     {
       "rule": "hardcoded-color",
@@ -1487,7 +1481,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "rgba(255, 255, 255, 0.05)",
-      "count": 5
+      "count": 4
     },
     {
       "rule": "hardcoded-color",
@@ -1505,13 +1499,13 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "rgba(255, 255, 255, 0.08)",
-      "count": 4
+      "count": 3
     },
     {
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "rgba(255, 255, 255, 0.1)",
-      "count": 4
+      "count": 3
     },
     {
       "rule": "hardcoded-color",
@@ -1547,7 +1541,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "rgba(255, 255, 255, 0.5)",
-      "count": 3
+      "count": 2
     },
     {
       "rule": "hardcoded-color",
@@ -1691,18 +1685,12 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "rgba(255, 85, 0, 0.16)",
-      "count": 2
-    },
-    {
-      "rule": "hardcoded-color",
-      "file": "web/src/styles.css",
-      "excerpt": "rgba(255, 85, 0, 0.18)",
       "count": 1
     },
     {
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
-      "excerpt": "rgba(255, 85, 0, 0.24)",
+      "excerpt": "rgba(255, 85, 0, 0.18)",
       "count": 1
     },
     {

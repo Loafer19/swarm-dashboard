@@ -223,7 +223,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={"px-2.5 py-1 rounded text-xs mono transition " + (tab === t.id ? "bg-accent text-black font-bold" : "text-white/55 hover:text-white")}
+                className={"agent-drawer-tab mono" + (tab === t.id ? " is-on" : "")}
                 data-agent-drawer-tab={t.id}
               >
                 {t.label}

@@ -113,7 +113,7 @@ function ThemeSection() {
             aria-checked={t.id === theme}
             data-theme-option={t.id}
             onClick={() => applyTheme(t.id)}
-            className={"mono text-[11px] px-2 h-7 rounded-[4px] border " + (t.id === theme ? "border-accent text-white" : "border-white/10 text-white/60")}
+            className={"settings-theme-btn mono text-[11px] px-3 rounded-[4px] border " + (t.id === theme ? "is-on" : "")}
           >
             {t.name}
           </button>

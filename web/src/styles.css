@@ -129,25 +129,28 @@ select.h-control { flex-shrink: 1; min-width: 0; }
 .seg {
   display: inline-flex;
   align-items: stretch;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  max-width: 100%;
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
 }
 .seg > button {
   padding: 3px 7px;
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 1.45;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--text-muted);
   background: transparent;
   border: 0;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid var(--border);
 }
 .seg > button:last-child { border-right: 0; }
-.seg > button:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
-.seg > button[data-on="1"] { color: #ffb088; background: rgba(255, 85, 0, 0.16); }
-.seg > button[data-on="1"]:hover { color: #ffb088; background: rgba(255, 85, 0, 0.24); }
+.seg > button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.seg > button[data-on="1"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.seg > button[data-on="1"]:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.seg > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .activity-summary,
 .activity-card {
@@ -846,6 +849,33 @@ select.h-control { flex-shrink: 1; min-width: 0; }
 .graph-chip { background: var(--graph-chip) !important; }
 
 /* Theme switcher */
+.agent-drawer-tab {
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+}
+.agent-drawer-tab.is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 400;
+}
+.settings-theme-btn {
+  min-height: var(--touch-min);
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+  color: var(--text-muted);
+  border-color: var(--border);
+  background: transparent;
+}
+.settings-theme-btn.is-on {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
 .theme-trigger { gap: 6px; }
 .theme-trigger-name { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
 .theme-menu { width: 17.5rem; padding: 6px; }
@@ -1618,7 +1648,7 @@ button.activity-group:hover {
 
 .layer-drawer .drawer-head { padding: 18px 20px 16px; }
 .layer-drawer .drawer-body { padding: 20px 16px 16px; }
-.layer-drawer:focus-visible { outline: none; }
+.layer-drawer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .agent-card { min-width: 0; max-width: 100%; }
 .agent-card > * { min-width: 0; max-width: 100%; }
@@ -5631,7 +5661,11 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   .live-run-tabs > button,
   .cmdk-item,
   .live-run-rawtoggle,
-  .ob-step { min-height: var(--touch-min); height: auto; }
+  .ob-step,
+  .seg > button,
+  .settings-theme-btn,
+  .agent-drawer-tab { min-height: var(--touch-min); height: auto; }
+  .ob-foot .ob-link { min-height: var(--touch-min); display: inline-flex; align-items: center; }
   .drawer-close-btn,
   .close-x,
   .ob-close,
