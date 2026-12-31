@@ -17,17 +17,17 @@ for (const c of calls) {
 for (const u of unresolved) got.set(u.line, "unresolved: " + u.reason);
 const line = (needle) => src.split("\n").findIndex((l) => l.includes(needle)) + 1;
 const expect = [
-  ["const a ", "POST /api/tasks/:id/stop", "concatenated stop is not retry"],
-  ["const b ", "POST /api/tasks/:id/retry", "concatenated retry"],
-  ["const c ", "POST /api/missions/:id/approve", "concatenated approve keeps its suffix"],
-  ["const d ", "PUT /api/triggers/settings", "static sibling wins over :param"],
-  ["const e ", "PUT /api/triggers/:id", "dynamic segment maps to :param"],
-  ["const f ", "GET /api/memory-scopes/search", "static search wins over :id"],
-  ["const g ", "POST /api/missions/:id/nudge", "template literal"],
-  ["const h ", "POST /api/topologies/:id/clone", "template literal with encodeURIComponent"],
-  ["const i ", "DELETE /api/roles/:id", "method selects the route"],
-  ["const j ", "ambiguous", "dynamic action segment is not guessed"],
-  ["const k ", "unresolved: HTTP method not a literal", "non-literal method is unresolved"],
+  ["function a(", "POST /api/tasks/:id/stop", "concatenated stop is not retry"],
+  ["function b(", "POST /api/tasks/:id/retry", "concatenated retry"],
+  ["function c(", "POST /api/missions/:id/approve", "concatenated approve keeps its suffix"],
+  ["function d(", "PUT /api/triggers/settings", "static sibling wins over :param"],
+  ["function e(", "PUT /api/triggers/:id", "dynamic segment maps to :param"],
+  ["function f(", "GET /api/memory-scopes/search", "static search wins over :id"],
+  ["function g(", "POST /api/missions/:id/nudge", "template literal"],
+  ["function h(", "POST /api/topologies/:id/clone", "template literal with encodeURIComponent"],
+  ["function i(", "DELETE /api/roles/:id", "method selects the route"],
+  ["function j(", "ambiguous", "dynamic action segment is not guessed"],
+  ["function k(", "unresolved: HTTP method not a literal", "non-literal method is unresolved"],
 ];
 let fail = 0;
 for (const [needle, want, why] of expect) {
