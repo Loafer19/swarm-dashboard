@@ -5331,6 +5331,10 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
+@media (max-width: 720px), (pointer: coarse) {
+  .page-toggle { min-height: 44px; height: 44px; }
+  .page-toolbar .ui-select { min-height: 44px; height: 44px; }
+}
 [data-theme="anime"] .page-toggle { border-radius: 999px; }
 
 .msn-panel { gap: var(--page-gap); }
