@@ -133,7 +133,7 @@ test("theme switch changes the document theme", async ({ page }, testInfo) => {
 test("topology studio: toggle a cell, move the head, save", async ({ page }) => {
   await login(page);
   await gotoView(page, "playbooks");
-  const studioTab = page.getByText("Topology Studio", { exact: true }).first();
+  const studioTab = page.getByText("Topologies", { exact: true }).first();
   if (await studioTab.isVisible().catch(() => false)) await studioTab.click();
   else {
     const sub = page.locator('[data-subnav="topology"]');

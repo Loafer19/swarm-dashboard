@@ -9,6 +9,7 @@ import StepActivity from "../features/StepActivity.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import TopologyStudio from "../features/TopologyStudio.jsx";
 import PlaybookEditor from "./PlaybookEditor.jsx";
+import { EmptyState, PageHeader, PageSearch, PageToolbar } from "../ui/index.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 
 const ACTIVE = new Set(["running", "waiting_approval", "waiting_gate"]);
@@ -677,7 +678,7 @@ function RunPanel({ run, metric, setMetric, onAction, busy, agents, runs, pinned
 }
 
 // ---------------- View ----------------
-export default function PlaybooksView({ state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null, tab: tabProp = null, onTabChange = null, editId = null, onEditChange = null, onOpenMemory = null, retainedTopology = null }) {
+export default function PlaybooksView({ subnav = null, state, container, initialRunId = null, initialTab = "dag", onLaunchMission = null, tab: tabProp = null, onTabChange = null, editId = null, onEditChange = null, onOpenMemory = null, retainedTopology = null }) {
   const [tabState, setTabState] = useState(initialTab === "topology" ? "topology" : "dag");
   const tab = tabProp || tabState;
   const setTab = (v) => { setTabState(v); onTabChange?.(v); };
@@ -688,7 +689,6 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   const [runs, setRuns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [topologies, setTopologies] = useState([]);
-  const [mode, setMode] = useState(null);
   const [selectedRunId, setSelectedRunId] = useState(() => initialRunId || null);
   const [runFilter, setRunFilter] = useState("all");
   useEffect(() => { if (initialRunId) setSelectedRunId(initialRunId); }, [initialRunId]);
@@ -716,7 +716,6 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
       setRuns(r.runs || []);
       setProjects(prj.projects || []);
       setTopologies(topo.topologies || []);
-      setMode(p.mode || null);
       loaded.current = true;
       setInitialLoading(false);
       setLoadError("");
@@ -872,33 +871,24 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
   return (
     <div className="pb-view scroll-thin" data-view="playbooks">
       <div className="pb-view-inner">
-        <div className="pb-top">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="pb-h2"><Workflow size={16} strokeWidth={1.75} /> Playbooks</h2>
-            </div>
-            <div className="mono text-[11px] text-white/55 mt-1">
-              {tab === "topology"
-                ? "Design agent graphs, memory links, and which scopes a mission can read or write"
-                : "Fixed pipelines with parallel steps, budget caps, and approve gates"}
-              {mode ? " · " + (mode === "demo" ? "sandbox simulation" : mode === "local" ? "local CLI" : "Paperclip") : ""}
-            </div>
-          </div>
-          {tab === "dag" && (
-            <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
-          )}
-        </div>
+        <PageHeader
+          icon={Workflow}
+          title="Playbooks"
+          subtitle={(tab === "topology"
+            ? "Design which agents run, and which memory they can read or write"
+            : "Fixed pipelines with parallel steps, budget caps, and approval gates")}
+          actions={tab === "dag" ? (
+            <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New playbook</Button>
+          ) : null}
+        />
+        {subnav}
         {tab === "topology" ? (
           <TopologyStudio onOpenMemory={onOpenMemory} retainedDraft={retainedTopology} onLaunchMission={(topologyId) => onLaunchMission?.(topologyId)} />
         ) : (<>
 
-        <div className="pb-library-toolbar" data-playbook-toolbar="1">
-          <label className="pb-search">
-            <Search size={14} strokeWidth={1.75} />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search playbooks or steps…" aria-label="Search playbooks" data-field="playbook-search" />
-            {query && <button type="button" className="pb-search-clear" onClick={() => setQuery("")} aria-label="Clear search"><X size={12} strokeWidth={2} /></button>}
-          </label>
-        </div>
+        <PageToolbar data-playbook-toolbar="1">
+          <PageSearch value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search playbooks or steps…" label="Search playbooks" data-field="playbook-search" />
+        </PageToolbar>
 
         <section className="pb-section" data-playbook-section="all">
           <div className="pb-section-head">
@@ -917,12 +907,9 @@ export default function PlaybooksView({ state, container, initialRunId = null, i
               q ? (
                 <div className="pb-list-empty mono text-[11px] text-white/50">No playbooks match this search.</div>
               ) : (
-                <Panel className="pb-empty sw-empty" data-playbooks-empty="1">
-                  <Workflow size={16} strokeWidth={1.75} className="text-accent" />
-                  <div className="text-[14px] font-semibold">No playbooks yet</div>
-                  <p>A playbook is a fixed chain of steps that runs the same way every time.</p>
-                  <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook-empty"><Plus size={14} strokeWidth={1.75} /> New Playbook</Button>
-                </Panel>
+                <EmptyState icon={Workflow} title="No playbooks yet" data-playbooks-empty="1" action={<Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook-empty"><Plus size={14} strokeWidth={1.75} /> New playbook</Button>}>
+                  A playbook is a fixed chain of steps that runs the same way every time.
+                </EmptyState>
               )
             )}
           </div>

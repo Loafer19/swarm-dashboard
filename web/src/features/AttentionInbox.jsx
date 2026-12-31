@@ -74,8 +74,8 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
       open
       onClose={onClose}
       icon={<BellRing size={16} strokeWidth={1.75} />}
-      title="Attention"
-      subtitle="Approvals, gates, stuck & failed runs"
+      title="Inbox"
+      subtitle="Approvals, stuck runs, and failures that need you"
       badge={totalCount > 0 ? totalCount : null}
       label="Attention inbox"
       size="md"
