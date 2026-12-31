@@ -10,7 +10,6 @@ object machine
   action: register | worker connects to /ws/worker with Bearer token and sends register -> register.ok with node id | -> online | server/store/workers.js worker/index.js
   action: drain | POST /api/workers/:id/drain {draining: boolean} -> draining flag set or cleared; a draining node takes no new work; status stays online or offline | /api/workers/:id/drain
   action: remove | DELETE /api/workers/:id -> offline remote node removed; the hub, online or busy nodes are refused | /api/workers/:id
-  rel: runs mission
 
 rule worker-token-header
   rule: remote workers authenticate with the Authorization Bearer header; ?token= in the URL is rejected by default

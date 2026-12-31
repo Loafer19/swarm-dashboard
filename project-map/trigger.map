@@ -11,7 +11,6 @@ object trigger
   action: update | PUT /api/triggers/:id -> trigger changed | /api/triggers/:id
   action: fire | webhook, cron, event or POST /api/triggers/:id/fire -> run fired, skipped or queued | /api/triggers/:id/fire /api/hooks/:triggerId
   action: delete | DELETE /api/triggers/:id -> trigger removed | /api/triggers/:id
-  rel: starts mission
 
 rule no-secrets-in-output
   rule: tokens, passwords and webhook secrets never appear in API responses, logs or docs

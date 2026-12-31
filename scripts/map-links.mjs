@@ -330,3 +330,164 @@ export function queryParamEvidence(ast, src, paramName, allAsts) {
   }
   return seen > 0;
 }
+
+// Resolve a dynamic path segment that is a parameter of the enclosing function by collecting the
+// string literals every caller passes for it, following JSX callback props and simple wrappers.
+// Returns a sorted list of literal values, or null if any path is not a literal (then: unresolved).
+export function parameterLiterals(ast, src, line, paramName) {
+  const lineOf = (p) => src.slice(0, p).split("\n").length;
+  const pname = (p) => !p ? null : p.type === "Identifier" ? p.name : p.type === "AssignmentPattern" ? pname(p.left) : null;
+  const funcs = [];
+  walk(ast, (n) => { if (/Function/.test(n.type)) funcs.push(n); });
+  const contains = (n, line) => lineOf(n.start) <= line && lineOf(n.end) >= line;
+  const enclosing = (line) => funcs.filter((f) => contains(f, line)).sort((a, b) => b.start - a.start)[0] || null;
+  const fn = funcs.filter((f) => contains(f, line) && f.params.some((p) => pname(p) === paramName)).sort((a, b) => b.start - a.start)[0];
+  if (!fn) return null;
+  const values = new Set();
+  let failed = false;
+  const literals = (e) => {
+    if (!e) return null;
+    if (e.type === "Literal" && typeof e.value === "string") return [e.value];
+    if (e.type === "ConditionalExpression") { const a = literals(e.consequent), b = literals(e.alternate); return a && b ? [...a, ...b] : null; }
+    if (e.type === "ParenthesizedExpression") return literals(e.expression);
+    return null;
+  };
+  const componentOf = (name) => {
+    let found = null;
+    walk(ast, (n) => {
+      if (n.type === "FunctionDeclaration" && n.id && n.id.name === name) found = n;
+      if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.id.name === name && n.init && /Function/.test(n.init.type)) found = n.init;
+    });
+    return found;
+  };
+  const seen = new Set();
+  // target: {fn, index} parameter position; or {fn, prop} callback prop of a component function
+  const collect = (target, depth) => {
+    if (depth > 6) { failed = true; return; }
+    const key = target.fn.start + ":" + (target.prop ?? "#" + target.index);
+    if (seen.has(key)) return;
+    seen.add(key);
+    let name = target.fn.id && target.fn.id.name;
+    if (!name) walk(ast, (n) => { if (n.type === "VariableDeclarator" && n.init === target.fn && n.id.type === "Identifier") name = n.id.name; });
+    let count = 0;
+    if (target.prop === undefined && name) {
+      walk(ast, (n) => {
+        if (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === name) {
+          // A call inside another component that receives a callback prop of the same name targets the prop.
+          const owner = funcs.filter((f) => f.start <= n.start && f.end >= n.end && f !== target.fn && f.params.some((p) => p.type === "ObjectPattern" && p.properties.some((q) => q.key && (q.key.name || q.key.value) === name))).length;
+         
+          if (owner) return;
+          // The body of a wrapper passed as a JSX callback prop is analysed through that prop.
+          let pp = parents.get(n), inAttr = false;
+          while (pp) {
+            if (/Function/.test(pp.type)) {
+              const holder = parents.get(pp);
+              if (holder && holder.type === "JSXExpressionContainer" && parents.get(holder) && parents.get(holder).type === "JSXAttribute") inAttr = true;
+              break;
+            }
+            pp = parents.get(pp);
+          }
+         
+          if (inAttr && !literals(n.arguments[target.index])) return;
+          count++;
+          const vals = literals(n.arguments[target.index]);
+          if (!vals) failed = true; else vals.forEach((v) => values.add(v));
+        }
+      });
+    }
+    if (target.prop !== undefined) {
+      const prop = target.prop;
+      walk(target.fn.body, (n) => {
+        if (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === prop) {
+          count++;
+          const vals = literals(n.arguments[target.index]);
+          if (!vals) {
+            // wrapper parameter forwarded: (action, stepId) => onAction(run, action, stepId)
+            const a = n.arguments[target.index];
+            if (a && a.type === "Identifier") {
+              const inner = enclosing(lineOf(a.start));
+              const pi = inner ? inner.params.map(pname).indexOf(a.name) : -1;
+              if (inner && pi >= 0 && inner !== target.fn) {
+                const holder = parents.get(inner);
+                // Wrapper passed as a JSX callback prop: its child calls are read by the forwarding step below.
+                if (holder && holder.type === "JSXExpressionContainer") return;
+                collect({ fn: inner, index: pi }, depth + 1); return;
+              }
+            }
+            failed = true;
+          } else vals.forEach((v) => values.add(v));
+        }
+        // prop forwarded to a child component: onAction={onAction} or onAction={(a, s) => onAction(...)}
+        if (n.type === "JSXAttribute" && n.name && n.name.name === prop && n.value && n.value.type === "JSXExpressionContainer") {
+          const ex = n.value.expression;
+          const jsx = n.parent;
+        }
+      });
+      // forwarding via JSX attributes named prop inside this component
+      const fwd = [];
+      walk(target.fn.body, (n) => {
+        if (n.type === "JSXAttribute" && n.name && n.name.name === prop && n.value && n.value.type === "JSXExpressionContainer") fwd.push(n.value.expression);
+      });
+      for (const ex of fwd) {
+        count++;
+        if (ex.type === "Identifier" && ex.name === prop) {
+          const comp = componentNameOfAttr(ex);
+          const c = comp && componentOf(comp);
+          if (c) collect({ fn: c, prop, index: target.index }, depth + 1); else failed = true;
+        } else if (/Function/.test(ex.type)) {
+          // (action, stepId) => onAction(run, action, stepId): values are the wrapper's own callers, handled by calls of prop inside child;
+          // map child prop calls to wrapper params
+          const comp = componentNameOfAttr(ex);
+          const c = comp && componentOf(comp);
+          if (!c) { failed = true; continue; }
+          walk(c.body, (n) => {
+            if (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === prop) {
+              const a = n.arguments[0];
+              const vals = literals(a);
+              if (vals) { vals.forEach((v) => values.add(v)); return; }
+              if (a && a.type === "Identifier") {
+                const pi = ex.params.map(pname).indexOf(a.name);
+                const passed = pi >= 0 ? ex.body.type === "CallExpression" ? ex.body.arguments.findIndex((x) => x.type === "Identifier" && x.name === a.name) : -1 : -1;
+                if (passed >= 0) { collect({ fn: target.fn, prop, index: passed }, depth + 1); return; }
+              }
+              failed = true;
+            }
+          });
+        } else failed = true;
+      }
+    }
+    // function passed as JSX prop
+    if (target.prop === undefined && name) {
+      walk(ast, (n) => {
+        if (n.type !== "JSXAttribute" || !n.value || n.value.type !== "JSXExpressionContainer") return;
+        const ex = n.value.expression;
+        if (ex.type === "Identifier" && ex.name === name) {
+          count++;
+          const comp = jsxName(n);
+          const c = comp && componentOf(comp);
+          if (!c) { failed = true; return; }
+          collect({ fn: c, prop: n.name.name, index: target.index }, depth + 1);
+        }
+      });
+    }
+   
+    if (!count) failed = true;
+  };
+  const parents = new Map();
+  walk(ast, (n) => { for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach((c) => c && typeof c.type === "string" && parents.set(c, n)); else if (v && typeof v.type === "string") parents.set(v, n); } });
+  function jsxName(attr) {
+    const el = parents.get(attr);
+    const nm = el && el.name;
+    return nm && nm.type === "JSXIdentifier" ? nm.name : null;
+  }
+  function componentNameOfAttr(expr) {
+    // expr is attribute value; find attribute then element
+    let attr = null;
+    for (const [child, par] of parents) if (child === expr && par.type === "JSXExpressionContainer") attr = parents.get(par);
+    return attr ? jsxName(attr) : null;
+  }
+  collect({ fn, index: fn.params.map(pname).indexOf(paramName) }, 0);
+ 
+  if (failed || !values.size) return null;
+  return [...values].sort();
+}

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { clientCalls, matchRoute, exportedConstants, queryParamEvidence, parseJs, walk } from "./map-links.mjs";
+import { clientCalls, matchRoute, exportedConstants, queryParamEvidence, parseJs, walk, parameterLiterals } from "./map-links.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAP_DIR = "project-map";
@@ -136,7 +136,20 @@ function generate() {
         unresolvedClients.push(f + ":" + c.line + " " + (other ? "no " + c.method + " route for " : "no route for ") + c.method + " " + c.pattern);
         continue;
       }
-      if (m.ambiguous) { unresolvedClients.push(f + ":" + c.line + " " + c.method + " " + c.pattern + " matches several routes: " + m.ambiguous.join(", ")); continue; }
+      if (m.ambiguous) {
+        // A trailing action segment that is a function parameter: link each route named by a literal every caller passes.
+        const expanded = expandActionSegment(f, r.ast, c, routes, texts);
+        if (expanded) {
+          for (const route of expanded) {
+            const nm = route.method + " " + route.path;
+            parts.get(f).calls.add(nm);
+            for (const rr of routes.filter((x) => x.path === route.path && x.method === route.method)) link("http", nm, "server", rr.file);
+            link("http", nm, "client", f);
+          }
+          continue;
+        }
+        unresolvedClients.push(f + ":" + c.line + " " + c.method + " " + c.pattern + " matches several routes: " + m.ambiguous.join(", ")); continue;
+      }
       const name = m.route.method + " " + m.route.path;
       parts.get(f).calls.add(name);
       for (const rr of routes.filter((x) => x.path === m.route.path && (x.method === m.route.method))) link("http", name, "server", rr.file);
@@ -193,6 +206,26 @@ function generate() {
   return out.join("\n") + "\n";
 }
 
+
+function expandActionSegment(f, ast, c, routes, texts) {
+  const segs = c.pattern.split("/");
+  if (segs[segs.length - 1] !== "*") return null;
+  const src = texts.get(f);
+  const line = src.split("\n")[c.line - 1] || "";
+  const pm = line.match(/\+\s*"\/"\s*\+\s*([A-Za-z_$][\w$]*)\s*[,)]/) || line.match(/\/\$\{([A-Za-z_$][\w$]*)\}/);
+  if (!pm) return null;
+  const vals = parameterLiterals(ast, src, c.line, pm[1]);
+  if (!vals || !vals.length) return null;
+  const out = [];
+  for (const v of vals) {
+    if (!/^[a-z][a-z0-9-]*$/.test(v)) return null;
+    const pattern = segs.slice(0, -1).concat(v).join("/");
+    const m = matchRoute(routes, c.method, pattern);
+    if (!m.route || m.ambiguous || m.none) return null;
+    if (!out.includes(m.route)) out.push(m.route);
+  }
+  return out;
+}
 function unresolvedImports() {
   generate();
   return uniq(lastUnresolved);
@@ -561,18 +594,35 @@ function showFlow(model, id) {
   return out.join("\n");
 }
 
+
+// Areas from index.map: area files map to their area; code files map to areas whose code paths contain them.
+function areaIndex() {
+  const byFile = new Map(), code = [];
+  if (!exists(INDEX)) return { byFile, code };
+  for (const a of parse(read(INDEX), INDEX).blocks) {
+    if (a.kind !== "area") continue;
+    for (const f of words(a.f.file)) byFile.set(f, a.name);
+    code.push({ area: a.name, paths: words(a.f.code).map((c) => c.replace(/\/$/, "")) });
+  }
+  return { byFile, code };
+}
+function areasOfCode(idx, file) {
+  return idx.code.filter((c) => c.paths.some((p) => file === p || file.startsWith(p + "/"))).map((c) => c.area);
+}
 function exportJson(model) {
+  const idx = areaIndex();
+  const areaOfBlock = (b) => idx.byFile.get(b.origin) || null;
   const linkEnds = (l) => Object.fromEntries(["server", "client", "schema", "store"].filter((k) => l.f[k]).map((k) => [k, l.f[k]]));
   return JSON.stringify({
     format: "swarm-project-map/1",
-    objects: [...model.objects].map(([id, o]) => ({ id, does: (o.f.does || [""])[0], in: (o.f.in || [])[0] || null, states: words(o.f.states), via: words(o.f.via),
+    objects: [...model.objects].map(([id, o]) => ({ id, area: areaOfBlock(o), does: (o.f.does || [""])[0], in: (o.f.in || [])[0] || null, states: words(o.f.states), via: words(o.f.via),
       actions: objectActions(o).map(({ raw, ...a }) => ({ ...a, id: id + "." + a.name })), relations: objectRels(o), rules: rulesOfObject(model, id), flows: flowsOfObject(model, id) })),
     folders: [...model.folders].map(([d, b]) => ({ path: d, files: b.count, uses: b.edges[">"] })),
-    parts: [...model.parts].map(([f, p]) => ({ path: f, does: model.purposes.get(f) || null, imports: p.edges[">"], usedBy: p.edges["<"], routes: (p.f.routes || []).flatMap((r) => r.split(", ")), calls: words(p.f.calls),
+    parts: [...model.parts].map(([f, p]) => ({ path: f, areas: areasOfCode(idx, f), does: model.purposes.get(f) || null, imports: p.edges[">"], usedBy: p.edges["<"], routes: (p.f.routes || []).flatMap((r) => r.split(", ")), calls: words(p.f.calls),
       rules: [...model.rules].filter(([, r]) => ruleApplies(r, f, model)).map(([id]) => id) })),
     links: model.links.map((l) => ({ kind: l.kind, name: l.name, ...linkEnds(l) })),
-    rules: [...model.rules].map(([id, r]) => ({ id, rule: (r.f.rule || []).join(" "), where: ruleWheres(r) })),
-    flows: [...model.flows].map(([id, fl]) => ({ id, given: fl.f.given || [], when: fl.f.when || [], then: fl.f.then || [], never: fl.f.never || [], steps: words(fl.f.steps), via: words(fl.f.via), rules: words(fl.f.rules), check: fl.f.check || [], unchecked: isUnchecked(fl),
+    rules: [...model.rules].map(([id, r]) => ({ id, area: areaOfBlock(r), rule: (r.f.rule || []).join(" "), where: ruleWheres(r) })),
+    flows: [...model.flows].map(([id, fl]) => ({ id, area: areaOfBlock(fl), given: fl.f.given || [], when: fl.f.when || [], then: fl.f.then || [], never: fl.f.never || [], steps: words(fl.f.steps), via: words(fl.f.via), rules: words(fl.f.rules), check: fl.f.check || [], unchecked: isUnchecked(fl),
       why: (fl.f.why || [])[0] || null, effects: fl.f.effects || [], links: relatedFlows(model, id),
       variants: flowVariants(fl).map((v) => ({ name: v.name, when: v.when, result: v.result, effects: v.effects, check: v.check, unchecked: variantUnchecked(v) })) })),
   }, null, 1);

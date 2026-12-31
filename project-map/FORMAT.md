@@ -32,7 +32,7 @@ Client URLs are read from the JS/JSX syntax tree (parser: `rolldown/parseAst`, f
 
 ## Commands
 
-- `show [name]`, `show --json`: text views, or the whole model as JSON.
+- `show [name]`, `show --json`: text views, or the whole model as JSON. In JSON, each object, rule and flow has `area` (the area whose file holds it), and each file has `areas` (areas in index.map whose code paths contain it; empty when none do).
 - `impact [files...]`: affected parts, objects, rules, scenarios and test commands for the git diff or given files.
 - `build`: print the generated structure.
 - `check`: parse errors, missing references, missing tests, index coverage, unresolved imports, and weakening.
@@ -40,3 +40,5 @@ Client URLs are read from the JS/JSX syntax tree (parser: `rolldown/parseAst`, f
 ## Weakening
 
 Compared with the base branch (`MAP_BASE` or merge-base with `origin/main`), `check` fails when a rule text is changed, added to or deleted, a rule scope is narrowed, a scenario or variant is deleted, or its `given`, `when`, `then`, `never`, effects, steps or check is changed or removed, a `then` line is added, or an object action line changes. Approval: the owner adds the PR label `map-approved`, which CI passes to the check, or sets `MAP_APPROVE_WEAKENING=1` locally. Limits: anyone who can label the PR, including an agent using the owner's account, can approve. Agents must not add the label themselves. A passing check means the map is consistent and named tests exist; it does not run tests or prove behaviour.
+
+Flows about behaviour with no product object (login, logout, session, health, theme) stay in their area file and are not attached to an object.
