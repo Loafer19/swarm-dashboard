@@ -1,0 +1,37 @@
+# review-comment: the GitHub comment and the review queue. Parent scenario: review.map. See FORMAT.md.
+
+flow pr-review-comment
+  why: the PR author sees that a review started and how it ended, in one comment
+  given: trigger webhook githubComments enabled and a pull_request delivery
+  when: the review run is recorded, then the review mission settles
+  then: one comment "review started" with a link to the mission is later edited to the outcome
+  never: closed, labeled or edited deliveries restart the comment; secrets appear in the comment
+  steps: trigger.fire mission:running->done
+  via: server/store/pr-review-comments.js server/store/triggers.js
+  rules: no-secrets-in-output
+  effects: GitHub comment created, then edited in place; a lost POST response does not create a duplicate
+  check: node scripts/smoke/pr-review-comments.mjs
+
+flow pr-review-queue
+  why: reviews of one trigger run one at a time without losing deliveries
+  given: a PR review trigger with concurrency queue and one review running
+  when: another review webhook arrives, then the running review completes
+  then: the new review is queued and starts after the running one completes
+  steps: trigger.fire mission.create
+  via: server/store/triggers.js server/store/missions.js
+  effects: starts the queued review mission
+  check: node scripts/smoke/review-verdict.mjs
+
+flow pr-review-mission
+  why: an automatic PR review finishes on its own with the reviewer verdict instead of waiting for a human
+  given: a reviewOnly mission started by a trigger
+  when: its workers finish
+  then: the mission completes automatically and keeps the reviewer verdict and blockers
+  never: a review-only mission is completed through the PR-ready gate; the supervisor supplies a verdict without a reviewer
+  steps: mission.create mission:running->done
+  via: server/store/missions.js server/store/review-report.js
+  check: node scripts/smoke/review-verdict.mjs
+  variant: success | reviewer reports Approve or Request changes -> verdict and blockers kept in the mission | node scripts/smoke/review-verdict.mjs
+  variant: retry | reviewer interrupted -> retried once, then finishes with its verdict | node scripts/smoke/review-verdict.mjs
+  variant: no-verdict | reviewer gives no verdict -> review ends as inconclusive | node scripts/smoke/review-verdict.mjs
+  variant: copilot | review explicitly configured as co-pilot -> does not auto-complete | node scripts/smoke/review-verdict.mjs

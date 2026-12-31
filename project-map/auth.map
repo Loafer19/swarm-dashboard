@@ -1,0 +1,55 @@
+# auth: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+part server/routes/auth.js
+  does: login, logout and session check with server-side sessions
+
+part server/routes/index.js
+  does: mounts routes; auth gate for /api except public routes and webhooks
+
+rule sessions-server-side
+  rule: sessions are random server-side tokens; logout revokes that session only
+  where: server/routes/auth.js
+
+rule json-never-overwrite-corrupt
+  rule: a corrupt JSON store file is never overwritten; JSON-backend writes go temp + fsync + rename with a .bak (after the SQLite import, writes go to SQLite)
+  where: server/store/data-dir.js
+
+flow login-session
+  given: dashboard password is set and the browser is signed out
+  when: the user submits a password on the login screen
+  then: a wrong password shows "Wrong password"; the right password opens the dashboard
+  never: a wrong password creates a session
+  via: server/routes/auth.js web/src/App.jsx
+  rules: sessions-server-side
+  check: npx playwright test e2e/smoke.spec.js # "login rejects a wrong password and accepts the right one"
+
+flow logout-revokes-session
+  given: two signed-in sessions
+  when: POST /api/logout with the first session cookie
+  then: the first session gets authed false from /api/session and 401 from the protected API; the second stays valid
+  via: server/routes/auth.js
+  rules: sessions-server-side
+  effects: deletes that session from table:sessions
+  check: node scripts/smoke/audit-security.mjs
+
+flow session-survives-outage
+  given: a signed-in browser
+  when: /api/session is unreachable or returns 503
+  then: a retry is shown without signing the user out
+  via: web/src/App.jsx server/routes/auth.js
+  check: npx playwright test e2e/session-performance.spec.js # "unreachable server shows retry without signing the user out"
+
+flow health-public
+  given: dashboard password is set
+  when: GET /api/health without a session
+  then: 200 with ok and db status
+  via: server/routes/health.js
+  check: npx playwright test e2e/smoke.spec.js # "health endpoint is public"
+
+flow login-creates-session
+  when: POST /api/login with the dashboard password
+  then: a wrong password is rejected and the right password creates a server-side session
+  via: server/routes/auth.js
+  effects: writes table:sessions
+  rules: sessions-server-side
+  check: npx playwright test e2e/smoke.spec.js # "login rejects a wrong password and accepts the right one"

@@ -1,0 +1,47 @@
+# ui: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+part web/src/ui/Segmented.jsx
+  does: exclusive choice or toggle group; chips variant is the model tier picker
+
+part web/src/ui/index.js
+  does: barrel re-exporting shared UI controls
+
+part web/src/theme.js
+  does: the 5 themes, stored theme choice and canvas palettes
+
+rule ui-theme-tokens
+  rule: UI colours come from theme CSS variables so every theme renders correctly; a new hardcoded colour must be checked in all 5 themes
+  where: web/src/**/*.css web/src/**/*.jsx
+
+rule ui-five-themes
+  rule: keep all 5 themes working: OLED Pro, Cyberpunk, Anime, Paper Studio, Graphite
+  where: web/src/theme.js web/src/styles.css web/src/features/ThemeSwitcher.jsx
+
+rule ui-selected-stable
+  rule: a selected chip changes colour only; selection must not change its size, weight or position
+  where: web/src/ui/Segmented.jsx web/src/styles.css
+
+rule ui-shared-controls
+  rule: reuse the shared controls in web/src/ui (Segmented, Select, Button, Drawer...) instead of one-off copies
+  where: web/src/features web/src/views
+
+rule ui-compact
+  rule: prefer icons, colour and hover hints over extra explanatory text; keep settings near what they configure
+  where: web/src/features web/src/views
+
+flow model-tier-chips
+  given: a topology node or role is selected
+  when: the user picks a model tier chip or moves with arrow keys
+  then: the selected tier is saved in the topology and the roles editor
+  steps: topology.save role.update
+  via: web/src/ui/Segmented.jsx web/src/features/TopologyStudio.jsx web/src/features/RolesManager.jsx
+  rules: ui-selected-stable
+  check: npx playwright test e2e/topology-layout.spec.js # "model tier chips save the selected value in topology and roles editor"
+
+flow theme-switch
+  given: the dashboard is open in any of the 5 themes
+  when: the user picks another theme
+  then: the document theme changes
+  via: web/src/theme.js web/src/features/ThemeSwitcher.jsx
+  rules: ui-five-themes
+  check: npx playwright test e2e/smoke.spec.js # "theme switch changes the document theme"

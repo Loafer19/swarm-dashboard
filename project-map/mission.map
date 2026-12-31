@@ -1,0 +1,35 @@
+# mission: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+part server/store/missions.js
+  does: mission engine: supervisor loop, workers, statuses, approvals
+
+object mission
+  does: one goal-driven supervisor loop that plans, runs workers and ends or waits for a human
+  states: running waiting_human done failed stopped cancelled budget_stopped error
+  via: server/store/missions.js
+  action: create | POST /api/missions {goal, topologyId?, projectIds?} -> mission stored and started | /api/missions server/routes/missions.js
+  action: approve | POST /api/missions/:id/approve -> waiting_human mission accepted; continues running, or finishes as done when nothing is left to do | waiting_human -> running, done | /api/missions/:id/approve
+  action: reject | POST /api/missions/:id/reject {reason?} -> mission finished as stopped | waiting_human -> stopped | /api/missions/:id/reject
+  action: stop | POST /api/missions/:id/stop -> active runs cancelled | running, waiting_human -> stopped | /api/missions/:id/stop
+  action: resume | POST /api/missions/:id/resume -> stopped, budget-stopped, failed or cancelled mission continues | stopped, budget_stopped, failed or cancelled -> running | /api/missions/:id/resume
+  action: nudge | POST /api/missions/:id/nudge {message} -> instruction reaches the supervisor | /api/missions/:id/nudge
+  rel: uses topology
+  rel: uses role
+  rel: runs-on machine
+  rel: reads memory
+  rel: started-by trigger
+
+flow mission-control
+  when: GET /api/missions, POST /api/missions, DELETE /api/missions, GET /api/missions/:id, DELETE /api/missions/:id, POST /api/missions/:id/approve, POST /api/missions/:id/reject, POST /api/missions/:id/nudge, POST /api/missions/:id/blackboard, GET /api/missions/:id/locks, POST /api/missions/:id/locks, DELETE /api/missions/:id/locks, POST /api/missions/:id/integration-gate, POST /api/missions/:id/mailbox, POST /api/missions/:id/stop, POST /api/missions/:id/resume or PATCH /api/missions/:id/workers/:workerId
+  then: missions are listed, created or read, DELETE /api/missions clears finished missions, DELETE /api/missions/:id removes one mission, and a mission is approved, rejected, nudged, stopped or resumed; its blackboard, locks, integration gate, mailbox and worker settings are updated
+  steps: mission.create mission.approve mission.reject mission.stop mission.resume mission.nudge
+  via: server/routes/missions.js server/store/missions.js
+  effects: writes missions.json
+  check: node scripts/smoke/missions-archive.mjs
+
+flow mission-artifacts
+  when: GET /api/missions/:id/artifacts, POST /api/missions/:id/artifacts, GET /api/artifacts/:id or GET /api/artifacts/:id/download
+  then: mission artifacts are listed or uploaded, and one artifact is returned or downloaded
+  via: server/routes/artifacts.js server/store/artifacts.js
+  effects: writes artifacts/index.json
+  check: unchecked no dedicated smoke covers artifact routes

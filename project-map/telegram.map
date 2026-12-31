@@ -1,0 +1,9 @@
+# telegram: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+flow telegram-settings
+  when: POST /api/telegram/webhook, GET /api/telegram/status, GET /api/telegram/config, PUT /api/telegram/config, GET /api/telegram/managed-link, POST /api/telegram/managed-adopt or POST /api/telegram/test
+  then: webhook updates are accepted, status and config are returned, config is saved, a managed bot link is returned or adopted, and a test message is sent
+  via: server/routes/telegram.js server/adapters/telegram.js server/adapters/telegram-panel.js server/runtime/telegram-webhook.js
+  effects: writes telegram.json, telegram-sent.json, telegram-context.json, telegram-managed.json, telegram-panel-refs.json and telegram-env-health.json
+  rules: no-secrets-in-output
+  check: node scripts/smoke/telegram-standardize.mjs

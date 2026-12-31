@@ -1,0 +1,34 @@
+# playbook: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+object playbook
+  does: saved pipeline of agent steps that can be run, duplicated or restored to defaults
+  via: server/store/playbooks.js
+  action: create | POST /api/playbooks -> playbook saved | /api/playbooks
+  action: update | PUT /api/playbooks/:id -> playbook changed | /api/playbooks/:id
+  action: delete | DELETE /api/playbooks/:id -> playbook removed | /api/playbooks/:id
+  action: duplicate | POST /api/playbooks/:id/duplicate -> copy saved | /api/playbooks/:id/duplicate
+  action: restore | POST /api/playbooks/restore-defaults -> default playbooks restored | /api/playbooks/restore-defaults
+  action: run | POST /api/playbooks/:id/run -> playbook run started | /api/playbooks/:id/run
+
+object playbook-run
+  does: one execution of a playbook, including gate approval
+  via: server/store/playbooks.js
+  action: approve | POST /api/playbook-runs/:runId/approve -> waiting gate accepted and the run continues | /api/playbook-runs/:runId/approve
+  action: reject | POST /api/playbook-runs/:runId/reject -> run stopped as rejected | /api/playbook-runs/:runId/reject
+  action: stop | POST /api/playbook-runs/:runId/stop -> run stopped | /api/playbook-runs/:runId/stop
+
+flow playbook-manage
+  when: GET /api/playbooks, POST /api/playbooks, GET /api/playbooks/:id, PUT /api/playbooks/:id, DELETE /api/playbooks/:id, POST /api/playbooks/restore-defaults or POST /api/playbooks/:id/duplicate
+  then: playbooks are listed, saved, changed, removed, restored to defaults or copied
+  steps: playbook.create playbook.update playbook.delete playbook.duplicate playbook.restore
+  via: server/routes/playbooks.js server/store/playbooks.js
+  effects: writes playbooks.json
+  check: node scripts/smoke/playbook-presets.mjs
+
+flow playbook-run
+  when: POST /api/playbooks/:id/run, GET /api/playbook-runs, DELETE /api/playbook-runs, DELETE /api/playbook-runs/:runId, GET /api/playbook-runs/:runId/steps/:stepIndex/logs, POST /api/playbook-runs/:runId/approve, POST /api/playbook-runs/:runId/reject or POST /api/playbook-runs/:runId/stop
+  then: a run starts, runs are listed or deleted, step logs are returned, and a waiting gate is approved, rejected or the run is stopped
+  steps: playbook.run playbook-run.approve playbook-run.reject playbook-run.stop
+  via: server/routes/playbooks.js server/store/playbooks.js server/store/playbook-dag.js
+  effects: writes playbook-runs.json
+  check: unchecked no dedicated smoke asserts every playbook-run route

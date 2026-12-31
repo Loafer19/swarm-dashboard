@@ -1,0 +1,20 @@
+# control: hand-written meaning, rules and scenarios for this area. See FORMAT.md. After editing run: node scripts/map.mjs check
+
+flow control-agents
+  when: POST /api/control/agents/:id/wake, POST /api/control/agents/:id/pause, POST /api/control/agents/:id/resume, POST /api/control/agents/:id/heartbeat, POST /api/control/runs/:id/stop, POST /api/control/runs/:id/retry, POST /api/control/approvals/:id/approve, POST /api/control/approvals/:id/reject, POST /api/control/issues, POST /api/control/issues/:id/approve, POST /api/control/issues/:id/steer, DELETE /api/issues/:id, GET /api/tasks/:id, POST /api/tasks/:id/stop or POST /api/tasks/:id/retry
+  then: agents are woken, paused or resumed, heartbeats are recorded, runs and tasks are stopped or retried, approvals are accepted or rejected, and issues are created, approved, steered or deleted
+  via: server/routes/control.js server/store/tasks.js
+  check: node scripts/smoke/control-plane.mjs
+
+flow local-agents
+  when: GET /api/repos, GET /api/local/repos, GET /api/local/status, PUT /api/local/adapter, GET /api/local/agents, POST /api/local/agents, PATCH /api/local/agents/:id, DELETE /api/local/agents/:id, GET /api/local/runs/:runId or GET /api/local/runs/:runId/diff
+  then: repositories, local adapter status, local agents and run diffs are returned, the adapter mode is saved, and local agents are created, changed or removed
+  via: server/routes/local.js server/adapters/localCli.js server/adapters/registry.js
+  effects: writes local-agents.json, local-state.json and adapter-mode.json
+  check: node server/smoke/agent-isolation.js
+
+flow demo-sandbox
+  when: POST /api/demo/handoff or POST /api/demo/stuck
+  then: the demo adapter triggers a handoff or a stuck run; the routes stay hidden unless the demo adapter serves state
+  via: server/routes/demo.js server/adapters/demo.js
+  check: unchecked demo-only routes
