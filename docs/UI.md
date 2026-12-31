@@ -134,3 +134,4 @@ State in the header:
 - A new record uses a create-mode header: title "New …", no status chip, no state toggle (a new trigger is enabled when saved). Primary action is Create or Save. Back is the way out.
 - An existing trigger shows its name, and one state control: the Enabled toggle next to the title. No separate Enabled chip.
 - Do not leave a header row that holds only one small control.
+- On narrow screens, keep the primary action on the title row when it fits. If the actions do not fit, they wrap onto the next row and stay right-aligned.

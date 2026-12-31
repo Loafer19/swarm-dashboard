@@ -5432,3 +5432,13 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   max-width: 100%;
   min-width: 0;
 }
+/* Keep a single primary action on the title row when it fits; wrapped actions stay right-aligned. */
+.detail-header .page-header-text {
+  flex: 1 1 auto;
+}
+@media (max-width: 639px) {
+  .detail-header .page-header-actions {
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+}
