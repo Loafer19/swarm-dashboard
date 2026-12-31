@@ -874,7 +874,7 @@ export default function PlaybooksView({ subnav = null, state, container, initial
         <PageHeader
           icon={Workflow}
           title="Playbooks"
-          subtitle="Fixed pipelines with parallel steps, budget caps, and approval gates"
+          subtitle="Reusable pipelines and the topologies that connect supervisors and workers"
           actions={
             <Button variant="primary" size="md" onClick={() => setActiveEditId("new")} data-action="new-playbook"><Plus size={14} strokeWidth={1.75} /> New playbook</Button>
           }

@@ -4,7 +4,7 @@ import {
   Link2, Play, Plus, RefreshCw, Save, Trash2, Webhook, Workflow, Zap,
 } from "lucide-react";
 import { api } from "../api.js";
-import { Badge, Button, CopyButton, Input, PageHeader, DetailHeader, DetailBack, PageSubnav, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, CopyButton, Input, DetailHeader, DetailBack, PageSubnav, Select, Textarea, Toggle } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 
 const KIND_OPTIONS = [
@@ -427,7 +427,7 @@ export default function TriggerEditor({
               checked={form.enabled}
               onCheckedChange={(v) => patch((p) => ({ ...p, enabled: v }))}
               ariaLabel="Trigger enabled"
-              label={<span className="mono text-[11px] font-normal text-[color:var(--text-muted)]">{form.enabled ? "Enabled" : "Disabled"}</span>}
+              label={<span className="mono text-[11px] text-[color:var(--text-muted)] detail-toggle-text">{form.enabled ? "Enabled" : "Disabled"}</span>}
             />
           </span>
         )}

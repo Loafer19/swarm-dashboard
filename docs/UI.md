@@ -136,3 +136,10 @@ State in the header:
 - Every `Toggle` needs an accessible name: its `label`, or a stable `ariaLabel`.
 - Do not leave a header row that holds only one small control.
 - On narrow screens, keep the primary action on the title row when it fits. If the actions do not fit, they wrap onto the next row and stay right-aligned.
+
+## Missions
+
+- The Missions list shows each mission (or group of runs) as its own card, directly under the toolbar and a one-line count. No outer panel wraps the cards.
+- Mission detail puts the mission's own actions in `DetailHeader`: Refresh, Check merge, Clone, Delete, and Follow-up as the primary action for a finished mission.
+- Mission tabs use `PageSubnav` directly under `DetailHeader`. Tabs keep their `data-feed-tab` attributes and deep links.
+- Detail content is a stack of cards without an outer wrapper. Section cards use 16px padding (12px under 640px), and an empty result uses `EmptyState`.

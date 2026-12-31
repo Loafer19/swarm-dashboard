@@ -1,9 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Bot, Pause, Play, Plus, Settings } from "lucide-react";
 import {
   api, createLocalAgent, deleteLocalAgent, listRoles, localAgents as fetchLocalAgents, localStatus,
   setLocalAdapter, updateLocalAgent,
 } from "../api.js";
+
+let pendingAddAgent = false;
+export function requestAddAgent() {
+  pendingAddAgent = true;
+}
 import { ago, fmtCost, fmtDur, fmtNum, statusColor } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import {
@@ -372,18 +377,32 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
 
 // Agents and Roles share this header. Keep its last known state across remounts.
 let cachedHeaderStatus = null;
-let headerStatusVersion = 0;
+const headerListeners = new Set();
+
+function updateHeaderStatus(next) {
+  cachedHeaderStatus = next;
+  headerListeners.forEach((listener) => listener());
+}
+function subscribeHeaderStatus(listener) {
+  headerListeners.add(listener);
+  return () => headerListeners.delete(listener);
+}
+const getHeaderStatus = () => cachedHeaderStatus;
+let headerChanges = 0;
 
 export function AgentsPageHeader({ onAddAgent }) {
-  const [status, setStatus] = useState(() => cachedHeaderStatus);
+  const status = useSyncExternalStore(subscribeHeaderStatus, getHeaderStatus, getHeaderStatus);
 
   const loadStatus = useCallback(async () => {
-    const version = ++headerStatusVersion;
+    const changes = headerChanges;
     try {
       const next = await localStatus().catch(() => null);
-      if (version !== headerStatusVersion) return;
-      cachedHeaderStatus = next;
-      setStatus(next);
+      if (changes !== headerChanges) {
+        // Keep detection data without undoing an adapter change made during this request.
+        if (next?.detected) updateHeaderStatus({ ...(cachedHeaderStatus || {}), detected: next.detected });
+        return;
+      }
+      updateHeaderStatus(next);
     } catch {}
   }, []);
   useEffect(() => { loadStatus(); }, [loadStatus]);
@@ -391,9 +410,9 @@ export function AgentsPageHeader({ onAddAgent }) {
   const onAdapterMode = async (mode) => {
     try {
       const next = await setLocalAdapter(mode);
-      headerStatusVersion++;
-      cachedHeaderStatus = { ...(cachedHeaderStatus || {}), configured: next.configured, adapter: next.adapter };
-      setStatus((prev) => ({ ...(prev || {}), configured: next.configured, adapter: next.adapter }));
+      headerChanges++;
+      updateHeaderStatus({ ...(cachedHeaderStatus || {}), configured: next.configured, adapter: next.adapter });
+      if (!cachedHeaderStatus?.detected) loadStatus();
       pushToast({ ok: true, text: "Adapter: " + (next.adapter?.label || mode) });
     } catch (e) {
       pushToast({ ok: false, text: e.message });
@@ -439,6 +458,12 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
 
   useEffect(() => { loadLocal(); }, [loadLocal]);
   useEffect(() => {
+    if (pendingAddAgent) {
+      pendingAddAgent = false;
+      setDrawer({ mode: "create" });
+      try { sessionStorage.removeItem("swarm.addAgent"); } catch {}
+      return;
+    }
     try {
       if (sessionStorage.getItem("swarm.addAgent") === "1") {
         sessionStorage.removeItem("swarm.addAgent");

@@ -4,7 +4,7 @@ import { PageSubnav } from "./ui/index.js";
 import ProjectsView from "./views/ProjectsView.jsx";
 import MemoryView from "./views/MemoryView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
-import AgentsPanel from "./features/AgentsPanel.jsx";
+import AgentsPanel, { requestAddAgent } from "./features/AgentsPanel.jsx";
 import AnalyticsView from "./views/AnalyticsView.jsx";
 import PlaybooksView from "./views/PlaybooksView.jsx";
 import TriggersView from "./views/TriggersView.jsx";
@@ -1037,7 +1037,7 @@ export default function App() {
         : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
           : mode === "playbooks" ? <PlaybooksView subnav={<PageSubnav label="Playbooks view" items={PLAYBOOKS_SUBVIEWS} value={playbooksSub} onChange={setPlaybooksSub} />} onOpenMemory={openTopologyMemory} retainedTopology={retainedTopology} state={state} container={mainRef.current} initialRunId={playbookRunFocus} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "triggers" ? <TriggersView editId={triggerEdit} onEditChange={setTriggerEdit} onOpenMission={(mid) => { setMissionFocus(mid); setMissionTab("overview"); setMode("missions"); }} onOpenPipelineRun={(rid) => { setPlaybookRunFocus(rid); setPlaybookEdit(null); setMode("playbooks"); }} />
-          : mode === "agents" && agentsSub === "roles" ? <MemoryView subnav={<PageSubnav label="Agents view" items={AGENTS_SUBVIEWS.map((v) => (v.id === "agents" && state?.agents?.length ? { ...v, count: state.agents.length } : v))} value={agentsSub} onChange={setAgentsSub} />} sub="roles" initialRoleId={memoryRoleId} container={mainRef.current} onAddAgent={() => { try { sessionStorage.setItem("swarm.addAgent", "1"); } catch {} setAgentsSub("agents"); }} />
+          : mode === "agents" && agentsSub === "roles" ? <MemoryView subnav={<PageSubnav label="Agents view" items={AGENTS_SUBVIEWS.map((v) => (v.id === "agents" && state?.agents?.length ? { ...v, count: state.agents.length } : v))} value={agentsSub} onChange={setAgentsSub} />} sub="roles" initialRoleId={memoryRoleId} container={mainRef.current} onAddAgent={() => { requestAddAgent(); setAgentsSub("agents"); }} />
           : mode === "agents" ? <AgentsPanel subnav={<PageSubnav label="Agents view" items={AGENTS_SUBVIEWS.map((v) => (v.id === "agents" && state?.agents?.length ? { ...v, count: state.agents.length } : v))} value={agentsSub} onChange={setAgentsSub} />} state={state} setSelected={setSelected} container={mainRef.current} />
           : mode === "nodes" ? <NodesPanel state={state} />
           : <AnalyticsView subnav={<PageSubnav label="Analytics view" items={ANALYTICS_SUBVIEWS} value={analyticsSub} onChange={setAnalyticsSub} />} state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setAgentsSub("agents"); setMode("agents"); }} />}

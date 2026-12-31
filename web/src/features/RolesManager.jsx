@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  BookOpen, Check, ListChecks, Plus, RefreshCw, Shield, Trash2,
+  BookOpen, Check, ListChecks, Plus, RefreshCw, Trash2,
 } from "lucide-react";
 import {
   addMemoryItem, createRole, deleteMemoryItem, deleteRole,

@@ -41,10 +41,11 @@ export function PageSubnav({ label, items, value, onChange }) {
             data-subnav={v.id}
             onClick={() => onChange?.(v.id)}
             className="subnav-btn mono"
+            {...(v.tabProps || {})}
           >
             {Icon && <Icon size={12} strokeWidth={1.75} className="shrink-0" />}
             {v.label}
-            {v.count != null && <span className="subnav-count">{v.count}</span>}
+            {v.count != null && <span className="subnav-count" {...(v.countData || {})}>{v.count}</span>}
           </button>
         );
       })}

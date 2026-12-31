@@ -13,7 +13,7 @@ import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { parentsOf } from "./topologyMatrixModel.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, EmptyState, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, PageHeader, DetailHeader, DetailBack, PageSearch, PageToolbar, Panel, Segmented, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, EmptyState, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, PageHeader, DetailHeader, DetailBack, PageSearch, PageSubnav, PageToolbar, Panel, Segmented, Select, Textarea } from "../ui/index.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 import { summarizeMission } from "../missionSummary.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
@@ -713,11 +713,10 @@ function MissionResultPanel({ mission, onSelectWorker, onFollowUp }) {
     <section className={"msn-result" + (failed ? " msn-result-bad" : "")} data-mission-result="1" aria-label="Mission result">
       <div className="msn-result-head">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          <span className="mono text-[11px] uppercase tracking-[0.16em] font-semibold msn-result-title">
+          <span className="msn-section-title msn-result-title">
             <Flag size={13} strokeWidth={1.75} className="inline mr-1 -mt-0.5" />
             {mission.status === "done" ? "Result" : "Result · " + String(mission.status).replace(/_/g, " ")}
           </span>
-          <MissionStatusPill status={mission.status} />
           {mission.finishedAt && <span className="mono text-[10px] text-white/45">{fmtMissionTime(mission.finishedAt)}</span>}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -912,11 +911,11 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
       <div className={"msn-hub msn-hub-" + mission.status} data-mission-hub="1">
         <div className="msn-hub-head">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="msn-role-badge msn-role-supervisor mono"><Cpu size={12} strokeWidth={1.75} /> SUPERVISOR</span>
+            <span className="msn-role-badge msn-role-supervisor mono"><Cpu size={12} strokeWidth={1.75} /> Supervisor</span>
             <span className="font-semibold text-[13px] truncate">{mission.supervisorAgentName || "Supervisor"}</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <span className="mono text-[10px] text-white/55">Cycle {mission.cycle}/{mission.maxCycles}</span>
+            <span className="mono text-[11px] text-[color:var(--text-muted)]">{mission.maxCycles ? "Cycle " + (mission.cycle || 0) + "/" + mission.maxCycles : "Cycle " + (mission.cycle || 0)}</span>
             <MissionStatusPill status={mission.status} />
           </div>
         </div>
@@ -944,7 +943,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
         <div className="msn-hub-stats mono">
           <span><Coins size={12} strokeWidth={1.75} /> {fmtUsd(mission.costUsd)} / {fmtUsd(mission.budgetCapUsd)} ({spendPct}%)</span>
           <span><Clock size={12} strokeWidth={1.75} /> {fmtSecs(mission.elapsedSec)}</span>
-          <span data-workers-live={workers.length}><Bot size={12} strokeWidth={1.75} /> {activeCount > 0 ? activeCount + " running · " : ""}{workers.length} total (cap {mission.maxWorkers})</span>
+          <span data-workers-live={workers.length}><Bot size={12} strokeWidth={1.75} /> {activeCount > 0 ? activeCount + " running · " : ""}{workers.length} total{mission.maxWorkers != null && mission.maxWorkers !== "" ? " (cap " + mission.maxWorkers + ")" : ""}</span>
           <span data-mission-tokens="1">
             {fmtTokens(mission.tokens)} tok
             {Number(mission.cachedTokens || 0) > 0 && <span className="text-white/45"> · {fmtTokens(mission.cachedTokens)} cached</span>}
@@ -1012,7 +1011,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
           <div className="msn-resume-bar">
             <span className="mono text-[11px] text-white/60">Paused or stopped. Resume continues from the shared notes and the current branch.</span>
             <Button type="button" variant="primary" size="sm" disabled={busy} onClick={() => onAction(mission.id, "resume")} data-action="resume-mission">
-              <RotateCcw size={12} /> Resume Mission
+              <RotateCcw size={12} /> Resume mission
             </Button>
           </div>
         )}
@@ -1022,7 +1021,7 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
       <div className="msn-workers-section" data-mission-workers="1">
         <div className="msn-workers-head">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="mono text-[11px] uppercase tracking-[0.14em] text-white/65 font-semibold">
+            <span className="msn-section-title">
               Workers ({workers.length})
             </span>
             {workers.length > 0 && (
@@ -1032,30 +1031,22 @@ function HubSpokeGraph({ mission, selectedWorkerId, onSelectWorker, onNudge, onA
             )}
           </div>
           {workers.length > 3 && Object.keys(roles).length > 1 && (
-            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter workers by role">
-              <button
-                type="button"
-                onClick={() => setRoleFilter("all")}
-                className={"msn-preset-chip mono" + (roleFilter === "all" ? " on" : "")}
-              >
-                All ({workers.length})
-              </button>
-              {Object.entries(roles).map(([r, cnt]) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setRoleFilter(r)}
-                  className={"msn-preset-chip mono" + (roleFilter === r ? " on" : "")}
-                >
-                  {(ROLE_META[r]?.label || r)} ({cnt})
-                </button>
-              ))}
-            </div>
+            <Segmented
+              chips
+              row
+              ariaLabel="Filter workers by role"
+              options={[["all", "All", workers.length], ...Object.entries(roles).map(([r, cnt]) => [r, ROLE_META[r]?.label || r, cnt])].map(([value, label, count]) => ({
+                value,
+                label: label + " (" + count + ")",
+                selected: roleFilter === value,
+                onSelect: () => setRoleFilter(value),
+              }))}
+            />
           )}
         </div>
 
         {workers.length === 0 ? (
-          <div className="msn-no-workers mono">
+          <div className="msn-no-workers">
             {ACTIVE_STATUS.has(mission.status)
               ? "Supervisor is analyzing the goal and spawning parallel workers…"
               : "No workers were spawned."}
@@ -1389,24 +1380,23 @@ function BlackboardPanel({ mission, onUpdated }) {
           </ul>
         </div>
       )}
-      <div className="msn-bb-toolbar" data-blackboard-toolbar="1">
-        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search blackboard…" aria-label="Search blackboard" className="msn-bb-search" />
-        <div className="msn-bb-filters" role="group" aria-label="Filter by type">
-          {[["all", "All"], ...BLACKBOARD_SECTIONS].map(([key, label]) => {
+      <PageToolbar className="msn-bb-toolbar" data-blackboard-toolbar="1">
+        <PageSearch value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search shared notes…" label="Search shared notes" className="msn-bb-search" />
+        <Segmented
+          chips
+          row
+          ariaLabel="Filter by type"
+          options={[["all", "All"], ...BLACKBOARD_SECTIONS].map(([key, label]) => {
             const n = key === "lockedFiles" && missionEnded ? releasedLocks.length : (counts[key] || 0);
-            return (
-              <button key={key} type="button" className={"msn-bb-filter mono" + (filter === key ? " on" : "")} aria-pressed={filter === key} onClick={() => { setFilter(key); if (key === "lockedFiles" && missionEnded) setShowReleased(true); }} data-bb-filter={key}>
-                {label} <span className="msn-bb-filter-n">{n}</span>
-              </button>
-            );
+            return { value: key, label: label + " " + n, selected: filter === key, onSelect: () => { setFilter(key); if (key === "lockedFiles" && missionEnded) setShowReleased(true); }, data: { "data-bb-filter": key } };
           })}
-        </div>
-      </div>
+        />
+      </PageToolbar>
       {blackboardCount(bb) === 0 && (
-        <div className="mono text-[11px] text-white/40 py-3 text-center">No shared notes yet. The supervisor and workers share decisions, contracts, locked files, and findings here.</div>
+        <EmptyState icon={ClipboardList} title="No shared notes yet">The supervisor and workers share decisions, contracts, locked files, and findings here.</EmptyState>
       )}
       {blackboardCount(bb) > 0 && visible.length === 0 && !(filter === "lockedFiles" && missionEnded) && (
-        <div className="mono text-[11px] text-white/40 py-3 text-center">No entries match.</div>
+        <EmptyState icon={Search} title="No matching notes" />
       )}
       {visible.length > 0 && (
         <ul className="msn-bb-rows" data-blackboard-rows="1">
@@ -1452,9 +1442,9 @@ function BlackboardPanel({ mission, onUpdated }) {
         </details>
       )}
       <form onSubmit={submit} className="msn-bb-form">
-        <Select ariaLabel="Blackboard section" value={section} onValueChange={setSection} options={BLACKBOARD_SECTIONS.map(([k, l]) => ({ value: k, label: l }))} />
-        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add note or lock…" aria-label="Blackboard note" />
-        <Button variant="ghost" type="submit" disabled={busy || !text.trim()} data-action="blackboard-add"><Plus size={14} strokeWidth={1.75} /> Add</Button>
+        <Select ariaLabel="Shared notes section" value={section} onValueChange={setSection} options={BLACKBOARD_SECTIONS.map(([k, l]) => ({ value: k, label: l }))} />
+        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add note or lock…" aria-label="Shared note" />
+        <Button variant="secondary" size="md" type="submit" disabled={busy || !text.trim()} data-action="blackboard-add"><Plus size={14} strokeWidth={1.75} /> Add</Button>
       </form>
     </div>
   );
@@ -1506,9 +1496,9 @@ function TelemetryPanel({ mission }) {
     <div className="msn-telemetry scroll-thin" data-telemetry="1">
       {/* 1. Per-Cycle Cost & Token Bars */}
       <div className="msn-tel-section">
-        <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Per-Cycle Token &amp; Cost Spend <span className="normal-case tracking-normal text-white/35">(bars = this cycle · Σ = cumulative)</span></div>
+        <div className="msn-section-title">Tokens and cost per cycle <span className="msn-section-note">(bars = this cycle · Σ = cumulative)</span></div>
         {metrics.length === 0 ? (
-          <div className="mono text-[11px] text-white/40 py-2">No completed cycles recorded yet.</div>
+          <div className="msn-inline-empty">No completed cycles recorded yet.</div>
         ) : (
           <div className="msn-cycle-bars">
             {metrics.map((c) => {
@@ -1542,11 +1532,11 @@ function TelemetryPanel({ mission }) {
         )}
       </div>
 
-      {/* 2. Per-Worker Breakdown Table */}
+      {/* 2. Per worker Table */}
       <div className="msn-tel-section">
-        <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Per-Worker Breakdown ({workers.length})</div>
+        <div className="msn-section-title">Per worker ({workers.length})</div>
         {workers.length === 0 ? (
-          <div className="mono text-[11px] text-white/40 py-2">No workers spawned yet.</div>
+          <div className="msn-inline-empty">No workers spawned yet.</div>
         ) : (
           <div className="msn-worker-table-wrap">
             <table className="msn-worker-table mono">
@@ -1580,10 +1570,10 @@ function TelemetryPanel({ mission }) {
         )}
       </div>
 
-      {/* 3. Decision Timeline Scrubber */}
+      {/* 3. Decision timeline */}
       <div className="msn-tel-section" data-timeline-scrubber="1">
         <div className="flex items-center justify-between gap-2 mb-1">
-          <span className="mono text-[10px] uppercase tracking-wider text-white/50">Decision Timeline Scrubber</span>
+          <span className="msn-section-title">Decision timeline</span>
           <span className="mono text-[11px] text-accent">Cycle {scrubCycle} / {maxCycle}</span>
         </div>
         <input
@@ -1603,7 +1593,7 @@ function TelemetryPanel({ mission }) {
           {mission.maxTokens ? <span data-token-budget="1">Token budget: <strong>{fmtTokens(mission.tokens)} / {fmtTokens(mission.maxTokens)}</strong></span> : null}
         </div>
         {scrubDecisions.length === 0 ? (
-          <div className="mono text-[11px] text-white/40 py-1.5">No decisions logged in Cycle {scrubCycle}.</div>
+          <div className="msn-inline-empty">No decisions logged in Cycle {scrubCycle}.</div>
         ) : (
           <div className="msn-scrub-list">
             {scrubDecisions.map((d, idx) => (
@@ -1616,10 +1606,10 @@ function TelemetryPanel({ mission }) {
         )}
       </div>
 
-      {/* 4. Peer Mailbox Snapshot */}
+      {/* 4. Messages between agents Snapshot */}
       {mailbox.length > 0 && (
         <div className="msn-tel-section" data-mailbox="1">
-          <div className="mono text-[10px] uppercase tracking-wider text-white/50 mb-1.5">Peer Mailbox ({mailbox.length})</div>
+          <div className="msn-section-title">Messages between agents ({mailbox.length})</div>
           <div className="msn-mailbox-list">
             {mailbox.slice(-8).reverse().map((msg) => (
               <div key={msg.id} className="msn-mailbox-item">
@@ -1717,16 +1707,16 @@ function MissionArtifactsPanel({ mission, state }) {
   }, [mission, state?.agents, state?.handoffs]);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 p-1" data-mission-artifacts="1">
-      <div className="lg:col-span-7 space-y-3 min-w-0">
-        <div className="glass p-3 space-y-1" data-mission-artifact-files="1">
-          <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Reports &amp; Files ({artifacts.length})</div>
-          <ArtifactList artifacts={artifacts} empty="No reports or files yet. Finished missions add their report here; workers upload files via the artifacts API." />
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4" data-mission-artifacts="1">
+      <div className="lg:col-span-7 space-y-4 min-w-0">
+        <div className="glass msn-section" data-mission-artifact-files="1">
+          <div className="msn-section-title">Reports &amp; files ({artifacts.length})</div>
+          <ArtifactList artifacts={artifacts} empty="No reports or files yet. Finished missions add their report here." />
         </div>
-        <div className="glass p-3 space-y-2">
-          <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Pull Requests ({prs.length})</div>
+        <div className="glass msn-section">
+          <div className="msn-section-title">Pull requests ({prs.length})</div>
           {prs.length === 0 ? (
-            <div className="text-xs text-white/40">No pull requests opened yet.</div>
+            <div className="msn-inline-empty">No pull requests opened yet.</div>
           ) : prs.map((pr) => (
             <div key={pr.url} className="flex items-center justify-between gap-2 py-1 border-t border-white/[0.06] first:border-t-0">
               <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-xs text-white/90 hover:text-accent inline-flex items-center gap-1.5 min-w-0">
@@ -1743,10 +1733,10 @@ function MissionArtifactsPanel({ mission, state }) {
           ))}
         </div>
 
-        <div className="glass p-3 space-y-2">
-          <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Branches ({branches.length})</div>
+        <div className="glass msn-section">
+          <div className="msn-section-title">Branches ({branches.length})</div>
           {branches.length === 0 ? (
-            <div className="text-xs text-white/40">No worker branches recorded yet.</div>
+            <div className="msn-inline-empty">No worker branches recorded yet.</div>
           ) : branches.map((b) => (
             <div key={b.branch} className="flex items-center justify-between gap-2 py-1 border-t border-white/[0.06] first:border-t-0">
               <span className="mono text-xs text-white/85 inline-flex items-center gap-1.5 truncate">
@@ -1759,9 +1749,9 @@ function MissionArtifactsPanel({ mission, state }) {
       </div>
 
       <div className="lg:col-span-5 glass p-3 space-y-2 min-w-0">
-        <div className="mono text-[10px] uppercase tracking-[0.2em] text-white/45">Handoffs &amp; Events ({handoffEvents.length})</div>
+        <div className="msn-section-title">Handoffs &amp; events ({handoffEvents.length})</div>
         {handoffEvents.length === 0 ? (
-          <div className="text-xs text-white/40">No agent handoffs derived yet. Handoffs appear here automatically as agents delegate and review work.</div>
+          <div className="msn-inline-empty">No agent handoffs derived yet. Handoffs appear here automatically as agents delegate and review work.</div>
         ) : (
           <div className="space-y-2">
             {handoffEvents.map((ev) => (
@@ -2196,15 +2186,52 @@ export default function MissionsPanel({
               <ArrowLeft size={14} strokeWidth={1.75} /> All missions
             </DetailBack>
           )}
+          icon={Cpu}
           title={shown.title}
-          status={<MissionStatusPill status={shown.status} />}
-          meta={shown.requireHumanApproval ? "Waits for your approval when it finishes" : "Finishes on its own"}
+          status={<>
+            <MissionStatusPill status={shown.status} />
+            {missionIsArchived(shown) && <Badge variant="paused">Archived</Badge>}
+          </>}
+          meta={<>
+            <span>{shown.requireHumanApproval ? "Waits for your approval when it finishes" : "Finishes on its own"}</span>
+            {" · "}
+            <span>{fmtMissionTime(shown.startedAt || shown.createdAt)}</span>
+            <span className="msn-meta-copy"><CopyButton value={shown.id} label="Copy mission ID" alwaysVisible /></span>
+          </>}
           actions={(
             <>
-              <Button variant="ghost" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
-              <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
-                <Plus size={14} strokeWidth={1.75} /> New mission
-              </Button>
+              <Button variant="ghost" size="md" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
+              <Hint content="Check whether this mission can merge without conflicts" side="top">
+                <Button variant="secondary" size="md" className="msn-gate-run" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate">
+                  <GitMerge size={14} strokeWidth={1.75} /> Check merge
+                </Button>
+              </Hint>
+              <Hint content="Clone mission goal & settings into New Mission" side="top">
+                <Button variant="secondary" size="md" onClick={() => openClone(shown)} data-action="clone-mission">
+                  <Copy size={14} strokeWidth={1.75} /> Clone
+                </Button>
+              </Hint>
+              {!ACTIVE_STATUS.has(shown.status) && (
+                <ConfirmDeleteButton
+                  onConfirm={() => removeMission(shown)}
+                  label=""
+                  size="md"
+                  confirmLabel="Delete?"
+                  tooltip="Delete mission"
+                  dataAction="delete-mission"
+                />
+              )}
+              {FINISHED_UI.has(shown.status) ? (
+                <Hint content="Start a follow-up mission that takes this mission's report and artifacts as inputs" side="top">
+                  <Button variant="primary" size="md" onClick={() => openFollowUp(shown)} data-action="followup-mission">
+                    <ArrowRight size={14} strokeWidth={1.75} /> Follow-up
+                  </Button>
+                </Hint>
+              ) : (
+                <Button variant="secondary" size="md" onClick={openNewMission} data-action="new-mission">
+                  <Plus size={14} strokeWidth={1.75} /> New mission
+                </Button>
+              )}
             </>
           )}
         />
@@ -2215,7 +2242,7 @@ export default function MissionsPanel({
           subtitle="Goals a supervisor splits across workers and brings back for your approval"
           actions={(
             <>
-              <Button variant="ghost" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
+              <Button variant="ghost" size="md" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
               <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
                 <Plus size={14} strokeWidth={1.75} /> New mission
               </Button>
@@ -2252,7 +2279,7 @@ export default function MissionsPanel({
             />
 
             {projects.length > 0 && onProjectFilterChange && (
-              <div className="min-w-[150px] max-w-[200px]">
+              <div className="msn-project-filter">
                 <Select
                   ariaLabel="Filter by project"
                   value={projectFilter || "all"}
@@ -2283,11 +2310,11 @@ export default function MissionsPanel({
               className={"page-toggle mono" + (groupRuns ? " on" : "")}
               title="Group repeated runs of the same mission goal"
             >
-              <Layers size={11} /> Group runs
+              <Layers size={14} strokeWidth={1.75} /> Group runs
             </button>
 
             {finishedMissionsCount > 0 && (
-              <div className="ml-auto">
+              <div className="page-toolbar-end">
                 <ConfirmDeleteButton
                   onConfirm={clearFinished}
                   label={"Clear finished (" + finishedMissionsCount + ")"}
@@ -2299,17 +2326,25 @@ export default function MissionsPanel({
             )}
           </PageToolbar>
 
-        <Panel className="msn-list-card" data-missions-list="1">
-          <div className="msn-list-summary mono text-[10px] text-white/45 px-1">
+        <div className="msn-list-card" data-missions-list="1">
+          <div className="msn-list-summary mono">
             {groupedRows.length} {groupRuns ? "mission group" + (groupedRows.length === 1 ? "" : "s") : "mission" + (groupedRows.length === 1 ? "" : "s")}
             {groupRuns && filteredMissions.length !== groupedRows.length ? " (" + filteredMissions.length + " total runs)" : ""}
             {missionFilter === "all" && archivedCount > 0 ? " · " + archivedCount + " archived" : ""}
           </div>
 
           {groupedRows.length === 0 ? (
-            <div className="py-10 text-center mono text-[11px] text-white/45">
+            <EmptyState icon={Search} title="No matching missions" action={(
+              <Button variant="secondary" size="md" onClick={() => {
+                setSearchQuery("");
+                if (missionFilter !== "archived") setMissionFilter("all");
+                if (projectFilter && projectFilter !== "all") onProjectFilterChange?.("all");
+              }}>
+                Clear filters
+              </Button>
+            )}>
               No missions match the current filters.
-            </div>
+            </EmptyState>
           ) : (
             <div className="msn-list-rows" role="list" aria-label="Missions list">
               {groupedRows.map(({ key, latest, runs }) => {
@@ -2317,7 +2352,7 @@ export default function MissionsPanel({
                 const workerCount = Array.isArray(latest.workers) ? latest.workers.length : 0;
                 const projList = latest.projects || [];
                 return (
-                  <div key={key} className="msn-list-group" role="listitem" data-mission-list-item={latest.id} data-mission-archived={missionIsArchived(latest) ? "1" : "0"}>
+                  <div key={key} className="glass msn-list-group" role="listitem" data-mission-list-item={latest.id} data-mission-archived={missionIsArchived(latest) ? "1" : "0"}>
                     <div
                       className="msn-list-row"
                       role="button"
@@ -2353,7 +2388,7 @@ export default function MissionsPanel({
                               {p.name}
                             </span>
                           )) : <span className="text-white/35">Unassigned</span>}
-                          <span>C{latest.cycle || 0}/{latest.maxCycles || 0}</span>
+                          <span>{latest.maxCycles ? "Cycle " + (latest.cycle || 0) + "/" + latest.maxCycles : "Cycle " + (latest.cycle || 0)}</span>
                           <span>{workerCount} {workerCount === 1 ? "worker" : "workers"}</span>
                           {latest.topologyName && <span>{latest.topologyName}</span>}
                           {latest.prUrl && (
@@ -2402,9 +2437,9 @@ export default function MissionsPanel({
                           >
                             <MissionStatusPill status={r.status} />
                             {missionIsArchived(r) && <Badge variant="paused">Archived</Badge>}
-                            <span className="truncate text-white/75">{r.id}</span>
-                            <span>C{r.cycle || 0}/{r.maxCycles || 0}</span>
-                            <span>{(r.workers || []).length}w</span>
+                            <span className="truncate text-[color:var(--text)]">{r.title || latest.title}</span>
+                            <span>{r.maxCycles ? "Cycle " + (r.cycle || 0) + "/" + r.maxCycles : "Cycle " + (r.cycle || 0)}</span>
+                            <span>{(r.workers || []).length} {(r.workers || []).length === 1 ? "worker" : "workers"}</span>
                             {r.prUrl && <span className="text-accent">{prLabel(r.prUrl)}</span>}
                             <span className="ml-auto text-white/45">{fmtMissionTime(r.startedAt || r.createdAt)}</span>
                           </button>
@@ -2416,50 +2451,24 @@ export default function MissionsPanel({
               })}
             </div>
           )}
-        </Panel>
+        </div>
         </>
       ) : (
         /* === MISSION DETAIL VIEW === */
         <div className="msn-workspace">
-          <Panel className="msn-graph-card msn-detail-card" data-mission-detail="1" data-mission-archived={missionIsArchived(shown) ? "1" : "0"}>
-            <div className="flex items-start justify-between gap-2 pb-2 mb-3 border-b border-white/10 flex-wrap">
-              <div className="min-w-0">
-                <div className="copy-host inline-flex items-center gap-1 mono text-[10px] text-white/45">
-                  <span>{shown.requireHumanApproval ? "Needs your approval" : "Finishes automatically"}</span>
-                  <CopyButton value={shown.id} label="Copy mission ID" />
-                </div>
-              </div>
-              <div className="msn-detail-actions flex items-center gap-1.5 flex-wrap min-w-0 max-w-full">
-                <IntegrationGatePill gate={shown.integrationGate} />
-                <Hint content="Check whether this mission can merge without conflicts" side="top">
-                  <Button variant="secondary" size="sm" className="msn-gate-run" disabled={busy} onClick={() => doRunGate(shown.id)} data-action="run-gate">
-                    <GitMerge size={14} strokeWidth={1.75} /> Check merge
-                  </Button>
-                </Hint>
-                <PolicyPill policy={shown.autonomyPolicy} />
-                {FINISHED_UI.has(shown.status) && (
-                  <Hint content="Start a follow-up mission that takes this mission's report and artifacts as inputs" side="top">
-                    <Button variant="secondary" size="sm" onClick={() => openFollowUp(shown)} data-action="followup-mission">
-                      <ArrowRight size={14} strokeWidth={1.75} /> Follow-up
-                    </Button>
-                  </Hint>
-                )}
-                <Hint content="Clone mission goal & settings into New Mission" side="top">
-                  <Button variant="ghost" size="sm" onClick={() => openClone(shown)} data-action="clone-mission">
-                    <Copy size={14} strokeWidth={1.75} /> Clone
-                  </Button>
-                </Hint>
-                {!ACTIVE_STATUS.has(shown.status) && (
-                  <ConfirmDeleteButton
-                    onConfirm={() => removeMission(shown)}
-                    label=""
-                    confirmLabel="Delete?"
-                    tooltip="Delete mission"
-                    dataAction="delete-mission"
-                  />
-                )}
-              </div>
-            </div>
+          <div className="msn-detail-card" data-mission-detail="1" data-mission-archived={missionIsArchived(shown) ? "1" : "0"}>
+            <PageSubnav
+              label="Mission detail"
+              value={feedTab}
+              onChange={switchTab}
+              items={[
+                { id: "overview", label: "Overview", icon: LayoutDashboard },
+                { id: "artifacts", label: "Artifacts", icon: GitPullRequest, count: ((shown.prUrl ? 1 : 0) + (shown.workers || []).filter((w) => w.branch).length) },
+                { id: "feed", label: "Activity", icon: Activity, count: (shown.decisions || []).length, countData: { "data-feed-count": "1" } },
+                { id: "blackboard", label: "Shared notes", icon: ClipboardList, count: blackboardCount(shown.blackboard), countData: { "data-blackboard-count": "1" } },
+                { id: "telemetry", label: "Usage", icon: BarChart3 },
+              ].map((t) => ({ ...t, tabProps: { id: "msn-tab-" + t.id, "aria-controls": "msn-tabpanel", "data-feed-tab": t.id } }))}
+            />
 
             {(shown.fileLockConflicts || []).length > 0 && (
               <div className="msn-lock-alert mb-2" data-mission-lock-conflicts="1">
@@ -2507,9 +2516,8 @@ export default function MissionsPanel({
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color || "#ff5500" }} />
                     {p.name}
                   </button>
-                )) : <span className="mono text-[10px] text-white/35">Unassigned</span>}
+                )) : <span className="msn-context-empty mono">Unassigned</span>}
               </div>
-              {missionIsArchived(shown) && <Badge variant="paused">Archived</Badge>}
               {shown.repoPath && (
                 <div className="msn-context-group">
                   <span className="msn-context-label mono">Repo</span>
@@ -2532,32 +2540,15 @@ export default function MissionsPanel({
                   ))}
                 </div>
               )}
-            </div>
-
-            <div className="msn-detail-tabs" role="tablist" aria-label="Mission detail">
-              <button type="button" role="tab" id="msn-tab-overview" aria-controls="msn-tabpanel" aria-selected={feedTab === "overview"} className={"msn-detail-tab" + (feedTab === "overview" ? " on" : "")} onClick={() => switchTab("overview")} data-feed-tab="overview">
-                <LayoutDashboard size={14} strokeWidth={1.75} className="shrink-0" /> Overview
-              </button>
-              <button type="button" role="tab" id="msn-tab-artifacts" aria-controls="msn-tabpanel" aria-selected={feedTab === "artifacts"} className={"msn-detail-tab" + (feedTab === "artifacts" ? " on" : "")} onClick={() => switchTab("artifacts")} data-feed-tab="artifacts">
-                <GitPullRequest size={14} strokeWidth={1.75} className="shrink-0" /> Artifacts
-                <span className="msn-detail-tab-count mono">{((shown.prUrl ? 1 : 0) + (shown.workers || []).filter((w) => w.branch).length)}</span>
-              </button>
-              <button type="button" role="tab" id="msn-tab-feed" aria-controls="msn-tabpanel" aria-selected={feedTab === "feed"} className={"msn-detail-tab" + (feedTab === "feed" ? " on" : "")} onClick={() => switchTab("feed")} data-feed-tab="feed">
-                <Activity size={14} strokeWidth={1.75} className="shrink-0" /> Activity
-                <span className="msn-detail-tab-count mono" data-feed-count="1">{(shown.decisions || []).length}</span>
-              </button>
-              <button type="button" role="tab" id="msn-tab-blackboard" aria-controls="msn-tabpanel" aria-selected={feedTab === "blackboard"} className={"msn-detail-tab" + (feedTab === "blackboard" ? " on" : "")} onClick={() => switchTab("blackboard")} data-feed-tab="blackboard">
-                <ClipboardList size={14} strokeWidth={1.75} className="shrink-0" /> Shared notes
-                <span className="msn-detail-tab-count mono" data-blackboard-count="1">{blackboardCount(shown.blackboard)}</span>
-              </button>
-              <button type="button" role="tab" id="msn-tab-telemetry" aria-controls="msn-tabpanel" aria-selected={feedTab === "telemetry"} className={"msn-detail-tab" + (feedTab === "telemetry" ? " on" : "")} onClick={() => switchTab("telemetry")} data-feed-tab="telemetry">
-                <BarChart3 size={14} strokeWidth={1.75} className="shrink-0" /> Usage
-              </button>
+              <div className="msn-context-end">
+                <IntegrationGatePill gate={shown.integrationGate} />
+                <PolicyPill policy={shown.autonomyPolicy} />
+              </div>
             </div>
 
             <div className="msn-detail-body" role="tabpanel" id="msn-tabpanel" aria-labelledby={"msn-tab-" + feedTab} data-mission-tab={feedTab}>
               {feedTab === "overview" ? (
-                <div className="space-y-3">
+                <div className="msn-overview">
                   <MissionLineage mission={shown} onOpenMission={selectMission} />
                   <MissionResultPanel mission={shown} onSelectWorker={(w) => setSelectedWorker(w)} onFollowUp={openFollowUp} />
                   <MissionTopologyMap
@@ -2587,7 +2578,9 @@ export default function MissionsPanel({
               ) : (
                 <div className="msn-feed scroll-thin">
                   {(shown.decisions || []).length === 0 ? (
-                    <div className="mono text-[11px] text-white/40 py-4 text-center">Waiting for first supervisor cycle…</div>
+                    <EmptyState icon={Activity} title="No activity yet">
+                      {FINISHED_UI.has(shown.status) ? "No supervisor activity was recorded for this mission." : "Waiting for first supervisor cycle…"}
+                    </EmptyState>
                   ) : [...(shown.decisions || [])].reverse().map((d, i) => (
                     <div key={i} className="msn-feed-item">
                       <div className="flex items-center justify-between gap-2 mono text-[10px] text-white/50">
@@ -2601,7 +2594,7 @@ export default function MissionsPanel({
                 </div>
               )}
             </div>
-          </Panel>
+          </div>
         </div>
       )}
 
