@@ -82,11 +82,13 @@ export function DetailHeader({ back, icon: Icon, title, status, meta, actions, a
       {back ? <div className="detail-back">{back}</div> : null}
       <div className="page-header detail-header-row">
         <div className="page-header-text">
-          <Tag className="page-title">
-            {Icon && <Icon size={16} strokeWidth={1.75} aria-hidden="true" />}
-            <span className="page-title-text">{title}</span>
+          <div className="detail-title-row">
+            <Tag className="page-title">
+              {Icon && <Icon size={16} strokeWidth={1.75} aria-hidden="true" />}
+              <span className="page-title-text">{title}</span>
+            </Tag>
             {status ? <span className="detail-status">{status}</span> : null}
-          </Tag>
+          </div>
           {meta ? <p className="page-subtitle">{meta}</p> : null}
         </div>
         {actions ? <div className="page-header-actions">{actions}</div> : null}

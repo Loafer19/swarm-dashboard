@@ -108,7 +108,7 @@ Sub-views of one page share the same `PageShell`, `PageHeader`, and `PageSubnav`
 
 - `PageSubnav` is a compact box, left aligned, never a full-width bar.
 - The header, its title, subtitle, actions, and the subnav keep the same position, size, and content on every sub-view of that page. Only the content under the tabs changes. The selected tab is the only difference in the subnav.
-- Agents and Roles share one header (`AgentsPageHeader`): title Agents, the same subtitle, and the same actions (detected CLIs, adapter, Add agent). New role and Refresh roles sit in the Roles toolbar, not in the page header. Add agent from Roles opens the Agents sub-view with the create drawer.
+- Agents and Roles share one header (`AgentsPageHeader`): title Agents, the same subtitle, and the same actions (detected CLIs, adapter, Add agent). New role and Refresh roles sit in the Roles toolbar, not in the page header. Add agent from Roles opens the Agents sub-view with the create drawer. The header keeps its last adapter and CLI state while switching.
 - Playbooks and Topologies share the Playbooks title, subtitle, and New playbook action.
 - A project record (Overview) keeps the Projects header and the Projects subnav, then shows the record with `DetailHeader` below the tabs.
 
@@ -118,11 +118,11 @@ Record pages and editors use `DetailHeader` from `web/src/ui/Page.jsx`.
 
 Top to bottom:
 
-1. Back control on its own row, left, same ghost style (`DetailBack`: `ArrowLeft` + parent name). Keep the existing `data-action`.
-2. Title, optional status chip (`Badge`) beside it, actions on the right.
+1. Back control on its own row, left, same ghost style (`DetailBack`: `ArrowLeft` + parent name). Use `DetailBack`, not a local button. On mobile and touch screens it is at least 44px tall. Keep the existing `data-action`.
+2. Title, optional status chip (`Badge`) or state control beside it, actions on the right. `DetailHeader` renders `status` outside the heading, so the heading's accessible name is only the title. All action buttons in one detail header use the same size.
 3. One-line meta under the title.
 
-Used by mission detail, project record, trigger editor, and playbook editor.
+Used by mission detail, project record, trigger editor, and playbook editor. A detail header nested under another page header, or in an overlay above the page (project record, playbook editor), uses `as="h2"`. Views of one record in the detail header (trigger Config / Runs) use `PageSubnav`.
 
 Drawers (agent configure, role editor, memory entry, inspector) keep `DrawerShell`: title, optional badge, one-line subtitle, close on the right. They do not use a back button.
 
@@ -133,5 +133,6 @@ State in the header:
 - Never show both a status chip and a toggle for the same state.
 - A new record uses a create-mode header: title "New …", no status chip, no state toggle (a new trigger is enabled when saved). Primary action is Create or Save. Back is the way out.
 - An existing trigger shows its name, and one state control: the Enabled toggle next to the title. No separate Enabled chip.
+- Every `Toggle` needs an accessible name: its `label`, or a stable `ariaLabel`.
 - Do not leave a header row that holds only one small control.
 - On narrow screens, keep the primary action on the title row when it fits. If the actions do not fit, they wrap onto the next row and stay right-aligned.

@@ -4,7 +4,7 @@ import {
   Link2, Play, Plus, RefreshCw, Save, Trash2, Webhook, Workflow, Zap,
 } from "lucide-react";
 import { api } from "../api.js";
-import { Badge, Button, CopyButton, Input, PageHeader, DetailHeader, DetailBack, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, CopyButton, Input, PageHeader, DetailHeader, DetailBack, PageSubnav, Select, Textarea, Toggle } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 
 const KIND_OPTIONS = [
@@ -423,38 +423,31 @@ export default function TriggerEditor({
         title={isNew ? "New trigger" : (form.name || "Edit trigger")}
         status={isNew ? null : (
           <span className="detail-state-toggle">
-            <Toggle checked={form.enabled} onCheckedChange={(v) => patch((p) => ({ ...p, enabled: v }))} ariaLabel="Trigger enabled" />
-            <span className="mono text-[11px] text-white/65">{form.enabled ? "Enabled" : "Disabled"}</span>
+            <Toggle
+              checked={form.enabled}
+              onCheckedChange={(v) => patch((p) => ({ ...p, enabled: v }))}
+              ariaLabel="Trigger enabled"
+              label={<span className="mono text-[11px] font-normal text-[color:var(--text-muted)]">{form.enabled ? "Enabled" : "Disabled"}</span>}
+            />
           </span>
         )}
         meta={(isNew ? "Not saved yet" : dirty ? "Unsaved changes" : "Saved")}
         back={<DetailBack onClick={handleBack} data-action="back"><ArrowLeft size={14} strokeWidth={1.75} /> Triggers</DetailBack>}
         actions={<>
           {!isNew && (
-            <div className="flex items-center rounded-md border border-white/10 p-0.5 bg-white/[0.03]" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "config"}
-                onClick={() => setTab("config")}
-                className={"px-2.5 py-1 rounded text-xs mono transition-colors " + (tab === "config" ? "bg-accent/20 text-accent" : "text-white/60 hover:text-white")}
-              >
-                Config
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "runs"}
-                onClick={() => setTab("runs")}
-                className={"px-2.5 py-1 rounded text-xs mono transition-colors inline-flex items-center gap-1 " + (tab === "runs" ? "bg-accent/20 text-accent" : "text-white/60 hover:text-white")}
-              >
-                <History size={12} /> Runs ({runs.length})
-              </button>
-            </div>
+            <PageSubnav
+              label="Trigger view"
+              value={tab}
+              onChange={setTab}
+              items={[
+                { id: "config", label: "Config" },
+                { id: "runs", label: "Runs", icon: History, count: runs.length },
+              ]}
+            />
           )}
           {!isNew && (
-            <Button type="button" variant="secondary" size="sm" onClick={handleFire} disabled={firing} data-action="fire-now">
-              <Play size={13} /> {firing ? "Firing…" : "Fire now"}
+            <Button type="button" variant="secondary" size="md" onClick={handleFire} disabled={firing} data-action="fire-now">
+              <Play size={14} strokeWidth={1.75} /> {firing ? "Firing…" : "Fire now"}
             </Button>
           )}
           <Button type="submit" variant="primary" size="md" disabled={saving} data-action="save-trigger">

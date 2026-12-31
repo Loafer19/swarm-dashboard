@@ -1037,6 +1037,10 @@ export default function PlaybooksView({ subnav = null, state, container, initial
             onClose={() => setActiveEditId(null)}
             onSaved={(savedPb) => {
               setPlaybooks((prev) => (prev.some((p) => p.id === savedPb.id) ? prev.map((p) => (p.id === savedPb.id ? savedPb : p)) : [...prev, savedPb]));
+              if (activeEditId === "new" && tab === "topology") {
+                if (!matchesQuery(savedPb)) setQuery("");
+                setTab("dag");
+              }
               setActiveEditId(null);
             }}
           />

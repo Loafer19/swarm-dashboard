@@ -9,7 +9,7 @@ import {
 } from "../api.js";
 import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, EmptyState, Input, Modal, PageHeader, DetailHeader, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, EmptyState, Input, Modal, PageHeader, DetailHeader, DetailBack, Select, Textarea } from "../ui/index.js";
 import WorkGrid from "../features/WorkGrid.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList } from "../ui/ArtifactList.jsx";
@@ -1019,7 +1019,7 @@ export default function ProjectsView({
       <DetailHeader
         className="detail-record"
         as="h2"
-        back={<button type="button" className="detail-back-btn" onClick={() => onSubView?.("all")} data-action="back-to-projects"><ArrowLeft size={14} strokeWidth={1.75} /> All projects</button>}
+        back={<DetailBack onClick={() => onSubView?.("all")} data-action="back-to-projects"><ArrowLeft size={14} strokeWidth={1.75} /> All projects</DetailBack>}
         title={activeProject.name}
         meta={[(activeProject.repos || []).slice(0, 2).map((r) => r.slug || r.path).filter(Boolean).join(" · "), topo ? "Default topology: " + topo.name : ""].filter(Boolean).join(" · ") || null}
         actions={<Button variant="primary" size="md" onClick={() => onLaunchMission?.({ projectIds: [activeProject.id], repoPath: activeProject.repos?.[0]?.path || "", topologyId: activeProject.defaultTopologyId || "", projectScopeId: activeProject.memoryScopeId || "" })}><Plus size={14} /> New mission</Button>}

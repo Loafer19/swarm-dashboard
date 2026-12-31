@@ -370,17 +370,29 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
   );
 }
 
+// Agents and Roles share this header. Keep its last known state across remounts.
+let cachedHeaderStatus = null;
+let headerStatusVersion = 0;
+
 export function AgentsPageHeader({ onAddAgent }) {
-  const [status, setStatus] = useState(null);
+  const [status, setStatus] = useState(() => cachedHeaderStatus);
 
   const loadStatus = useCallback(async () => {
-    try { setStatus(await localStatus().catch(() => null)); } catch {}
+    const version = ++headerStatusVersion;
+    try {
+      const next = await localStatus().catch(() => null);
+      if (version !== headerStatusVersion) return;
+      cachedHeaderStatus = next;
+      setStatus(next);
+    } catch {}
   }, []);
   useEffect(() => { loadStatus(); }, [loadStatus]);
 
   const onAdapterMode = async (mode) => {
     try {
       const next = await setLocalAdapter(mode);
+      headerStatusVersion++;
+      cachedHeaderStatus = { ...(cachedHeaderStatus || {}), configured: next.configured, adapter: next.adapter };
       setStatus((prev) => ({ ...(prev || {}), configured: next.configured, adapter: next.adapter }));
       pushToast({ ok: true, text: "Adapter: " + (next.adapter?.label || mode) });
     } catch (e) {

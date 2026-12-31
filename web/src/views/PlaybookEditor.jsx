@@ -4,7 +4,7 @@ import {
   Cpu, Hand, Link2, Maximize2, Plus, Split, Trash2, User, Workflow, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { api } from "../api.js";
-import { Badge, Button, DetailHeader, Input, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, DetailHeader, DetailBack, Input, Select, Textarea, Toggle } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import "./playbook-editor.css";
 
@@ -1109,14 +1109,15 @@ export default function PlaybookEditor({ initial, agents = [], projects = [], to
     <div className="pbe-root pbe-a" data-playbook-editor="1">
       <div className="pbe-head">
         <DetailHeader
+          as="h2"
           icon={Workflow}
           title={(editing ? "Edit playbook" : "New playbook") + (m.form.name ? " · " + m.form.name : "")}
           status={m.dirty ? <Badge variant="paused">Unsaved</Badge> : null}
           meta={m.form.steps.length + (m.form.steps.length === 1 ? " step" : " steps") + " · $" + Number(m.form.budgetCapUsd || 0).toFixed(2) + " cap · ~" + fmtDur(criticalPath(m.form.steps))}
-          back={<button type="button" className="detail-back-btn" onClick={attemptClose} aria-label="Back to playbooks" data-action="editor-back"><ArrowLeft size={14} strokeWidth={1.75} /> Playbooks</button>}
+          back={<DetailBack onClick={attemptClose} aria-label="Back to playbooks" data-action="editor-back"><ArrowLeft size={14} strokeWidth={1.75} /> Playbooks</DetailBack>}
           actions={<>
-            <Button variant="ghost" onClick={attemptClose} disabled={busy} data-action="cancel-playbook">Cancel</Button>
-            <Button variant="primary" onClick={save} disabled={busy} data-action="save-playbook">
+            <Button variant="ghost" size="md" onClick={attemptClose} disabled={busy} data-action="cancel-playbook">Cancel</Button>
+            <Button variant="primary" size="md" onClick={save} disabled={busy} data-action="save-playbook">
               <Check size={14} /> {busy ? "Saving…" : (editing ? "Save changes" : "Create playbook")}
             </Button>
           </>}
