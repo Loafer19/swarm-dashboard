@@ -1,13 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Bot, Pause, Play, Plus, Settings } from "lucide-react";
 import {
   api, createLocalAgent, deleteLocalAgent, listRoles, localAgents as fetchLocalAgents, localStatus,
   setLocalAdapter, updateLocalAgent,
 } from "../api.js";
+
+let pendingAddAgent = false;
+export function requestAddAgent() {
+  pendingAddAgent = true;
+}
 import { ago, fmtCost, fmtDur, fmtNum, statusColor } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import {
-  Badge, Button, ConfirmDeleteButton, DrawerShell, Input, PageHeader, Select, Textarea, Toggle,
+  Badge, Button, ConfirmDeleteButton, DrawerShell, Input, PageHeader, EmptyState, Select, Textarea, Toggle,
 } from "../ui/index.js";
 
 const ADAPTER_OPTIONS = [
@@ -370,34 +375,102 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
   );
 }
 
+// Agents and Roles share this header. Keep its last known state across remounts.
+let cachedHeaderStatus = null;
+const headerListeners = new Set();
+
+function updateHeaderStatus(next) {
+  cachedHeaderStatus = next;
+  headerListeners.forEach((listener) => listener());
+}
+function subscribeHeaderStatus(listener) {
+  headerListeners.add(listener);
+  return () => headerListeners.delete(listener);
+}
+const getHeaderStatus = () => cachedHeaderStatus;
+let headerChanges = 0;
+
+export function AgentsPageHeader({ onAddAgent }) {
+  const status = useSyncExternalStore(subscribeHeaderStatus, getHeaderStatus, getHeaderStatus);
+
+  const loadStatus = useCallback(async () => {
+    const changes = headerChanges;
+    try {
+      const next = await localStatus().catch(() => null);
+      if (changes !== headerChanges) {
+        // Keep detection data without undoing an adapter change made during this request.
+        if (next?.detected) updateHeaderStatus({ ...(cachedHeaderStatus || {}), detected: next.detected });
+        return;
+      }
+      if (next || !cachedHeaderStatus) updateHeaderStatus(next);
+    } catch {}
+  }, []);
+  useEffect(() => { loadStatus(); }, [loadStatus]);
+
+  const onAdapterMode = async (mode) => {
+    try {
+      const next = await setLocalAdapter(mode);
+      headerChanges++;
+      updateHeaderStatus({ ...(cachedHeaderStatus || {}), configured: next.configured, adapter: next.adapter });
+      if (!cachedHeaderStatus?.detected) loadStatus();
+      pushToast({ ok: true, text: "Adapter: " + (next.adapter?.label || mode) });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message });
+    }
+  };
+
+  const detected = status?.detected || {};
+  return (
+    <PageHeader
+      icon={Bot}
+      title="Agents"
+      subtitle="Command-line agents, their defaults, and spend caps"
+      actions={<>
+        <div className="cli-pills" aria-label="Detected CLIs">
+          {["grok", "claude", "codex"].map((id) => {
+            const row = detected[id];
+            const on = Boolean(row?.available);
+            return <span key={id} className="cli-pill" data-on={on ? "1" : "0"} title={on ? [row.path, row.version].filter(Boolean).join(" · ") : id + " not found"}>{id}</span>;
+          })}
+        </div>
+        <div className="w-[210px]">
+          <Select ariaLabel="Active adapter" value={status?.configured || "auto"} onValueChange={onAdapterMode} options={ADAPTER_OPTIONS} />
+        </div>
+        <Button variant="primary" size="md" onClick={onAddAgent} data-action="add-agent">
+          <Plus size={14} /> Add agent
+        </Button>
+      </>}
+    />
+  );
+}
+
 export default function AgentsPanel({ subnav = null, state, setSelected, container }) {
-  const [status, setStatus] = useState(null);
   const [localAgentsList, setLocalAgentsList] = useState([]);
   const [drawer, setDrawer] = useState(null);
   const [actionBusy, setActionBusy] = useState({});
 
   const loadLocal = useCallback(async () => {
     try {
-      const [s, list] = await Promise.all([
-        localStatus().catch(() => null),
-        fetchLocalAgents().catch(() => ({ agents: [] })),
-      ]);
-      setStatus(s);
+      const list = await fetchLocalAgents().catch(() => ({ agents: [] }));
       setLocalAgentsList(list.agents || []);
     } catch {}
   }, []);
 
   useEffect(() => { loadLocal(); }, [loadLocal]);
-
-  const onAdapterMode = async (mode) => {
-    try {
-      const next = await setLocalAdapter(mode);
-      setStatus((prev) => ({ ...(prev || {}), configured: next.configured, adapter: next.adapter }));
-      pushToast({ ok: true, text: "Adapter: " + (next.adapter?.label || mode) });
-    } catch (e) {
-      pushToast({ ok: false, text: e.message });
+  useEffect(() => {
+    if (pendingAddAgent) {
+      pendingAddAgent = false;
+      setDrawer({ mode: "create" });
+      try { sessionStorage.removeItem("swarm.addAgent"); } catch {}
+      return;
     }
-  };
+    try {
+      if (sessionStorage.getItem("swarm.addAgent") === "1") {
+        sessionStorage.removeItem("swarm.addAgent");
+        setDrawer({ mode: "create" });
+      }
+    } catch {}
+  }, []);
 
   const controlAgent = async (agent, action) => {
     setActionBusy((prev) => ({ ...prev, [agent.id]: action }));
@@ -450,40 +523,18 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
 
   const dayAgo = Date.now() - 86400000;
   const maxTokens = Math.max(1, ...merged.map(({ agent }) => (agent.tokens?.input || 0) + (agent.tokens?.output || 0) + (agent.tokens?.cached || 0)));
-  const detected = status?.detected || {};
   const activeDrawerRow = drawer?.mode === "edit" ? merged.find((r) => r.agent.id === drawer.id) : null;
 
   return (
     <div className="pb-view scroll-thin page-shell" data-agents-panel="1">
     <div className="pb-view-inner page-shell-inner">
-      <PageHeader
-        icon={Bot}
-        title="Agents"
-        subtitle="Command-line agents, their defaults, and spend caps"
-        actions={<>
-          <div className="cli-pills" aria-label="Detected CLIs">
-            {["grok", "claude", "codex"].map((id) => {
-              const row = detected[id];
-              const on = Boolean(row?.available);
-              return <span key={id} className="cli-pill" data-on={on ? "1" : "0"} title={on ? [row.path, row.version].filter(Boolean).join(" · ") : id + " not found"}>{id}</span>;
-            })}
-          </div>
-          <div className="w-[210px]">
-            <Select ariaLabel="Active adapter" value={status?.configured || "auto"} onValueChange={onAdapterMode} options={ADAPTER_OPTIONS} />
-          </div>
-          <Button variant="primary" size="md" onClick={() => setDrawer({ mode: "create" })} data-action="add-agent">
-            <Plus size={14} /> Add agent
-          </Button>
-        </>}
-      />
+      <AgentsPageHeader onAddAgent={() => setDrawer({ mode: "create" })} />
       {subnav}
 
       {merged.length === 0 ? (
-        <div className="glass p-8 text-center space-y-2">
-          <div className="text-sm font-medium text-white/80">No agents configured</div>
-          <p className="text-xs text-white/45">Add a command-line agent to start running tasks and missions.</p>
-          <Button variant="primary" size="sm" onClick={() => setDrawer({ mode: "create" })}><Plus size={12} /> Add agent</Button>
-        </div>
+        <EmptyState icon={Bot} title="No agents configured" action={<Button variant="primary" size="md" onClick={() => setDrawer({ mode: "create" })}><Plus size={14} /> Add agent</Button>}>
+          Add a command-line agent to start running tasks and missions.
+        </EmptyState>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {merged.map(({ agent, local }) => {

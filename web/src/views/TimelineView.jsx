@@ -68,7 +68,7 @@ export default function TimelineView({ subnav = null, state, setSelected, loadLo
   };
 
   return (
-    <div className="h-full min-w-0 flex flex-col page-timeline gap-3 overflow-hidden">
+    <div className="h-full min-w-0 flex flex-col page-timeline overflow-hidden">
       <PageHeader icon={ChartColumn} title="Analytics" subtitle="Token usage, runs, and agent quality" />
       {subnav}
       <div className="flex flex-wrap items-center gap-2">

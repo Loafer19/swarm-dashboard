@@ -9,7 +9,7 @@ import {
   deleteMemoryScope, getMemoryEvents, listMemoryRetro, rejectMemoryRetro,
   supersedeMemoryItem, updateMemoryItem,
 } from "../api.js";
-import { Badge, Button, ConfirmDeleteButton, DrawerShell, Input, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, DrawerShell, EmptyState, Input, Select, Textarea } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import MemoryChecksPanel from "./MemoryChecksPanel.jsx";
 
@@ -578,11 +578,9 @@ export default function MemoryManager({
           <div className="space-y-2" data-memory-entries="list">
             {filteredEntries.length === 0 ? (
               visibleScopes.reduce((n, sc) => n + (sc.items || []).length, 0) === 0 ? (
-                <div className="sw-empty mem-entry-card rounded" data-memory-empty="1">
-                  <div className="text-[14px] font-semibold">No memory yet</div>
-                  <p>Memory keeps facts and decisions that agents reuse across missions and runs.</p>
-                  <Button variant="primary" size="sm" onClick={() => setAddOpen(true)} data-action="add-memory-empty"><Plus size={12} /> Add entry</Button>
-                </div>
+                <EmptyState title="No memory yet" data-memory-empty="1" action={<Button variant="primary" size="md" onClick={() => setAddOpen(true)} data-action="add-memory-empty"><Plus size={14} /> Add entry</Button>}>
+                  Memory keeps facts and decisions that agents reuse across missions and runs.
+                </EmptyState>
               ) : (
                 <div className="p-6 text-center text-xs text-white/45 mem-entry-card rounded">
                   No memory entries match the current filters.

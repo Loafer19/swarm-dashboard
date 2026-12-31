@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  BookOpen, Check, ListChecks, Plus, RefreshCw, Shield, Trash2,
+  BookOpen, Check, ListChecks, Plus, RefreshCw, Trash2,
 } from "lucide-react";
 import {
   addMemoryItem, createRole, deleteMemoryItem, deleteRole,
@@ -10,7 +10,8 @@ import {
   Button, ConfirmDeleteButton, DrawerShell, Input, ModelTierPicker,
 } from "../ui/index.js";
 import { LoadError } from "../ui/LoadError.jsx";
-import { PageHeader, PageToolbar, Segmented } from "../ui/index.js";
+import { PageToolbar, Segmented } from "../ui/index.js";
+import { AgentsPageHeader } from "./AgentsPanel.jsx";
 import { pushToast } from "../toast.js";
 import { BASE_TYPE_META, ROLE_ICON_MAP, RoleIcon, TIER_META } from "./roleIcons.jsx";
 
@@ -33,7 +34,7 @@ function emptyDraft() {
   };
 }
 
-export default function RolesManager({ subnav = null, container = null, initialRoleId = null, onChanged = null }) {
+export default function RolesManager({ subnav = null, container = null, initialRoleId = null, onChanged = null, onAddAgent = null }) {
   const [roles, setRoles] = useState([]);
   const [icons, setIcons] = useState(Object.keys(ROLE_ICON_MAP));
   const [colors, setColors] = useState(DEFAULT_COLORS);
@@ -235,8 +236,8 @@ export default function RolesManager({ subnav = null, container = null, initialR
 
   if (loadError) {
     return (
-      <div className="roles-wrap space-y-4" data-roles-manager="1">
-        <PageHeader icon={Shield} title="Roles" subtitle="What each agent role does, and the checks it follows" />
+      <div className="roles-wrap" data-roles-manager="1">
+        <AgentsPageHeader onAddAgent={onAddAgent} />
         {subnav}
         <LoadError title="roles" message={loadError} onRetry={loadAll} />
       </div>
@@ -244,22 +245,8 @@ export default function RolesManager({ subnav = null, container = null, initialR
   }
 
   return (
-    <div className="roles-wrap space-y-4" data-roles-manager="1">
-      <PageHeader
-        icon={Shield}
-        title="Roles"
-        subtitle="What each agent role does, and the checks it follows"
-        actions={(
-          <>
-            <Button variant="ghost" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh roles">
-              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-            </Button>
-            <Button variant="primary" size="md" onClick={openCreate} data-action="new-role">
-              <Plus size={13} strokeWidth={2} /> New role
-            </Button>
-          </>
-        )}
-      />
+    <div className="roles-wrap" data-roles-manager="1">
+      <AgentsPageHeader onAddAgent={onAddAgent} />
       {subnav}
       <PageToolbar className="roles-toolbar">
         <Segmented
@@ -268,6 +255,14 @@ export default function RolesManager({ subnav = null, container = null, initialR
           ariaLabel="Filter by base type"
           options={[{ value: "all", label: "All " + roles.length, icon: null }, ...BASE_TYPE_LIST.map((bt) => ({ value: bt, label: BASE_TYPE_META[bt].label + " " + roles.filter((r) => r.baseType === bt).length, icon: BASE_TYPE_META[bt].icon }))].map((f) => ({ ...f, selected: filterBase === f.value, onSelect: () => setFilterBase(f.value), data: { "data-role-filter": f.value } }))}
         />
+        <div className="page-toolbar-end">
+          <Button variant="ghost" size="md" onClick={loadAll} disabled={loading} aria-label="Refresh roles">
+            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+          </Button>
+          <Button variant="primary" size="md" onClick={openCreate} data-action="new-role">
+            <Plus size={14} strokeWidth={1.75} /> New role
+          </Button>
+        </div>
       </PageToolbar>
 
       <div className="roles-grid" data-roles-grid="1">
