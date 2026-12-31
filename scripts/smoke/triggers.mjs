@@ -560,6 +560,64 @@ try {
     assert.match(String(view.error || ""), /Supervisor dispatch failed: bad projectId/);
     assert.ok(view.finishedAt, "failed mission has finishedAt");
     assert.ok((view.decisions || []).some((d) => d.action === "error" && /bad projectId/.test(d.summary)), "decision records the dispatch error");
+    // Unmatched or ambiguous repositories do not pick an arbitrary project.
+    const r5 = hook(lost, "Loafer19/unknown", 72);
+    assert.deepEqual(missions.get(r5.run.missionId).projectIds, []);
+    missions.stop(r5.run.missionId, "smoke");
+    projectList.push({ id: "proj-duplicate", name: "Duplicate", repos: [{ slug: "Loafer19/swarm-dashboard" }] });
+    const r6 = hook(gone, "Loafer19/swarm-dashboard", 73);
+    assert.deepEqual(missions.get(r6.run.missionId).projectIds, ["proj-deleted"]);
+    missions.stop(r6.run.missionId, "smoke");
+    projectList.pop();
+
+    // A later dispatch failure must not cancel workers that are still running.
+    agents.push({ id: "rev", name: "Reviewer", role: "reviewer" });
+    const liveRuns = [];
+    let failSupervisor = false;
+    let seq = 0;
+    stub.peekRuns = () => liveRuns;
+    stub.createTask = async (payload) => {
+      const supervisor = String(payload.title).startsWith("[Supervisor");
+      if (supervisor && failSupervisor) throw new Error("temporary adapter error");
+      const n = ++seq;
+      const run = { id: "live_run_" + n, issueId: "live_iss_" + n, missionId: payload.missionId, status: "running", result: "", startedAt: new Date().toISOString(), supervisor };
+      liveRuns.push(run);
+      return { id: run.issueId, issueId: run.issueId, runId: run.id };
+    };
+    const stopped = [];
+    stub.stopRun = async (id) => { stopped.push(id); };
+    const active = missions.create({
+      title: "Active worker", goal: "Investigate the repository", adapterMode: "local", supervisorAgentId: "sup",
+      projectIds: ["proj-swarm-dashboard"], requireIntegrationGate: false,
+    });
+    const waitFor = async (fn, label) => {
+      for (let i = 0; i < 100; i++) {
+        await missions.tick();
+        if (fn()) return;
+        await sleep(20);
+      }
+      const v = missions.get(active.id);
+      throw new Error("timeout: " + label + " " + JSON.stringify({ status: v.status, error: v.error, decisions: v.decisions, workers: v.workers }));
+    };
+    await waitFor(() => liveRuns.some((r) => r.supervisor), "initial supervisor");
+    Object.assign(liveRuns[0], { status: "succeeded", result: JSON.stringify({ summary: "Start worker", actions: [{ type: "spawn_worker", role: "reviewer", agentId: "rev", title: "Investigate", prompt: "Investigate" }] }) });
+    await waitFor(() => liveRuns.some((r) => !r.supervisor) && missions.get(active.id).workers[0]?.runId, "worker spawn");
+
+    failSupervisor = true;
+    missions.nudge(active.id, "Check progress");
+    await waitFor(() => missions.get(active.id).decisions.some((d) => /Supervisor dispatch failed/.test(d.summary)), "later dispatch failure");
+    const during = missions.get(active.id);
+    assert.equal(during.status, "running", "mission keeps running while a worker is active");
+    assert.equal(during.workers[0].status, "running", "dispatch failure does not cancel an active worker");
+    assert.deepEqual(stopped, [], "active worker run is not stopped");
+
+    const workerRun = liveRuns.find((r) => !r.supervisor);
+    Object.assign(workerRun, { status: "succeeded", result: "Investigation finished" });
+    await waitFor(() => missions.get(active.id).status !== "running", "failure after worker completion");
+    const after = missions.get(active.id);
+    assert.equal(after.status, "failed", "dispatch failure after workers finish fails the mission");
+    assert.match(String(after.error || ""), /Supervisor dispatch failed: temporary adapter error/);
+
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 
