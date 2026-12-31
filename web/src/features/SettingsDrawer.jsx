@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api, downloadBackup } from "../api.js";
 import { pushToast } from "../toast.js";
 import { ArrowRight, Bot, ChartColumn, Download, Settings } from "lucide-react";
-import { Button, DrawerShell, Input, Toggle } from "../ui/index.js";
+import { Button, DrawerShell, Field, Input, Toggle } from "../ui/index.js";
 import { PLUGINS } from "../plugins.js";
 import { THEMES, applyTheme, useTheme } from "../theme.js";
 
@@ -230,17 +230,15 @@ function BudgetsSection({ sectionRef, onOpenAgents, onClose, todayCents = null }
       </div>
       <p className="text-[11px] text-white/45">Company-wide daily spend cap. Per-agent caps live on each agent card in Agents.</p>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="w-[200px]">
-          <div className="mono text-[10px] text-white/50 mb-1">Daily budget (USD)</div>
+        <Field label="Daily budget (USD)" error={err} className="w-[200px]">
           <Input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder="unset" aria-label="Global daily budget USD" className="mono" />
-        </label>
+        </Field>
         <div className="mono text-xs text-white/70 pb-1.5">
           {todayCents != null && <>Today: <strong>${(todayCents / 100).toFixed(2)}</strong></>}
           {valid ? (" / $" + Number(budgetUsd).toFixed(2) + " (" + pct.toFixed(0) + "%)") : " · no global cap"}
           {saved && <span className="text-emerald-300 ml-2">saved</span>}
         </div>
       </div>
-      {err && <div className="ui-field-error" role="alert">{err}</div>}
     </section>
   );
 }
@@ -460,15 +458,15 @@ export default function SettingsDrawer({
           )}
         </div>
         <p className="text-xs text-white/45">Optional. The control room works with Telegram unset. Values are stored on the server and never shown in full.</p>
-        <label className="block text-xs text-white/50">Bot token
-          <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={status?.tokenSet ? "saved · enter to replace" : "123456:ABC…"} className="mt-1 mono" />
-        </label>
-        <label className="block text-xs text-white/50">Chat id
-          <Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-100…" className="mt-1 mono" />
-        </label>
-        <label className="block text-xs text-white/50">Webhook secret
-          <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={status?.secretSet ? "saved · enter to replace" : "shared header secret"} className="mt-1 mono" />
-        </label>
+        <Field label="Bot token">
+          <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={status?.tokenSet ? "saved · enter to replace" : "123456:ABC…"} className="mono" aria-label="Bot token" />
+        </Field>
+        <Field label="Chat id">
+          <Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-100…" className="mono" aria-label="Chat id" />
+        </Field>
+        <Field label="Webhook secret">
+          <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={status?.secretSet ? "saved · enter to replace" : "shared header secret"} className="mono" aria-label="Webhook secret" />
+        </Field>
         <Toggle id="tg-enabled" checked={enabled} onCheckedChange={setEnabled} label="Bridge enabled" />
         <div>
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Alerts &amp; Notifications</div>
@@ -478,13 +476,13 @@ export default function SettingsDrawer({
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="block text-xs text-white/50">Min completion (min)
-            <Input type="number" min="0" step="0.5" value={minCompletionMinutes} onChange={(e) => setMinCompletionMinutes(e.target.value)} className="mt-1 mono" />
-          </label>
-          <label className="block text-xs text-white/50">Min completion ($)
-            <Input type="number" min="0" step="0.05" value={minCompletionCost} onChange={(e) => setMinCompletionCost(e.target.value)} className="mt-1 mono" />
-          </label>
+        <div className="overlay-fields">
+          <Field label="Min completion (min)">
+            <Input type="number" min="0" step="0.5" value={minCompletionMinutes} onChange={(e) => setMinCompletionMinutes(e.target.value)} className="mono" aria-label="Min completion minutes" />
+          </Field>
+          <Field label="Min completion ($)">
+            <Input type="number" min="0" step="0.05" value={minCompletionCost} onChange={(e) => setMinCompletionCost(e.target.value)} className="mono" aria-label="Min completion cost" />
+          </Field>
         </div>
         <div className="glass p-3 text-[11px] text-white/55 space-y-1">
           <div className="mono text-[10px] uppercase tracking-widest text-white/40">Webhook</div>

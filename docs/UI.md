@@ -151,17 +151,17 @@ State in the header:
 
 ## Modals, drawers, and side panels
 
-Overlays share one header: icon (16px), visible title (`h2`), optional one-line subtitle, and a close control on the right. The close control is an X button with an accessible name (`Close …`). It does not say "Back". A wizard that moves between steps uses `DetailBack` for the previous step and keeps its `data-*` attribute.
+Overlays share one header component, `OverlayHeader` (`web/src/ui/DrawerShell.jsx`). `ModalFrame` and `DrawerShell` both render it, so a modal and a drawer use the same sizes: icon (16px), visible title (`h2`, 14px, weight 600), optional subtitle, optional count badge, and a close control on the right. The subtitle wraps to two lines (`.overlay-subtitle`); it does not truncate to one line. The close control is an X button with an accessible name (`Close …`). It does not say "Back". A wizard that moves between steps uses `DetailBack` for the previous step and keeps its `data-*` attribute.
 
 `Modal` (Radix dialog) supplies the scrim, focus trap, and Escape-to-close. The accessible dialog name is on `Modal`. `ModalFrame` is the visible frame:
 
-1. Header (`.overlay-head`): icon, title, subtitle, close.
+1. Header (`OverlayHeader` / `.overlay-head`): icon, title, subtitle, close.
 2. Body (`.overlay-body`): the form or list. It scrolls. The header and footer stay put.
 3. Footer (`.overlay-foot`): actions, right-aligned, same button size. Cancel is a `Button` (default `type="button"`). The primary action is on the right and uses `type="submit"` inside a form.
 
 Do not put a raw `h1` in an overlay. Do not size a page or a modal with `max-w-*` or `mx-auto`. A narrower dialog adds `overlay-modal-narrow` on `Modal`.
 
-`DrawerShell` is the side panel (settings, agent configure, inspector). Same header parts: title, optional badge, one-line subtitle, close on the right. No back button. The docked inspector keeps `data-action="close-inspector"`. Wide content stays full width; a drawer is only for a record that sits over the page.
+`DrawerShell` is the side panel (settings, inbox, agent configure, inspector). It uses the same `OverlayHeader`, including the optional badge. No back button. The docked inspector keeps `data-action="close-inspector"`. Wide content stays full width; a drawer is only for a record that sits over the page.
 
 Command palette uses the same header and close. Its search field is the header control (`data-cmdk-input`). Results are a listbox. An empty result uses `.ui-state`.
 
@@ -200,9 +200,9 @@ Running, waiting, done, failed, and stopped use the same five colours on every s
 | waiting | `queued`, `pending_approval`, `timed_out`, `stuck`, `todo`, `backlog`, `in_review`, `blocked`, `review` | `--status-warn` |
 | done | `idle`, `active`, `succeeded`, `done` | `--status-idle` |
 | failed | `error`, `failed` | `--status-error` |
-| stopped | `paused`, `cancelled`, `terminated`, `stopped`, and any unknown status | `--status-muted` |
+| stopped | `paused`, `cancelled`, `terminated`, `stopped`, and any unknown status | `--status-stopped` |
 
-`Badge` renders `ui-badge-{tone}`. Themes set the five tokens. Anime and Paper Studio (light) set `--status-muted` dark enough to read. A selected or hover state changes colour and background only. Size, font weight, and position stay the same, including a reserved "Unsaved" chip (`.is-reserved` keeps the width while it is hidden).
+`Badge` (`.ui-badge-stopped`) and `.status-stopped` both use `--status-stopped`. Every theme block sets that token (OLED Pro, Cyberpunk, Anime, Paper Studio, Graphite). `--status-muted` is the same value in each theme, so a stopped badge and a stopped label do not diverge. Anime and Paper Studio (light) keep the token dark enough to read on a light surface. A selected or hover state changes colour and background only. Size, font weight, and position stay the same, including a reserved "Unsaved" chip (`.is-reserved` keeps the width while it is hidden) and a Save button that stays `secondary` when a draft is dirty.
 
 Canvas and graph code reads the token through `statusToneColor` so the swatch follows the active theme. It does not paint from a hardcoded palette when the token is available.
 
@@ -210,6 +210,6 @@ Canvas and graph code reads the token through `statusToneColor` so the swatch fo
 
 - Every `Toggle` has a visible `label` or an `ariaLabel` (`aria-label`). The accessible name does not change the width of the row: keep the visible label stable, and put the on/off detail in `ariaLabel` or a tooltip.
 - `:focus-visible` uses a 2px `--accent` outline. Do not remove it. The dialog container may use `outline: none` on mouse focus only.
-- On viewports at or under 720px, and on a coarse pointer, these are at least `--touch-min` (44px): back (`DetailBack`), close, overlay footer buttons, drawer buttons, segmented scene controls, graph tools, project section tabs (`.proj-tab`), live-run tabs and the raw-log toggle, command-palette rows, and onboarding steps.
+- On viewports at or under 720px, and on a coarse pointer, these are at least `--touch-min` (44px): back (`DetailBack`), close, overlay footer buttons, drawer buttons, segmented scene controls, topology inspector segments (`.topo-seg`), delete / open-memory / make-head, graph tools, project section tabs (`.proj-tab`), page subnav tabs (`.subnav-btn`), the mobile bottom nav (`.mobile-nav-btn`), live-run tabs and the raw-log toggle, command-palette rows, overlay selects, toggle rows, and onboarding steps. The mobile bottom nav selected item changes colour and background only; its weight stays 400 so the item does not grow.
 - Icon-only buttons have an accessible name. Decorative icons are `aria-hidden`.
 - Keep every e2e `data-*` attribute and every deep link. Do not rename routes.

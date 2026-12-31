@@ -30,7 +30,8 @@ function classifyArea(item, missionProjects) {
 function statusTone(st) {
   if (st === "running" || st === "in_progress") return "running";
   if (st === "done" || st === "succeeded" || st === "completed") return "idle";
-  if (st === "failed" || st === "error" || st === "blocked") return "error";
+  if (st === "blocked") return "blocked";
+  if (st === "failed" || st === "error") return "error";
   if (st === "waiting" || st === "queued" || st === "waiting_human") return "stuck";
   return "paused";
 }

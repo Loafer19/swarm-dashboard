@@ -342,7 +342,7 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
           <Button variant="ghost" onClick={clone} disabled={!draft || busy} data-action="clone-topology"><Copy size={13} /> Clone</Button>
           <Button variant="ghost" onClick={createNew} disabled={busy} data-action="new-topology"><Plus size={13} /> New</Button>
           <Badge variant="stopped" className={dirty ? "" : "is-reserved"} aria-hidden={dirty ? undefined : true}>Unsaved</Badge>
-          <Button variant={dirty ? "primary" : "secondary"} onClick={save} disabled={!draft || !dirty || busy} data-action="save-topology">
+          <Button variant="secondary" onClick={save} disabled={!draft || !dirty || busy} data-action="save-topology">
             <Save size={13} /> Save
           </Button>
           <ConfirmDeleteButton label="Delete" tooltip={draft?.builtin ? "Built-in presets cannot be deleted" : "Delete custom topology"} disabled={!draft || draft.builtin || busy} dataAction="delete-topology" onConfirm={remove} />

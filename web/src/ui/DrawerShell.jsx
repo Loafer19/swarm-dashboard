@@ -9,6 +9,44 @@ const SIZE_CLASS = {
   lg: "drawer-size-lg",
 };
 
+/** Shared overlay header. ModalFrame and DrawerShell both use this so title, subtitle, and close stay the same size. */
+export function OverlayHeader({
+  icon = null,
+  title,
+  subtitle = null,
+  badge = null,
+  titleAs: TitleTag = "h2",
+  headerActions = null,
+  close = null,
+}) {
+  let iconNode = null;
+  if (icon) {
+    iconNode = React.isValidElement(icon)
+      ? icon
+      : React.createElement(icon, { size: 16, strokeWidth: 1.75, "aria-hidden": true });
+  }
+  return (
+    <header className="overlay-head">
+      <div className="overlay-head-main">
+        {iconNode ? <span className="overlay-head-icon" aria-hidden="true">{iconNode}</span> : null}
+        <div className="overlay-head-text">
+          <div className="overlay-title-row">
+            <TitleTag className="overlay-title">{title}</TitleTag>
+            {badge != null && badge !== "" ? <span className="overlay-head-badge mono">{badge}</span> : null}
+          </div>
+          {subtitle ? <p className="overlay-subtitle">{subtitle}</p> : null}
+        </div>
+      </div>
+      {headerActions || close ? (
+        <div className="overlay-head-actions">
+          {headerActions}
+          {close}
+        </div>
+      ) : null}
+    </header>
+  );
+}
+
 /**
  * Unified slide-over DrawerShell shared by Settings, Attention Inbox,
  * Inspector (docked mode), Playbook Editor, and Worker Logs.
@@ -56,37 +94,29 @@ export function DrawerShell({
   const sizeCls = SIZE_CLASS[size] || SIZE_CLASS.md;
   const closeLabel = "Close " + (label || title || "panel");
 
+  const closeControl = (
+    <Hint content="Close (Esc)" side="bottom">
+      {mode === "dialog" ? (
+        <Dialog.Close className="drawer-close-btn" aria-label={closeLabel}>
+          <X size={14} strokeWidth={1.75} />
+        </Dialog.Close>
+      ) : (
+        <button type="button" onClick={handleClose} className="drawer-close-btn" aria-label={closeLabel}>
+          <X size={14} strokeWidth={1.75} />
+        </button>
+      )}
+    </Hint>
+  );
   const headerInner = (
-    <div className="drawer-head">
-      <div className="drawer-head-main">
-        {icon && <span className="drawer-head-icon" aria-hidden="true">{icon}</span>}
-        <div className="drawer-title-wrap">
-          <div className="drawer-title-row">
-            {mode === "dialog" ? (
-              <Dialog.Title className="drawer-title">{title}</Dialog.Title>
-            ) : (
-              <h2 className="drawer-title">{title}</h2>
-            )}
-            {badge != null && badge !== "" && <span className="drawer-head-badge mono">{badge}</span>}
-          </div>
-          {subtitle && <div className="drawer-subtitle mono truncate">{subtitle}</div>}
-        </div>
-      </div>
-      <div className="drawer-head-actions">
-        {headerActions}
-        <Hint content="Close (Esc)" side="bottom">
-          {mode === "dialog" ? (
-            <Dialog.Close className="drawer-close-btn" aria-label={closeLabel}>
-              <X size={14} strokeWidth={1.75} />
-            </Dialog.Close>
-          ) : (
-            <button type="button" onClick={handleClose} className="drawer-close-btn" aria-label={closeLabel}>
-              <X size={14} strokeWidth={1.75} />
-            </button>
-          )}
-        </Hint>
-      </div>
-    </div>
+    <OverlayHeader
+      icon={icon}
+      title={title}
+      subtitle={subtitle}
+      badge={badge}
+      titleAs={mode === "dialog" ? Dialog.Title : "h2"}
+      headerActions={headerActions}
+      close={closeControl}
+    />
   );
 
   const tabsInner = tabs ? <div className="drawer-tabs">{tabs}</div> : null;

@@ -31,7 +31,7 @@ const TONE_VAR = {
   waiting: "--status-warn",
   done: "--status-idle",
   failed: "--status-error",
-  stopped: "--status-muted",
+  stopped: "--status-stopped",
 };
 
 const toneColorCache = new Map();
