@@ -4,7 +4,7 @@ import {
   Link2, Play, Plus, RefreshCw, Save, Trash2, Webhook, Workflow, Zap,
 } from "lucide-react";
 import { api } from "../api.js";
-import { Badge, Button, CopyButton, Input, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, CopyButton, Input, PageHeader, Select, Textarea, Toggle } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 
 const KIND_OPTIONS = [
@@ -409,31 +409,21 @@ export default function TriggerEditor({
 
   if (loading) {
     return (
-      <div className="p-4 sm:p-6 max-w-6xl mx-auto">
+      <div className="pb-view-inner page-shell-inner">
         <div className="glass p-6 mono text-xs text-white/60">Loading trigger…</div>
       </div>
     );
   }
 
   return (
-    <form onSubmit={handleSave} className="p-3 sm:p-5 max-w-6xl mx-auto space-y-4" data-trigger-editor="1">
+    <form onSubmit={handleSave} className="pb-view scroll-thin pb-view-inner page-shell-inner" data-trigger-editor="1">
       {/* Top sticky header */}
-      <div className="glass p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <Button type="button" variant="ghost" size="sm" onClick={handleBack} data-action="back">
-            <ArrowLeft size={14} /> Triggers
-          </Button>
-          <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-semibold truncate">
-              {isNew ? "New trigger" : (form.name || "Edit trigger")}
-            </h1>
-            <div className="mono text-[10px] text-white/45 flex items-center gap-2">
-              <span>{isNew ? "Unsaved" : triggerId}</span>
-              {dirty && <span className="text-accent">• unsaved changes</span>}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <PageHeader
+        icon={Zap}
+        title={isNew ? "New trigger" : (form.name || "Edit trigger")}
+        subtitle={(isNew ? "Not saved yet" : dirty ? "Unsaved changes" : "Saved")}
+        back={<Button type="button" variant="ghost" size="sm" onClick={handleBack} data-action="back"><ArrowLeft size={14} /> Triggers</Button>}
+        actions={<>
           {!isNew && (
             <div className="flex items-center rounded-md border border-white/10 p-0.5 bg-white/[0.03]" role="tablist">
               <button
@@ -468,8 +458,8 @@ export default function TriggerEditor({
           <Button type="submit" variant="primary" size="sm" disabled={saving} data-action="save-trigger">
             <Save size={13} /> {saving ? "Saving…" : "Save"}
           </Button>
-        </div>
-      </div>
+        </>}
+      />
 
       {err && (
         <div className="glass p-3 border border-red-500/40 text-red-300 text-xs flex items-center gap-2">
@@ -581,7 +571,7 @@ export default function TriggerEditor({
             {/* CRON CONFIG */}
             {form.kind === "cron" && (
               <section className="glass p-4 space-y-3" data-kind-panel="cron">
-                <div className="mono text-[10px] uppercase tracking-[0.2em] text-accent">Schedule (5-field cron)</div>
+                <div className="mono text-[10px] uppercase tracking-[0.2em] text-accent">Schedule</div>
                 <div className="flex flex-wrap gap-1.5">
                   {CRON_PRESETS.map((pr) => (
                     <button
@@ -655,7 +645,7 @@ export default function TriggerEditor({
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-xs text-white/70">HMAC Secret (X-Swarm-Signature / X-Hub-Signature-256)</label>
+                  <label className="block text-xs text-white/70">Signing secret</label>
                   <div className="flex items-center gap-1.5">
                     <Input
                       value={isNew ? "Generated on save" : (showSecret ? secretVal : "•".repeat(28))}
@@ -935,7 +925,7 @@ export default function TriggerEditor({
               {form.target.type === "mission" ? (
                 <div className="space-y-3">
                   <div className="space-y-1">
-                    <label className="block text-xs text-white/70">Mission title (supports template vars)</label>
+                    <label className="block text-xs text-white/70">Mission title</label>
                     <Input
                       value={form.target.missionTemplate.title}
                       onChange={(e) => patch((p) => ({

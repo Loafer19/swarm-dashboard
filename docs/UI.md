@@ -1,0 +1,102 @@
+# Swarm UI layout
+
+Every page uses the same layout. Shared pieces live in `web/src/ui/Page.jsx` and are exported from `web/src/ui/index.js`. Styles are the block `Page layout standard` in `web/src/styles.css`.
+
+## Page pattern
+
+Top to bottom, inside `PageShell`:
+
+1. `PageHeader`: icon (16px, accent) + title on the left, one-line subtitle under it, primary action on the right.
+2. `PageSubnav`: sub-views of this page, directly under the header. Never in the top app nav.
+3. `PageToolbar`: `PageSearch` on the left (fixed width), filter chips next to it, secondary actions on the right (`page-toolbar-end`).
+4. Content: cards, lists, or `EmptyState`.
+
+```jsx
+import { PageShell, PageHeader, PageSubnav, PageToolbar, PageSearch, EmptyState, Segmented, Button } from "../ui/index.js";
+
+<PageShell data-example-view="1">
+  <PageHeader
+    icon={Zap}
+    title="Triggers"
+    subtitle="Schedule missions on cron, accept signed webhooks, or chain runs on internal events."
+    actions={<Button variant="primary" size="md"><Plus size={14} /> New trigger</Button>}
+  />
+  {subnav}
+  <PageToolbar>
+    <PageSearch value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search triggers…" label="Search triggers" />
+    <Segmented chips row ariaLabel="Filter triggers" options={filters} />
+  </PageToolbar>
+  <EmptyState icon={Zap} title="No triggers yet" action={<Button variant="primary" size="md">Create first trigger</Button>}>
+    A trigger starts a mission or playbook on a schedule, from a webhook, or when another run finishes.
+  </EmptyState>
+</PageShell>
+```
+
+Detail pages (mission, project, trigger editor) use the same header. Put the back control in `back`, or as the title when the entity name is already shown below.
+
+Sub-navigation is built in `App.jsx` and passed down as the `subnav` prop. Render `{subnav}` right after the header.
+
+## Components
+
+| Use | Component | Import |
+|---|---|---|
+| Page container, padding, full width | `PageShell` | `web/src/ui/index.js` |
+| Title row | `PageHeader` | same |
+| Sub-views under the header | `PageSubnav` | same |
+| Search + filters row | `PageToolbar`, `PageSearch` | same |
+| Filter chips | `Segmented` with `chips row` | same |
+| On/off toolbar toggle | `button.page-toggle` (+ `on` when active) | CSS |
+| Empty list | `EmptyState` | `web/src/ui/index.js` |
+| Buttons, inputs, panels | `Button`, `Input`, `Panel` | same |
+
+## Tokens
+
+Use these instead of one-off pixel values.
+
+| Token | Value | Use |
+|---|---|---|
+| `--space-1` … `--space-8` | 4, 8, 12, 16, 20, 24, 32px | gaps and padding |
+| `--page-pad` | `--space-4` (16px) | page padding, desktop |
+| `--page-pad-sm` | `--space-3` (12px) | page padding, under 640px |
+| `--page-gap` | `--space-4` (16px) | gap between header, subnav, toolbar, content |
+| `--page-search-w` | 320px | search field width; full width under 640px |
+| `--page-title-size` | 16px | page title |
+| `--radius-sm`, `--radius-md` | 4px, 6px | controls, cards. Anime is rounder by design; do not override it |
+
+Width: every page is full width. Do not add `max-w-*` or `mx-auto` to a page container. A narrow column is only for reading text inside a card, and then the same width on every such page.
+
+Colours: only theme CSS variables (`--text`, `--text-muted`, `--accent`, `--border`, `--surface-*`). All five themes must keep working: OLED Pro, Cyberpunk, Anime, Paper Studio, Graphite.
+
+## Do not
+
+- Do not invent a page header, search field, filter row, or empty state with local markup.
+- Do not put sub-view tabs in the top navigation row.
+- Do not change size, font weight, or position of a selected chip or tab. Selection changes colour only.
+- Do not hardcode colours, or spacing that a token already covers.
+- Do not add explanatory paragraphs under titles beyond the one-line subtitle.
+- Do not drop `data-*` attributes that e2e tests use (`data-subnav`, `data-action`, `data-field`).
+
+## Checklist
+
+- [ ] All 5 themes: OLED Pro, Cyberpunk, Anime, Paper Studio, Graphite.
+- [ ] 1440px and 390px: header, toolbar, and actions do not overlap or overflow.
+- [ ] Selected chip, tab, and subnav item: colour changes, size and weight do not.
+- [ ] Title, icon, subtitle, and primary action line up with the other pages.
+- [ ] No console errors.
+
+## Wording
+
+- Use plain words. Prefer "schedule" over "cron", "shared notes" over "Blackboard", "runs" over "fires".
+- Buttons start with a verb, in sentence case: "New mission", "Add entry", "Save changes".
+- Page subtitle is one line and says what the page is for, not how it is built.
+- Do not show internal ids, environment variable names, or protocol header names as visible labels.
+- Keep product names that are already navigation labels: Playbooks, Topologies, Missions.
+
+## Main menu
+
+Order: Missions, Projects, Playbooks, Triggers, Agents, Memory, Machines, Analytics. The optional Swarm view stays named Swarm.
+
+- Playbooks sub-views: Pipelines, Topologies.
+- Agents sub-views: Agents, Roles.
+- Machines and Memory have no sub-view tabs.
+- Old links still work: `view=nodes&sub=agents` and `view=agents` open Agents; `view=memory&sub=roles` opens Agents → Roles.

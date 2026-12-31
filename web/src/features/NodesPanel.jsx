@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronUp, Copy, Pause, Play, Plus, RefreshCw, Serv
 import { deleteWorkerNode, listWorkers, refreshWorkerRepos, setWorkerDraining } from "../api.js";
 import { pushToast } from "../toast.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, Panel } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, PageHeader, Panel } from "../ui/index.js";
 import {
   WORKERS_POLL_MS,
   isNodeOnline,
@@ -198,7 +198,7 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
   const hostname = String(node.hostname || "").trim() || "—";
   const os = String(node.os || "").trim() || "—";
   const repoEmpty = isLocalHub
-    ? "Configured via SWARM_REPOS_DIR or agent repo paths"
+    ? "No repositories configured"
     : "None detected";
 
   return (
@@ -218,7 +218,7 @@ function NodeCard({ node, hubRepos = [], onRemove, onRefresh, onDrain, refreshin
           <CopyButton value={String(node.id)} label={"Copy node ID (" + node.id + ")"} />
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          {node.draining && <span className="nodes-drain-badge" data-draining-badge="1">DRAINING</span>}
+          {node.draining && <span className="nodes-drain-badge" data-draining-badge="1">Draining</span>}
           <Badge variant={online ? "idle" : "error"} dot pulse={online}>{status}</Badge>
           {!isLocalHub && !online && slots.active === 0 && onRemove && (
             <ConfirmDeleteButton
@@ -337,7 +337,7 @@ function ConnectCommand({ command }) {
     <Panel as="section" className="nodes-connect" aria-label="Connect a remote node">
       <div className="nodes-connect-head">
         <div className="min-w-0">
-          <div className="nodes-k">Add an Omarchy / Linux node</div>
+          <div className="nodes-k">Add a Linux machine</div>
           <p className="nodes-muted">
             One line from the hub. The token stays in <code>$SWARM_WORKER_TOKEN</code> and is never shown here.
           </p>
@@ -378,7 +378,7 @@ function ConnectCommand({ command }) {
   );
 }
 
-export default function NodesPanel({ state }) {
+export default function NodesPanel({ subnav = null, state }) {
   const [nodes, setNodes] = useState([]);
   const [command, setCommand] = useState("");
   const [error, setError] = useState("");
@@ -528,14 +528,11 @@ export default function NodesPanel({ state }) {
   return (
     <div className="pb-view scroll-thin" data-view="nodes">
       <div className="pb-view-inner">
-        <div className="pb-top">
-          <div className="min-w-0">
-            <h2 className="pb-h2"><Server size={16} strokeWidth={1.75} /> Machines</h2>
-            <p className="nodes-lead">
-              Hub and remote worker machines
-              {loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : ""}
-            </p>
-          </div>
+        <PageHeader
+          icon={Server}
+          title="Machines"
+          subtitle={"This server and remote worker machines" + (loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : "")}
+          actions={<>
           <Button
             variant={connectOpen ? "secondary" : "primary"}
             size="md"
@@ -547,7 +544,9 @@ export default function NodesPanel({ state }) {
             Connect machine
             {connectOpen ? <ChevronUp size={14} strokeWidth={1.75} /> : <ChevronDown size={14} strokeWidth={1.75} />}
           </Button>
-        </div>
+          </>}
+        />
+        {subnav}
 
         {connectOpen && <ConnectCommand command={command} />}
 

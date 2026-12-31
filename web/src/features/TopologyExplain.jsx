@@ -209,7 +209,7 @@ function GraphSvg({ topology, live = false, stateByNode = null, handoffs = [], o
           if (workers.length === 1) return onLiveNode({ kind: "worker", node: n, worker: workers[0] });
           return onLiveNode({ kind: "group", node: n, workers });
         };
-        const actionLabel = mem ? "Open Blackboard" : isSupervisor ? "Open supervisor details" : workers.length === 1 ? "Open worker details" : "Open workers";
+        const actionLabel = mem ? "Open shared notes" : isSupervisor ? "Open supervisor details" : workers.length === 1 ? "Open worker details" : "Open workers";
         const title = (n.label || n.id) + (mem ? " · " + (n.scopeType || "memory") + " memory" : " · " + (n.role || "agent")) +
           (workers.length ? "\n" + workers.map((w) => (w.title || w.role) + ": " + w.status).join("\n") : "");
         return (
@@ -540,7 +540,7 @@ export function MissionTopologyMap({ mission, state, onSelectWorker, onSelectSup
             <span><i className="tx-key tx-key-handoff" />Handoff{live.handoffs.length ? " (" + live.handoffs.reduce((n, h) => n + h.count, 0) + ")" : ""}</span>
             {live.internalHandoffs > 0 && <span>{plural(live.internalHandoffs, "handoff")} within a worker group</span>}
             {fallbackOmitted > 0 && <span>Showing latest 8 of {workers.length} workers</span>}
-            <span className="tx-legend-hint">Click a node: supervisor details, worker output, or Blackboard</span>
+            <span className="tx-legend-hint">Click a node: supervisor details, worker output, or shared notes</span>
           </div>
         </>
       )}

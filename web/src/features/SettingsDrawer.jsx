@@ -159,11 +159,11 @@ function TriggersKillSwitchSection() {
   };
   return (
     <section className="glass p-3 space-y-2" aria-labelledby="settings-triggers-title" data-settings-triggers="1">
-      <div id="settings-triggers-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Triggers Kill Switch</div>
+      <div id="settings-triggers-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Triggers</div>
       <p className="text-[11px] text-white/45">
         {envPaused
-          ? "Paused via SWARM_TRIGGERS_PAUSED=1 environment variable."
-          : "Globally pause or resume all cron, webhook, and event triggers."}
+          ? "Paused by the server configuration."
+          : "Pause or resume every scheduled, webhook, and event trigger."}
       </p>
       <Toggle
         id="settings-triggers-active"
@@ -223,11 +223,11 @@ function BudgetsSection({ sectionRef, onOpenAgents, onClose, todayCents = null }
         <div id="settings-budgets-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Budgets</div>
         {onOpenAgents && (
           <Button variant="secondary" size="sm" onClick={() => { onClose?.(); onOpenAgents(); }}>
-            <Bot size={12} /> Per-agent caps in Machines › Agents <ArrowRight size={11} />
+            <Bot size={12} /> Per-agent caps in Agents <ArrowRight size={11} />
           </Button>
         )}
       </div>
-      <p className="text-[11px] text-white/45">Company-wide daily spend cap. Per-agent caps live on each agent card in Machines › Agents.</p>
+      <p className="text-[11px] text-white/45">Company-wide daily spend cap. Per-agent caps live on each agent card in Agents.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="w-[200px]">
           <div className="mono text-[10px] text-white/50 mb-1">Daily budget (USD)</div>
@@ -398,14 +398,14 @@ export default function SettingsDrawer({
         <StorageSection />
 
         <section className="glass p-3 space-y-2" aria-label="Moved settings">
-          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agent Profiles Moved</div>
+          <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45">Agent profiles</div>
           <p className="text-[11px] text-white/50 leading-relaxed">
-            Local CLI agent profiles and per-agent spend caps live in <strong>Machines › Agents</strong>.
+            Local CLI agent profiles and per-agent spend caps live in <strong>Agents</strong>.
           </p>
           <div className="flex flex-wrap gap-2 pt-0.5">
             {onOpenAgents && (
               <Button variant="secondary" size="sm" onClick={() => { onClose?.(); onOpenAgents(); }}>
-                <Bot size={12} /> Machines › Agents <ArrowRight size={11} />
+                <Bot size={12} /> Agents <ArrowRight size={11} />
               </Button>
             )}
           </div>

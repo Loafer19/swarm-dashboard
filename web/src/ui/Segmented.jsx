@@ -2,7 +2,7 @@ import React, { useRef } from "react";
 import { Brain, Scale, Zap } from "lucide-react";
 import { Hint } from "./Tooltip.jsx";
 
-export function Segmented({ ariaLabel, options, toggles = false, chips = false }) {
+export function Segmented({ ariaLabel, options, toggles = false, chips = false, row = false }) {
   const refs = useRef([]);
   const selected = options.findIndex((o) => o.selected);
   const focusable = selected >= 0 ? selected : 0;
@@ -22,7 +22,7 @@ export function Segmented({ ariaLabel, options, toggles = false, chips = false }
   };
 
   return (
-    <div className={"topo-seg" + (chips ? " sw-chips glass" : "")} role={toggles ? "group" : "radiogroup"} aria-label={ariaLabel}>
+    <div className={"topo-seg" + (chips ? " sw-chips glass" : "") + (row ? " sw-chips-row" : "")} role={toggles ? "group" : "radiogroup"} aria-label={ariaLabel}>
       {options.map((o, i) => {
         const Icon = o.icon;
         const button = (
@@ -38,7 +38,8 @@ export function Segmented({ ariaLabel, options, toggles = false, chips = false }
             onClick={() => { if (!chips || !o.selected) o.onSelect(); }}
             onKeyDown={(e) => onKeyDown(e, i)}
             data-value={o.value}
-            data-model-tier={chips ? o.value : undefined}
+            data-model-tier={chips && !row ? o.value : undefined}
+            {...(o.data || {})}
           >
             {Icon && <Icon size={14} aria-hidden="true" />}
             <span>{o.label}</span>

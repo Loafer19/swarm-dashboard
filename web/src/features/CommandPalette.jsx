@@ -129,7 +129,7 @@ export default function CommandPalette({
     for (const m of modes) {
       out.push({ id: "mode-" + m.id, icon: m.icon || LayoutGrid, group: "Views", label: "Go to " + m.label, hint: mode === m.id ? "current" : "view", run: () => onMode(m.id) });
     }
-    out.push({ id: "view-agents", icon: Eye, group: "Views", label: "Go to Machines › Agents", hint: "agent cards & limits", run: () => onMode("nodes", "agents") });
+    out.push({ id: "view-agents", icon: Eye, group: "Views", label: "Go to Agents", hint: "agent cards & limits", run: () => onMode("nodes", "agents") });
     out.push({ id: "view-timeline", icon: GanttChart, group: "Views", label: "Go to Analytics › Timeline", hint: "run timeline", run: () => onMode("analytics", "timeline") });
     out.push({ id: "view-budgets", icon: SlidersHorizontal, group: "Views", label: "Open Settings › Budgets", hint: "daily spend cap", run: () => onMode("analytics", "budgets") });
 

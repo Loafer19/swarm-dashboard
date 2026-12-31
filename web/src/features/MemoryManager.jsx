@@ -330,7 +330,6 @@ export default function MemoryManager({
 
   return (
     <div className="space-y-4" data-memory-manager="v1">
-      <MemoryChecksPanel scopes={visibleScopes} project={project} onRefresh={onRefresh} filteredScopeIds={scopeFilter ? visibleScopes.map((s) => s.id) : null} />
       {/* Over-limit warning banner (no silent eviction) */}
       {overLimitScopes.length > 0 && (
         <div className="mem-warn-banner p-3 rounded flex items-start gap-2.5 text-xs">
@@ -442,10 +441,10 @@ export default function MemoryManager({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent flex items-center gap-1.5">
-                <Database size={12} /> Layered Memory · {activeTotal} active entries
+                <Database size={12} /> Memory entries · {activeTotal} active
               </div>
               <div className="text-xs text-white/50 mt-0.5">
-                Hidden metadata (author, source, usage, status) stays out of agent prompts; click any entry to inspect.
+                Click an entry to see its details.
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -496,7 +495,7 @@ export default function MemoryManager({
           {/* Add Entry Form */}
           {addOpen && (
             <form onSubmit={handleAddEntry} className="mem-form-box p-3 rounded space-y-2" data-memory-add-form="1">
-              <div className="mono text-[10px] uppercase tracking-widest text-accent">Add memory entry (auto-dedupes by key/text)</div>
+              <div className="mono text-[10px] uppercase tracking-widest text-accent">Add memory entry</div>
               <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.65fr)_minmax(0,1.2fr)_minmax(105px,0.65fr)] gap-2">
                 <Select
                   value={addScopeId}
@@ -717,6 +716,8 @@ export default function MemoryManager({
         </div>
       </div>
 
+      <MemoryChecksPanel scopes={visibleScopes} project={project} onRefresh={onRefresh} filteredScopeIds={scopeFilter ? visibleScopes.map((s) => s.id) : null} />
+
       {/* Entry Metadata & Lifecycle Drawer */}
       <DrawerShell
         open={Boolean(selected)}
@@ -725,7 +726,7 @@ export default function MemoryManager({
         size="md"
         icon={<Database size={15} />}
         title={selected?.item?.key || "Memory Entry"}
-        subtitle={selected ? (selected.scope.name + " · " + selected.item.id) : ""}
+        subtitle={selected ? selected.scope.name : ""}
         badge={selected?.item?.type || "fact"}
       >
         {selected && (

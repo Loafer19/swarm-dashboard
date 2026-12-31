@@ -346,7 +346,7 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
           </Button>
           <ConfirmDeleteButton label="Delete" tooltip={draft?.builtin ? "Built-in presets cannot be deleted" : "Delete custom topology"} disabled={!draft || draft.builtin || busy} dataAction="delete-topology" onConfirm={remove} />
           <Button variant="primary" onClick={launch} disabled={!draft || busy} data-action="launch-topology">
-            <Rocket size={13} /> Launch Mission with Topology
+            <Rocket size={13} /> Launch mission
           </Button>
         </div>
       </div>

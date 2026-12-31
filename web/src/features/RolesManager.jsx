@@ -10,6 +10,7 @@ import {
   Button, ConfirmDeleteButton, DrawerShell, Input, ModelTierPicker,
 } from "../ui/index.js";
 import { LoadError } from "../ui/LoadError.jsx";
+import { PageHeader, PageToolbar, Segmented } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import { BASE_TYPE_META, ROLE_ICON_MAP, RoleIcon, TIER_META } from "./roleIcons.jsx";
 
@@ -32,7 +33,7 @@ function emptyDraft() {
   };
 }
 
-export default function RolesManager({ container = null, initialRoleId = null, onChanged = null }) {
+export default function RolesManager({ subnav = null, container = null, initialRoleId = null, onChanged = null }) {
   const [roles, setRoles] = useState([]);
   const [icons, setIcons] = useState(Object.keys(ROLE_ICON_MAP));
   const [colors, setColors] = useState(DEFAULT_COLORS);
@@ -233,53 +234,41 @@ export default function RolesManager({ container = null, initialRoleId = null, o
   const hbChecks = useMemo(() => hbItems.filter((it) => it.type === "check"), [hbItems]);
 
   if (loadError) {
-    return <LoadError title="roles" message={loadError} onRetry={loadAll} />;
+    return (
+      <div className="roles-wrap space-y-4" data-roles-manager="1">
+        <PageHeader icon={Shield} title="Roles" subtitle="What each agent role does, and the checks it follows" />
+        {subnav}
+        <LoadError title="roles" message={loadError} onRetry={loadAll} />
+      </div>
+    );
   }
 
   return (
     <div className="roles-wrap space-y-4" data-roles-manager="1">
-      <div className="roles-toolbar">
-        <div className="roles-filters" role="tablist" aria-label="Filter by base type">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={filterBase === "all"}
-            className={"roles-filter-btn mono" + (filterBase === "all" ? " on" : "")}
-            onClick={() => setFilterBase("all")}
-            data-role-filter="all"
-          >
-            All <span className="roles-count">{roles.length}</span>
-          </button>
-          {BASE_TYPE_LIST.map((bt) => {
-            const meta = BASE_TYPE_META[bt];
-            const Icon = meta.icon;
-            const count = roles.filter((r) => r.baseType === bt).length;
-            return (
-              <button
-                key={bt}
-                type="button"
-                role="tab"
-                aria-selected={filterBase === bt}
-                className={"roles-filter-btn mono" + (filterBase === bt ? " on" : "")}
-                onClick={() => setFilterBase(bt)}
-                data-role-filter={bt}
-              >
-                <Icon size={12} strokeWidth={1.85} aria-hidden="true" />
-                <span>{meta.label}</span>
-                <span className="roles-count">{count}</span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="roles-actions">
-          <Button variant="ghost" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh roles">
-            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-          </Button>
-          <Button variant="primary" size="sm" onClick={openCreate} data-action="new-role">
-            <Plus size={13} strokeWidth={2} /> New role
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        icon={Shield}
+        title="Roles"
+        subtitle="What each agent role does, and the checks it follows"
+        actions={(
+          <>
+            <Button variant="ghost" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh roles">
+              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+            </Button>
+            <Button variant="primary" size="md" onClick={openCreate} data-action="new-role">
+              <Plus size={13} strokeWidth={2} /> New role
+            </Button>
+          </>
+        )}
+      />
+      {subnav}
+      <PageToolbar className="roles-toolbar">
+        <Segmented
+          chips
+          row
+          ariaLabel="Filter by base type"
+          options={[{ value: "all", label: "All " + roles.length, icon: null }, ...BASE_TYPE_LIST.map((bt) => ({ value: bt, label: BASE_TYPE_META[bt].label + " " + roles.filter((r) => r.baseType === bt).length, icon: BASE_TYPE_META[bt].icon }))].map((f) => ({ ...f, selected: filterBase === f.value, onSelect: () => setFilterBase(f.value), data: { "data-role-filter": f.value } }))}
+        />
+      </PageToolbar>
 
       <div className="roles-grid" data-roles-grid="1">
         {visibleRoles.map((role) => {

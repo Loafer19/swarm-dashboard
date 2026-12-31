@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from "react";
-import { GanttChart } from "lucide-react";
+import { ChartColumn, GanttChart } from "lucide-react";
 import { STATUS_COLORS, fmtCost, fmtDur, fmtNum, timeKyiv } from "../App.jsx";
 import { StuckBadge, FailedBadge } from "./CardsView.jsx";
-import { Button } from "../ui/index.js";
+import { Button, PageHeader } from "../ui/index.js";
 
 const WINDOWS = [
   { id: "1h", ms: 3600000, label: "1h" },
@@ -31,7 +31,7 @@ function place(runs, start, end) {
   });
 }
 
-export default function TimelineView({ state, setSelected, loadLogs }) {
+export default function TimelineView({ subnav = null, state, setSelected, loadLogs }) {
   const [windowId, setWindowId] = useState("6h");
   const [tip, setTip] = useState(null);
   const win = WINDOWS.find((w) => w.id === windowId) || WINDOWS[1];
@@ -68,7 +68,9 @@ export default function TimelineView({ state, setSelected, loadLogs }) {
   };
 
   return (
-    <div className="h-full min-w-0 flex flex-col p-3 lg:p-4 gap-3 overflow-hidden">
+    <div className="h-full min-w-0 flex flex-col page-timeline gap-3 overflow-hidden">
+      <PageHeader icon={ChartColumn} title="Analytics" subtitle="Token usage, runs, and agent quality" />
+      {subnav}
       <div className="flex flex-wrap items-center gap-2">
         <div className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 inline-flex items-center gap-1"><GanttChart size={14} strokeWidth={1.75} />Run timeline</div>
         <div className="glass p-0.5 flex">

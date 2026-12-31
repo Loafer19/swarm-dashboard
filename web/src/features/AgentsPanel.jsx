@@ -7,7 +7,7 @@ import {
 import { ago, fmtCost, fmtDur, fmtNum, statusColor } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import {
-  Badge, Button, ConfirmDeleteButton, DrawerShell, Input, Select, Textarea, Toggle,
+  Badge, Button, ConfirmDeleteButton, DrawerShell, Input, PageHeader, Select, Textarea, Toggle,
 } from "../ui/index.js";
 
 const ADAPTER_OPTIONS = [
@@ -370,7 +370,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
   );
 }
 
-export default function AgentsPanel({ state, setSelected, container }) {
+export default function AgentsPanel({ subnav = null, state, setSelected, container }) {
   const [status, setStatus] = useState(null);
   const [localAgentsList, setLocalAgentsList] = useState([]);
   const [drawer, setDrawer] = useState(null);
@@ -454,15 +454,13 @@ export default function AgentsPanel({ state, setSelected, container }) {
   const activeDrawerRow = drawer?.mode === "edit" ? merged.find((r) => r.agent.id === drawer.id) : null;
 
   return (
-    <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-agents-panel="1">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-base font-semibold text-[var(--text)] flex items-center gap-2">
-            <Bot size={16} strokeWidth={1.75} className="text-accent" /> Agents
-          </h1>
-          <p className="text-xs text-white/50 mt-0.5">CLI runtime, repo defaults, and spend caps live on each agent card. Click Configure to open the drawer.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="pb-view scroll-thin page-shell" data-agents-panel="1">
+    <div className="pb-view-inner page-shell-inner">
+      <PageHeader
+        icon={Bot}
+        title="Agents"
+        subtitle="Command-line agents, their defaults, and spend caps"
+        actions={<>
           <div className="cli-pills" aria-label="Detected CLIs">
             {["grok", "claude", "codex"].map((id) => {
               const row = detected[id];
@@ -476,13 +474,14 @@ export default function AgentsPanel({ state, setSelected, container }) {
           <Button variant="primary" size="md" onClick={() => setDrawer({ mode: "create" })} data-action="add-agent">
             <Plus size={14} /> Add agent
           </Button>
-        </div>
-      </div>
+        </>}
+      />
+      {subnav}
 
       {merged.length === 0 ? (
         <div className="glass p-8 text-center space-y-2">
           <div className="text-sm font-medium text-white/80">No agents configured</div>
-          <p className="text-xs text-white/45">Add a local CLI agent to start running tasks and missions.</p>
+          <p className="text-xs text-white/45">Add a command-line agent to start running tasks and missions.</p>
           <Button variant="primary" size="sm" onClick={() => setDrawer({ mode: "create" })}><Plus size={12} /> Add agent</Button>
         </div>
       ) : (
@@ -611,6 +610,7 @@ export default function AgentsPanel({ state, setSelected, container }) {
           onSelectRun={(runId) => { setDrawer(null); setSelected?.({ kind: "run", id: runId }); }}
         />
       )}
+    </div>
     </div>
   );
 }
