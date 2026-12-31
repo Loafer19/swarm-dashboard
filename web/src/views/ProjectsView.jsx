@@ -9,7 +9,7 @@ import {
 } from "../api.js";
 import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Input, Modal, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, EmptyState, Input, Modal, PageHeader, Select, Textarea } from "../ui/index.js";
 import WorkGrid from "../features/WorkGrid.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList } from "../ui/ArtifactList.jsx";
@@ -690,6 +690,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
 }
 
 export default function ProjectsView({
+  subnav = null,
   state,
   subView = "all",
   onSubView,
@@ -822,18 +823,15 @@ export default function ProjectsView({
   const pullStates = usePullStates(useMemo(() => collectArtifacts(missions.filter((m) => activeProject && (m.projectIds || []).includes(activeProject.id))).prs.map((p) => p.url), [missions, activeProject]));
   if (subView === "all" || !activeProject) {
     return (
-      <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-projects-view="list">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="text-base font-semibold text-[var(--text)] flex items-center gap-2">
-              <Folder size={16} strokeWidth={1.75} className="text-accent" /> Projects
-            </h1>
-            <p className="text-xs text-white/50 mt-0.5">Repositories, memory scopes, environments, default topologies, and missions grouped by project.</p>
-          </div>
-          <Button variant="primary" size="md" onClick={() => setNewOpen(true)}>
-            <Plus size={14} strokeWidth={1.75} /> New project
-          </Button>
-        </div>
+      <div className="pb-view scroll-thin page-shell" data-projects-view="list">
+      <div className="pb-view-inner page-shell-inner">
+        <PageHeader
+          icon={Folder}
+          title="Projects"
+          subtitle="Repositories, memory scopes, environments, default topologies, and missions grouped by project."
+          actions={<Button variant="primary" size="md" onClick={() => setNewOpen(true)}><Plus size={14} strokeWidth={1.75} /> New project</Button>}
+        />
+        {subnav}
 
         {loading && <div className="glass p-6 text-xs text-white/45 mono">Loading projects…</div>}
 
@@ -844,11 +842,9 @@ export default function ProjectsView({
         {gettingStarted}
 
         {!loading && !loadError && projects.length === 0 && (
-          <div className="glass p-8 text-center space-y-2">
-            <div className="text-sm font-medium text-white/80">No projects yet</div>
-            <p className="text-xs text-white/45">Create a project to link repositories, memory scopes, environments, and missions.</p>
-            <Button variant="primary" size="sm" onClick={() => setNewOpen(true)}><Plus size={12} /> Create project</Button>
-          </div>
+          <EmptyState icon={Folder} title="No projects yet" action={<Button variant="primary" size="md" onClick={() => setNewOpen(true)}><Plus size={12} /> Create project</Button>}>
+            Create a project to link repositories, memory scopes, environments, and missions.
+          </EmptyState>
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -964,7 +960,8 @@ export default function ProjectsView({
           />
         )}
       </div>
-    );
+        </div>
+  );
   }
 
   // === PROJECT DETAIL ===
@@ -1008,7 +1005,8 @@ export default function ProjectsView({
   ];
 
   return (
-    <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-projects-view="detail" data-project-id={activeProject.id}>
+    <div className="pb-view scroll-thin page-shell" data-projects-view="detail" data-project-id={activeProject.id}>
+    <div className="pb-view-inner page-shell-inner">
       {/* Breadcrumb */}
       <div className="flex items-center gap-1.5 mono text-[11px] text-white/45">
         <button type="button" onClick={() => onSubView?.("all")} className="hover:text-white transition">Projects</button>
@@ -1026,7 +1024,7 @@ export default function ProjectsView({
             {initials(activeProject.name)}
           </span>
           <div className="min-w-0">
-            <h1 className="text-lg font-semibold text-[var(--text)] leading-tight">{activeProject.name}</h1>
+            <h1 className="page-title">{activeProject.name}</h1>
             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
               {(activeProject.repos || []).slice(0, 2).map((r, i) => (
                 <span key={i} className="proj-chip mono">
@@ -1047,6 +1045,7 @@ export default function ProjectsView({
           </Button>
         </div>
       </div>
+      {subnav}
 
       {/* Project tabs */}
       <div className="proj-tabs border-b border-white/[0.08] flex items-center gap-1 overflow-x-auto scroll-thin" role="tablist" aria-label="Project sections">
@@ -1412,6 +1411,7 @@ export default function ProjectsView({
           }}
         />
       )}
+    </div>
     </div>
   );
 }

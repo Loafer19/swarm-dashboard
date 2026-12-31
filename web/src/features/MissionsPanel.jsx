@@ -13,7 +13,7 @@ import { MissionModeHint, MissionTopologyMap } from "./TopologyExplain.jsx";
 import { targetNodeOptions } from "./workerNodes.js";
 import { parentsOf } from "./topologyMatrixModel.js";
 import { pushToast } from "../toast.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, Panel, Select, Textarea } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Drawer, EmptyState, Hint, HistoryActions, HistoryItem, HistoryToolbar, matchesHistoryFilter, Input, Modal, PageHeader, PageSearch, PageToolbar, Panel, Segmented, Select, Textarea } from "../ui/index.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 import { summarizeMission } from "../missionSummary.js";
 import { fmtSecs, fmtTokens, fmtUsd } from "../views/PlaybooksView.jsx";
@@ -2189,26 +2189,23 @@ export default function MissionsPanel({
 
   return (
     <div className="msn-panel" data-missions-panel="1">
-      <div className="msn-toolbar">
-        <div className="min-w-0 flex items-center gap-2 flex-wrap">
-          {shown ? (
-            <Button variant="ghost" size="sm" onClick={() => selectMission(null)} data-action="back-to-missions-list">
-              <ArrowLeft size={14} strokeWidth={1.75} /> All Missions
-            </Button>
-          ) : (
-            <div className="min-w-0">
-              <div className="text-[14px] font-semibold">Missions</div>
-              <MissionModeHint />
-            </div>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Button variant="ghost" onClick={reload} title="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
-          <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
-            <Plus size={14} strokeWidth={1.75} /> New Mission
+      <PageHeader
+        icon={shown ? undefined : Cpu}
+        title={shown ? (
+          <Button variant="ghost" size="sm" onClick={() => selectMission(null)} data-action="back-to-missions-list">
+            <ArrowLeft size={14} strokeWidth={1.75} /> All Missions
           </Button>
-        </div>
-      </div>
+        ) : "Missions"}
+        subtitle={shown ? null : "Mission = a goal-driven supervisor loop that spawns workers dynamically · DAG/playbook = fixed steps"}
+        actions={(
+          <>
+            <Button variant="ghost" onClick={reload} title="Refresh missions" aria-label="Refresh missions"><RefreshCw size={14} strokeWidth={1.75} /></Button>
+            <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission">
+              <Plus size={14} strokeWidth={1.75} /> New Mission
+            </Button>
+          </>
+        )}
+      />
 
       {initialLoading && missions.length === 0 ? (
         <Panel className="msn-empty msn-loading" data-missions-loading="1" role="status" aria-live="polite">
@@ -2218,30 +2215,24 @@ export default function MissionsPanel({
       ) : !shown && loadError ? (
         <LoadError title="missions" message={loadError} onRetry={() => { setInitialLoading(true); reload(); }} />
       ) : missions.length === 0 ? (
-        <Panel className="msn-empty">
-          <Cpu size={16} strokeWidth={1.75} className="text-accent" />
-          <div className="text-[14px] font-semibold">No Supervisor Missions yet</div>
-          <p className="text-[12px] text-white/55 max-w-md text-center">
-            A mission is a goal the Supervisor splits across parallel workers and brings back to you for approval.
-          </p>
+        <EmptyState icon={Cpu} title="No Supervisor Missions yet" action={(
           <Button variant="primary" size="md" onClick={openNewMission} data-action="new-mission-empty">
             <Plus size={14} strokeWidth={1.75} /> Launch First Mission
           </Button>
-        </Panel>
+        )}>
+          A mission is a goal the Supervisor splits across parallel workers and brings back to you for approval.
+        </EmptyState>
       ) : !shown ? (
         /* === MISSIONS LIST VIEW === */
-        <Panel className="msn-list-card" data-missions-list="1">
-          <div className="msn-list-filters">
-            <div className="msn-list-search">
-              <Search size={13} className="text-white/40 shrink-0" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search missions, goals, repos, PRs…"
-                aria-label="Search missions"
-                data-missions-search="1"
-              />
-            </div>
+        <>
+          <PageToolbar className="msn-list-filters">
+            <PageSearch
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search missions, goals, repos, PRs…"
+              label="Search missions"
+              data-missions-search="1"
+            />
 
             {projects.length > 0 && onProjectFilterChange && (
               <div className="min-w-[150px] max-w-[200px]">
@@ -2254,32 +2245,25 @@ export default function MissionsPanel({
               </div>
             )}
 
-            <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Filter missions">
-              {[
+            <Segmented
+              chips
+              row
+              ariaLabel="Filter missions"
+              options={[
                 { id: "all", label: "All" },
                 { id: "active", label: "Active" },
                 { id: "done", label: "Done" },
                 { id: "failed", label: "Failed" },
                 { id: "archived", label: archivedCount > 0 ? "Archived (" + archivedCount + ")" : "Archived" },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setMissionFilter(f.id)}
-                  data-mission-status-filter={f.id}
-                  className={"msn-preset-chip mono" + (missionFilter === f.id ? " on" : "")}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
+              ].map((f) => ({ value: f.id, label: f.label, selected: missionFilter === f.id, onSelect: () => setMissionFilter(f.id), data: { "data-mission-status-filter": f.id } }))}
+            />
 
             <button
               type="button"
               onClick={() => setGroupRuns((v) => !v)}
               aria-pressed={groupRuns}
               data-action="toggle-group-runs"
-              className={"msn-preset-chip mono inline-flex items-center gap-1" + (groupRuns ? " on" : "")}
+              className={"page-toggle mono" + (groupRuns ? " on" : "")}
               title="Group repeated runs of the same mission goal"
             >
               <Layers size={11} /> Group runs
@@ -2296,8 +2280,9 @@ export default function MissionsPanel({
                 />
               </div>
             )}
-          </div>
+          </PageToolbar>
 
+        <Panel className="msn-list-card" data-missions-list="1">
           <div className="msn-list-summary mono text-[10px] text-white/45 px-1">
             {groupedRows.length} {groupRuns ? "mission group" + (groupedRows.length === 1 ? "" : "s") : "mission" + (groupedRows.length === 1 ? "" : "s")}
             {groupRuns && filteredMissions.length !== groupedRows.length ? " (" + filteredMissions.length + " total runs)" : ""}
@@ -2415,6 +2400,7 @@ export default function MissionsPanel({
             </div>
           )}
         </Panel>
+        </>
       ) : (
         /* === MISSION DETAIL VIEW === */
         <div className="msn-workspace">

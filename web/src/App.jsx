@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Activity, Bell, BellOff, Bot, ChartColumn, Check, ChevronDown, Command, Cpu, Database, DollarSign, ExternalLink, Folder, GanttChart, HelpCircle, Rocket, Hexagon, Inbox, LayoutGrid, ListChecks, LoaderCircle, Plus, Radio, RefreshCw, Server, Settings, Shield, Workflow, Waypoints, Zap } from "lucide-react";
+import { PageSubnav } from "./ui/index.js";
 import ProjectsView from "./views/ProjectsView.jsx";
 import MemoryView from "./views/MemoryView.jsx";
 import SwarmView from "./views/SwarmView.jsx";
@@ -921,89 +922,6 @@ export default function App() {
                 );
               })}
             </div>
-            {mode === "projects" && (
-              <>
-                <span className="nav-sub-divider" aria-hidden="true" />
-                <div className="subnav-tabs" role="tablist" aria-label="Projects view">
-                  {PROJECTS_SUBVIEWS.map((v) => {
-                    const Icon = v.icon;
-                    return (
-                      <button key={v.id} type="button" role="tab" aria-selected={projectsSub === v.id} data-subnav={v.id} onClick={() => setProjectsSub(v.id)} className="subnav-btn mono">
-                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
-                        {v.label}
-                        {v.id === "all" && storeProjects.length > 0 && <span className="subnav-count">{storeProjects.length}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-            {mode === "playbooks" && (
-              <>
-                <span className="nav-sub-divider" aria-hidden="true" />
-                <div className="subnav-tabs" role="tablist" aria-label="Playbooks view">
-                  {PLAYBOOKS_SUBVIEWS.map((v) => {
-                    const Icon = v.icon;
-                    return (
-                      <button key={v.id} type="button" role="tab" aria-selected={playbooksSub === v.id} data-subnav={v.id} onClick={() => setPlaybooksSub(v.id)} className="subnav-btn mono">
-                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
-                        {v.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-            {mode === "memory" && (
-              <>
-                <span className="nav-sub-divider" aria-hidden="true" />
-                <div className="subnav-tabs" role="tablist" aria-label="Memory view">
-                  {MEMORY_SUBVIEWS.map((v) => {
-                    const Icon = v.icon;
-                    return (
-                      <button key={v.id} type="button" role="tab" aria-selected={memorySub === v.id} data-subnav={v.id} onClick={() => setMemorySub(v.id)} className="subnav-btn mono">
-                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
-                        {v.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-            {mode === "nodes" && (
-              <>
-                <span className="nav-sub-divider" aria-hidden="true" />
-                <div className="subnav-tabs" role="tablist" aria-label="Machines view">
-                  {NODES_SUBVIEWS.map((v) => {
-                    const Icon = v.icon;
-                    const count = v.id === "nodes" ? nodeStats.total : (state?.agents?.length ?? null);
-                    return (
-                      <button key={v.id} type="button" role="tab" aria-selected={nodesSub === v.id} data-subnav={v.id} onClick={() => setNodesSub(v.id)} className="subnav-btn mono">
-                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
-                        {v.label}
-                        {count != null && <span className="subnav-count">{count}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-            {mode === "analytics" && (
-              <>
-                <span className="nav-sub-divider" aria-hidden="true" />
-                <div className="subnav-tabs" role="tablist" aria-label="Analytics view">
-                  {ANALYTICS_SUBVIEWS.map((v) => {
-                    const Icon = v.icon;
-                    return (
-                      <button key={v.id} type="button" role="tab" aria-selected={analyticsSub === v.id} data-subnav={v.id} onClick={() => setAnalyticsSub(v.id)} className="subnav-btn mono">
-                        <Icon size={12} strokeWidth={1.75} className="shrink-0" />
-                        {v.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
           </div>
           {state?.paperclipUrl && (
             <div className="ml-auto hidden sm:flex items-center gap-1.5 shrink-0">
@@ -1063,6 +981,7 @@ export default function App() {
           <div className="h-full flex items-center justify-center mono text-white/40">connecting…</div>
         ) : mode === "projects" ? (
           <ProjectsView
+            subnav={<PageSubnav label="Projects view" items={PROJECTS_SUBVIEWS.map((v) => (v.id === "all" && storeProjects.length > 0 ? { ...v, count: storeProjects.length } : v))} value={projectsSub} onChange={setProjectsSub} />}
             state={view}
             subView={projectsSub}
             onSubView={setProjectsSub}
@@ -1107,13 +1026,13 @@ export default function App() {
               />
             </div>
           </div>
-        ) : mode === "memory" ? <MemoryView sub={memorySub} initialLayer={memoryLayer} initialMemoryFilter={memoryFilter} initialRoleId={memoryRoleId} container={mainRef.current} />
+        ) : mode === "memory" ? <MemoryView subnav={<PageSubnav label="Memory view" items={MEMORY_SUBVIEWS} value={memorySub} onChange={setMemorySub} />} sub={memorySub} initialLayer={memoryLayer} initialMemoryFilter={memoryFilter} initialRoleId={memoryRoleId} container={mainRef.current} />
         : mode === "3d" ? <SwarmView {...props} {...sceneProps} plugins={plugins} />
-          : mode === "playbooks" ? <PlaybooksView onOpenMemory={openTopologyMemory} retainedTopology={retainedTopology} state={state} container={mainRef.current} initialRunId={playbookRunFocus} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
+          : mode === "playbooks" ? <PlaybooksView subnav={<PageSubnav label="Playbooks view" items={PLAYBOOKS_SUBVIEWS} value={playbooksSub} onChange={setPlaybooksSub} />} onOpenMemory={openTopologyMemory} retainedTopology={retainedTopology} state={state} container={mainRef.current} initialRunId={playbookRunFocus} initialTab={initialLink.tab} tab={playbooksSub} onTabChange={setPlaybooksSub} editId={playbookEdit} onEditChange={setPlaybookEdit} onLaunchMission={(topologyId) => { setMissionLaunch({ topologyId, nonce: Date.now() }); setMode("missions"); }} />
           : mode === "triggers" ? <TriggersView editId={triggerEdit} onEditChange={setTriggerEdit} onOpenMission={(mid) => { setMissionFocus(mid); setMissionTab("overview"); setMode("missions"); }} onOpenPipelineRun={(rid) => { setPlaybookRunFocus(rid); setPlaybookEdit(null); setMode("playbooks"); }} />
-          : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel state={state} setSelected={setSelected} container={mainRef.current} />
-          : mode === "nodes" ? <NodesPanel state={state} />
-          : <AnalyticsView state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
+          : mode === "nodes" && nodesSub === "agents" ? <AgentsPanel subnav={<PageSubnav label="Machines view" items={NODES_SUBVIEWS.map((v) => ({ ...v, count: v.id === "nodes" ? nodeStats.total : (state?.agents?.length ?? null) }))} value={nodesSub} onChange={setNodesSub} />} state={state} setSelected={setSelected} container={mainRef.current} />
+          : mode === "nodes" ? <NodesPanel subnav={<PageSubnav label="Machines view" items={NODES_SUBVIEWS.map((v) => ({ ...v, count: v.id === "nodes" ? nodeStats.total : (state?.agents?.length ?? null) }))} value={nodesSub} onChange={setNodesSub} />} state={state} />
+          : <AnalyticsView subnav={<PageSubnav label="Analytics view" items={ANALYTICS_SUBVIEWS} value={analyticsSub} onChange={setAnalyticsSub} />} state={view} subView={analyticsSub} setSelected={setSelected} loadLogs={loadLogs} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} />}
         {selected && state && <Inspector state={state} logs={logs} selected={selected} setSelected={setSelected} onClose={() => setSelected(null)} loadLogs={loadLogs} onOpenAnalytics={() => { setMode("analytics"); setSelected(null); }} />}
         {inboxOpen && state && <AttentionInbox attention={attention} state={state} filter={inboxFilter} onFilterChange={setInboxFilter} onClose={() => setInboxOpen(false)} setSelected={setSelected} loadLogs={loadLogs} container={mainRef.current} />}
         {settingsOpen && <SettingsDrawer onClose={() => setSettingsOpen(false)} container={mainRef.current} plugins={plugins} onTogglePlugin={togglePlugin} focus={settingsFocus} notifyOn={notifyOn} notifyErr={notifyErr} onToggleNotify={toggleNotify} onOpenAgents={() => { setNodesSub("agents"); setMode("nodes"); }} todayCents={todayCents} />}

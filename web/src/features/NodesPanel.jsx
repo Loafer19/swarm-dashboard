@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronUp, Copy, Pause, Play, Plus, RefreshCw, Serv
 import { deleteWorkerNode, listWorkers, refreshWorkerRepos, setWorkerDraining } from "../api.js";
 import { pushToast } from "../toast.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
-import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, Panel } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, CopyButton, Hint, PageHeader, Panel } from "../ui/index.js";
 import {
   WORKERS_POLL_MS,
   isNodeOnline,
@@ -378,7 +378,7 @@ function ConnectCommand({ command }) {
   );
 }
 
-export default function NodesPanel({ state }) {
+export default function NodesPanel({ subnav = null, state }) {
   const [nodes, setNodes] = useState([]);
   const [command, setCommand] = useState("");
   const [error, setError] = useState("");
@@ -528,14 +528,11 @@ export default function NodesPanel({ state }) {
   return (
     <div className="pb-view scroll-thin" data-view="nodes">
       <div className="pb-view-inner">
-        <div className="pb-top">
-          <div className="min-w-0">
-            <h2 className="pb-h2"><Server size={16} strokeWidth={1.75} /> Machines</h2>
-            <p className="nodes-lead">
-              Hub and remote worker machines
-              {loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : ""}
-            </p>
-          </div>
+        <PageHeader
+          icon={Server}
+          title="Machines"
+          subtitle={"Hub and remote worker machines" + (loaded && visible.length > 0 ? " · " + onlineCount + " online · " + offlineCount + " offline" : "")}
+          actions={<>
           <Button
             variant={connectOpen ? "secondary" : "primary"}
             size="md"
@@ -547,7 +544,9 @@ export default function NodesPanel({ state }) {
             Connect machine
             {connectOpen ? <ChevronUp size={14} strokeWidth={1.75} /> : <ChevronDown size={14} strokeWidth={1.75} />}
           </Button>
-        </div>
+          </>}
+        />
+        {subnav}
 
         {connectOpen && <ConnectCommand command={command} />}
 

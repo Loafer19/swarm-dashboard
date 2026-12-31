@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { api } from "../api.js";
 import { onWsMessage } from "../wsBus.js";
-import { Badge, Button, ConfirmDeleteButton, Input, Toggle } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, EmptyState, Input, PageHeader, PageSearch, PageToolbar, Segmented, Toggle } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 import TriggerEditor from "./TriggerEditor.jsx";
 
@@ -193,38 +193,35 @@ export default function TriggersView({
   }
 
   return (
-    <div className="p-3 sm:p-5 max-w-6xl mx-auto space-y-4" data-triggers-view="1">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold flex items-center gap-2">
-            <Zap size={18} className="text-accent" /> Triggers
-          </h1>
-          <p className="text-xs text-white/50 mt-0.5">
-            Schedule missions on cron, accept signed webhooks, or chain runs on internal events.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="glass px-2.5 py-1.5 flex items-center gap-2">
-            <PauseCircle size={13} className={paused ? "text-amber-400" : "text-white/45"} />
-            <span className="mono text-[11px] text-white/75">{paused ? "Paused" : "Active"}</span>
-            <Toggle
-              checked={!paused}
-              disabled={envPaused}
-              onCheckedChange={(active) => togglePauseAll(!active)}
-              ariaLabel="Global triggers active"
-            />
-          </div>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => { setEditorTab("config"); onEditChange?.("new"); }}
-            data-action="new-trigger"
-          >
-            <Plus size={14} /> New trigger
-          </Button>
-        </div>
-      </div>
+    <div className="pb-view scroll-thin page-shell" data-triggers-view="1">
+    <div className="pb-view-inner page-shell-inner">
+      <PageHeader
+        icon={Zap}
+        title="Triggers"
+        subtitle="Schedule missions on cron, accept signed webhooks, or chain runs on internal events."
+        actions={(
+          <>
+            <div className="glass px-2.5 h-control flex items-center gap-2">
+              <PauseCircle size={13} className={paused ? "text-amber-400" : "text-white/45"} />
+              <span className="mono text-[11px] text-white/75">{paused ? "Paused" : "Active"}</span>
+              <Toggle
+                checked={!paused}
+                disabled={envPaused}
+                onCheckedChange={(active) => togglePauseAll(!active)}
+                ariaLabel="Global triggers active"
+              />
+            </div>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => { setEditorTab("config"); onEditChange?.("new"); }}
+              data-action="new-trigger"
+            >
+              <Plus size={14} /> New trigger
+            </Button>
+          </>
+        )}
+      />
 
       {paused && (
         <div className="glass p-3 border border-amber-400/40 bg-amber-400/5 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
@@ -244,40 +241,20 @@ export default function TriggersView({
         </div>
       )}
 
-      {/* Search + kind filters */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search triggers…"
-            style={{ paddingLeft: "2rem" }}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
+      <PageToolbar>
+        <PageSearch value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search triggers…" label="Search triggers" />
+        <Segmented
+          chips
+          row
+          ariaLabel="Filter triggers"
+          options={[
             { id: "all", label: "All (" + triggers.length + ")" },
             { id: "cron", label: "Cron" },
             { id: "webhook", label: "Webhook" },
             { id: "event", label: "Event" },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setKindFilter(f.id)}
-              className={
-                "px-2.5 py-1 rounded-md text-xs mono border transition-colors " +
-                (kindFilter === f.id
-                  ? "border-accent bg-accent/15 text-accent"
-                  : "border-white/10 bg-white/[0.02] text-white/60 hover:text-white")
-              }
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      </div>
+          ].map((f) => ({ value: f.id, label: f.label, selected: kindFilter === f.id, onSelect: () => setKindFilter(f.id) }))}
+        />
+      </PageToolbar>
 
       {err && <div className="glass p-3 text-xs text-red-300 border border-red-500/40">{err}</div>}
 
@@ -285,20 +262,17 @@ export default function TriggersView({
       {loading ? (
         <div className="glass p-6 mono text-xs text-white/50">Loading triggers…</div>
       ) : !filtered.length ? (
-        <div className="glass p-8 text-center space-y-3">
-          <Zap size={24} className="mx-auto text-white/30" />
-          <div className="text-sm font-medium text-white/80">
-            {triggers.length ? "No triggers match your filter" : "No triggers yet"}
-          </div>
-          <p className="text-xs text-white/45 max-w-md mx-auto">
-            A trigger starts a mission or playbook on a schedule, from a webhook, or when another run finishes.
-          </p>
-          {!triggers.length && (
-            <Button variant="primary" size="sm" onClick={() => { setEditorTab("config"); onEditChange?.("new"); }}>
+        <EmptyState
+          icon={Zap}
+          title={triggers.length ? "No triggers match your filter" : "No triggers yet"}
+          action={!triggers.length ? (
+            <Button variant="primary" size="md" onClick={() => { setEditorTab("config"); onEditChange?.("new"); }}>
               <Plus size={14} /> Create first trigger
             </Button>
-          )}
-        </div>
+          ) : null}
+        >
+          A trigger starts a mission or playbook on a schedule, from a webhook, or when another run finishes.
+        </EmptyState>
       ) : (
         <div className="grid grid-cols-1 gap-3">
           {filtered.map((t) => {
@@ -453,6 +427,7 @@ export default function TriggersView({
           </div>
         </section>
       )}
+    </div>
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { ArrowRight, ChartColumn } from "lucide-react";
 import { api, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
 import { MISSIONS_LIST_PATH } from "../api.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
-import { Button, Input } from "../ui/index.js";
+import { Button, Input, PageHeader } from "../ui/index.js";
 import TimelineView from "./TimelineView.jsx";
 import QualityPanel from "./QualityPanel.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
@@ -279,7 +279,7 @@ function ShareTable({ rows, nameOf, total, showSpend = false }) {
   );
 }
 
-export default function AnalyticsView({ state, subView = "overview", setSelected, loadLogs, onOpenAgents }) {
+export default function AnalyticsView({ subnav = null, state, subView = "overview", setSelected, loadLogs, onOpenAgents }) {
   const analytics = state.analytics || { hourly: [], daily: [], byAgent: [], byModel: [], avgCostCents: 0, todayCostCents: 0, spend24hCents: 0, tokens24h: 0, dailyBudgetUsd: state.dailyBudgetUsd };
   const [mode, setMode] = useState("hourly");
   const [metricChoice, setMetricChoice] = useState(null);
@@ -390,7 +390,7 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
   ];
 
   if (subView === "timeline") {
-    return <TimelineView state={state} setSelected={setSelected} loadLogs={loadLogs} />;
+    return <TimelineView subnav={subnav} state={state} setSelected={setSelected} loadLogs={loadLogs} />;
   }
 
   // Overview and Usage & Spend are merged into one Overview.
@@ -398,7 +398,10 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
   const showUsage = false;
 
   return (
-    <div className="h-full min-w-0 overflow-y-auto scroll-thin p-3 lg:p-5 space-y-4" data-analytics-subview={subView}>
+    <div className="pb-view scroll-thin page-shell" data-analytics-subview={subView}>
+    <div className="pb-view-inner page-shell-inner">
+      <PageHeader icon={ChartColumn} title="Analytics" subtitle="Token usage, runs, and agent quality" />
+      {subnav}
       {(showOverview || showUsage) && <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" data-analytics-kpis="1">
         <div className="glass px-3 py-3 sm:col-span-2" data-kpi-tokens="1">
           <div className="flex items-baseline justify-between gap-2">
@@ -536,6 +539,7 @@ export default function AnalyticsView({ state, subView = "overview", setSelected
           <ShareTable showSpend={spendShown} rows={modelRows24.map((r) => ({ ...r, key: r.model }))} total={modelTotal} nameOf={(r) => (!r.model || r.model === "(unknown)") ? ("CLI default" + (breakdown.defaultCli ? " · " + breakdown.defaultCli : "")) : r.model} />
         </section>
       </div>}
+    </div>
     </div>
   );
 }
