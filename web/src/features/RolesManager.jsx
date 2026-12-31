@@ -234,7 +234,13 @@ export default function RolesManager({ subnav = null, container = null, initialR
   const hbChecks = useMemo(() => hbItems.filter((it) => it.type === "check"), [hbItems]);
 
   if (loadError) {
-    return <LoadError title="roles" message={loadError} onRetry={loadAll} />;
+    return (
+      <div className="roles-wrap space-y-4" data-roles-manager="1">
+        <PageHeader icon={Shield} title="Roles" subtitle="What each agent role does, and the checks it follows" />
+        {subnav}
+        <LoadError title="roles" message={loadError} onRetry={loadAll} />
+      </div>
+    );
   }
 
   return (
