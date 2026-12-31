@@ -5421,3 +5421,14 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 }
 .detail-back-inline:hover { color: var(--text); }
 .pbe-head .detail-header { flex: 1 1 auto; width: 100%; min-width: 0; }
+.detail-state-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.detail-header .page-header-actions {
+  flex-shrink: 1;
+  max-width: 100%;
+  min-width: 0;
+}

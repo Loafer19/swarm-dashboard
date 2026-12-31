@@ -421,7 +421,12 @@ export default function TriggerEditor({
       <DetailHeader
         icon={Zap}
         title={isNew ? "New trigger" : (form.name || "Edit trigger")}
-        status={<Badge variant={form.enabled ? "idle" : "paused"}>{form.enabled ? "Enabled" : "Disabled"}</Badge>}
+        status={isNew ? null : (
+          <span className="detail-state-toggle">
+            <Toggle checked={form.enabled} onCheckedChange={(v) => patch((p) => ({ ...p, enabled: v }))} ariaLabel="Trigger enabled" />
+            <span className="mono text-[11px] text-white/65">{form.enabled ? "Enabled" : "Disabled"}</span>
+          </span>
+        )}
         meta={(isNew ? "Not saved yet" : dirty ? "Unsaved changes" : "Saved")}
         back={<DetailBack onClick={handleBack} data-action="back"><ArrowLeft size={14} strokeWidth={1.75} /> Triggers</DetailBack>}
         actions={<>
@@ -447,17 +452,13 @@ export default function TriggerEditor({
               </button>
             </div>
           )}
-          <div className="flex items-center gap-2 px-2 py-1 rounded-md border border-white/10">
-            <span className="mono text-[11px] text-white/65">{form.enabled ? "Enabled" : "Disabled"}</span>
-            <Toggle checked={form.enabled} onCheckedChange={(v) => patch((p) => ({ ...p, enabled: v }))} ariaLabel="Trigger enabled" />
-          </div>
           {!isNew && (
             <Button type="button" variant="secondary" size="sm" onClick={handleFire} disabled={firing} data-action="fire-now">
               <Play size={13} /> {firing ? "Firing…" : "Fire now"}
             </Button>
           )}
-          <Button type="submit" variant="primary" size="sm" disabled={saving} data-action="save-trigger">
-            <Save size={13} /> {saving ? "Saving…" : "Save"}
+          <Button type="submit" variant="primary" size="md" disabled={saving} data-action="save-trigger">
+            <Save size={14} strokeWidth={1.75} /> {saving ? "Saving…" : (isNew ? "Create trigger" : "Save changes")}
           </Button>
         </>}
       />

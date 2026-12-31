@@ -127,3 +127,10 @@ Used by mission detail, project record, trigger editor, and playbook editor.
 Drawers (agent configure, role editor, memory entry, inspector) keep `DrawerShell`: title, optional badge, one-line subtitle, close on the right. They do not use a back button.
 
 Machines have no separate detail page.
+
+State in the header:
+
+- Never show both a status chip and a toggle for the same state.
+- A new record uses a create-mode header: title "New …", no status chip, no state toggle (a new trigger is enabled when saved). Primary action is Create or Save. Back is the way out.
+- An existing trigger shows its name, and one state control: the Enabled toggle next to the title. No separate Enabled chip.
+- Do not leave a header row that holds only one small control.
