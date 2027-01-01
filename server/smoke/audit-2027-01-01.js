@@ -308,6 +308,12 @@ try {
   assert.equal(listedBody.limit, 10);
   assert.equal(listedBody.offset, 0);
   assert.equal(listedBody.activeCount, 1);
+  // Without ?limit the list stays complete, as the dashboard callers expect.
+  const unpaged = await fetch("http://127.0.0.1:" + port + "/api/missions");
+  const unpagedBody = await unpaged.json();
+  assert.equal(unpaged.status, 200);
+  assert.equal(unpagedBody.missions.length, 120);
+  assert.equal(unpagedBody.total, 120);
   assert.equal(typeof listedBody.archivedCount, "number");
   assert.equal(typeof listedBody.adapterMode, "string");
   assert.equal(typeof listedBody.supervisorApiConfigured, "boolean");
