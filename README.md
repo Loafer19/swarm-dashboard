@@ -1,6 +1,6 @@
 # Swarm Dashboard
 
-**A standalone, real-time control room for [Paperclip](https://github.com/paperclipai/paperclip) and local CLI agent swarms.**
+**A self-hosted, real-time control plane for AI agent swarms running on local coding CLIs, remote worker nodes, or [Paperclip](https://github.com/paperclipai/paperclip).**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-ff5500.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A522-3ddc97.svg)](Dockerfile)
@@ -9,7 +9,7 @@
 
 Live sandbox: **[https://swarm.popelyshyn.art](https://swarm.popelyshyn.art)**
 
-Swarm Dashboard sits next to a Paperclip company (read-only Postgres + HTTP control API) **or** drives local coding CLIs (`grok`, `claude`, `codex`) directly inside isolated git worktrees. It streams live state over WebSocket, orchestrates DAG playbooks and Supervisor Missions, and bridges control actions to Telegram. With no database or local adapter configured it starts as an interactive **sandbox**.
+Swarm Dashboard drives coding CLIs (`grok`, `claude`, `codex`) directly inside isolated git worktrees on the hub and on [remote worker nodes](docs/remote-worker-nodes.md), **or** sits next to a Paperclip company (read-only Postgres + HTTP control API). It streams live state over WebSocket, orchestrates DAG playbooks and Supervisor Missions with Architect, Backend, Frontend, and Reviewer agents, starts missions and automated PR reviews from triggers, and bridges control actions to Telegram. With no database or local adapter configured it starts as an interactive **sandbox**.
 
 ## Screenshots
 
@@ -23,13 +23,13 @@ Screenshots use fictional demo data.
 | --- | --- |
 | ![Missions list with status and topology](docs/screenshots/missions.png) | ![Mission overview with a live topology map and handoffs](docs/screenshots/mission-overview.png) |
 
-| Playbooks & topologies | Nodes |
+| Playbooks › Topologies | Machines |
 | --- | --- |
-| ![Topology cards explaining when to use each preset or custom topology](docs/screenshots/topologies.png) | ![Hub and remote worker nodes with CPU, RAM, and repositories](docs/screenshots/nodes.png) |
+| ![Topology cards explaining when to use each preset or custom topology](docs/screenshots/topologies.png) | ![Hub and remote worker machines with CPU, RAM, and repositories](docs/screenshots/nodes.png) |
 
-| Machines › Agents | Analytics |
+| Agents | Analytics |
 | --- | --- |
-| ![Agent settings drawer in Machines › Agents](docs/screenshots/agents-drawer.png) | ![Cost and token analytics](docs/screenshots/analytics.png) |
+| ![Agent settings drawer in Agents](docs/screenshots/agents-drawer.png) | ![Cost and token analytics](docs/screenshots/analytics.png) |
 
 ### Themes
 
@@ -63,8 +63,12 @@ Five themes are available: **OLED Pro**, **Cyberpunk**, **Anime**, **Paper Studi
   - **Hierarchy Sub-Missions**: delegate domain branches via `spawn_sub_mission` with automatic rollup of summaries and Blackboard decisions back to the parent mission.
   - **Model-Tier Routing**: assign `reasoning` / `balanced` / `fast` tiers (plus optional model overrides) per agent node and propagate them to spawned workers.
 
+- **Triggers & automated PR review** — start missions or playbooks from cron schedules, signed webhooks, or internal events, with concurrency limits and run history. A GitHub pull request trigger can launch a review mission and optionally post and update a single comment on the PR with its progress and verdict. The API does not return webhook signing secrets; use the trigger editor to rotate a secret.
+
 ### Control Room & Observability
-- **Machines › Agents** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.
+- **Main menu** — Missions, Projects, Playbooks (Pipelines and Topologies), Triggers, Agents (Agents and Roles), Memory, Machines, and Analytics, plus the **Swarm** view. See the [UI standard](docs/UI.md).
+- **Machines** — the hub and remote Linux worker nodes, with CPU, memory, installed CLIs, repositories, and active runs. See [Remote Worker Nodes](docs/remote-worker-nodes.md).
+- **Agents** — one card per agent: status, current issue, tokens, cost, and one-click Wake, Pause, Stop, Retry, Console, Inspect. Stuck runs wear a STUCK badge.
 - **Live console** — open an agent and stream that run: tool calls, step markers, warnings. Pause, follow, filter, and copy.
 - **Stop / Retry** — `POST /api/tasks/:id/stop` and `/retry` accept a run id, an issue id, or an identifier such as `ATL-12`. Stop cancels the heartbeat run. Retry wakes the agent. The same actions work from the inbox, the Work grid, and Telegram.
 - **Budgets** — daily and monthly caps per agent, stored on the server. Bars warn at 80% and turn hot at 100%. Warnings land in the Attention inbox.
@@ -72,7 +76,7 @@ Five themes are available: **OLED Pro**, **Cyberpunk**, **Anime**, **Paper Studi
 - **Live Work grid, Timeline & Analytics** — pipeline by status, multiplexed log, 1h / 6h / 24h Gantt swimlanes, burn rate, model mix, and per-agent cap editor.
 - **Telegram Control Panel** — rich HTML cards for status, agents, approvals, live playbook/mission updates, escalations, evening digest, `/run`, `/missions`, `/mute`, and reply-to-steer/nudge directly from Telegram.
 - **Command palette & Attention inbox** — `⌘K` / `Ctrl+K` navigation plus a unified inbox for approvals, failed/stuck runs, mission escalations, and budget warnings.
-- **Optional password** — `DASHBOARD_PASSWORD` locks the UI, API, and WebSocket. The Telegram webhook stays open and checks its own secret header.
+- **Password** — `DASHBOARD_PASSWORD` is required and locks the UI, API, and WebSocket. For local development only, `DASHBOARD_ALLOW_EMPTY_PASSWORD=1` allows startup without a password on `127.0.0.1`. The Telegram webhook stays open and checks its own secret header.
 
 ## Quickstart
 
@@ -81,19 +85,21 @@ Five themes are available: **OLED Pro**, **Cyberpunk**, **Anime**, **Paper Studi
 ```bash
 git clone https://github.com/Loafer19/swarm-dashboard.git
 cd swarm-dashboard
-docker compose up
+DASHBOARD_ALLOW_EMPTY_PASSWORD=1 docker compose up
 ```
 
-Open http://localhost:3000. With no Paperclip env vars the sandbox starts by itself. Copy `.env.example` to `.env` when you want a live company. Budgets, missions, topologies, memory scopes, and Telegram settings persist in the `swarm-data` volume.
+This starts a loopback-only sandbox. Open http://localhost:3000. Alternatively, copy `.env.example` to `.env`, set `DASHBOARD_PASSWORD`, and run `docker compose up`. With neither Paperclip nor the local adapter enabled, the sandbox starts by itself. Budgets, missions, topologies, memory scopes, and Telegram settings persist in the `swarm-data` volume.
 
 ### npx
 
+The passwordless examples below are for local development and listen only on `127.0.0.1`. Otherwise, export `DASHBOARD_PASSWORD` and omit `DASHBOARD_ALLOW_EMPTY_PASSWORD=1`.
+
 ```bash
-npx github:Loafer19/swarm-dashboard
+DASHBOARD_ALLOW_EMPTY_PASSWORD=1 npx github:Loafer19/swarm-dashboard
 ```
 
 ```bash
-npx github:Loafer19/swarm-dashboard --demo --port 3000
+DASHBOARD_ALLOW_EMPTY_PASSWORD=1 npx github:Loafer19/swarm-dashboard --demo --port 3000
 npx github:Loafer19/swarm-dashboard --database-url postgres://user:pass@localhost:5432/paperclip --paperclip-url http://127.0.0.1:3100
 ```
 
@@ -104,10 +110,12 @@ git clone https://github.com/Loafer19/swarm-dashboard.git
 cd swarm-dashboard
 npm install
 npm run build
-node server/index.js          # sandbox
+DASHBOARD_ALLOW_EMPTY_PASSWORD=1 node server/index.js          # loopback-only sandbox
 # or
-node bin/swarm-dashboard.js --demo --port 3000
+DASHBOARD_ALLOW_EMPTY_PASSWORD=1 node bin/swarm-dashboard.js --demo --port 3000
 ```
+
+To drive real coding agents, start the server with `SWARM_ADAPTER=local` and add agents under **Agents › Agents**.
 
 Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 
@@ -115,13 +123,16 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `DATABASE_URL` | Paperclip Postgres, read-only. Empty → sandbox | — |
+| `SWARM_ADAPTER` | Adapter: `auto`, `local`, `paperclip`, or `demo`. With `auto`, Paperclip is used when its database is configured, otherwise Local CLI when enabled, otherwise the sandbox. An adapter selected in the dashboard overrides this | `auto` |
+| `SWARM_LOCAL_ENABLED` | Set to `1` to enable the Local CLI adapter in `auto` mode | off |
+| `DATABASE_URL` | Paperclip Postgres, read-only. Empty → Local CLI or sandbox | — |
 | `PAPERCLIP_COMPANY_ID` | Company to show | first company |
 | `PAPERCLIP_API_URL` | Paperclip HTTP API, e.g. `http://paperclip:3100` | — |
 | `PAPERCLIP_API_KEY` | Board API key for control actions | — |
 | `PAPERCLIP_API_KEY_FILE` | File containing that key | — |
 | `PAPERCLIP_PUBLIC_URL` | Link target for “Paperclip ↗” | — |
-| `DASHBOARD_PASSWORD` | Locks UI, `/api`, and `/ws` | — |
+| `DASHBOARD_PASSWORD` | Required. Locks UI, `/api`, and `/ws`. Without it the server refuses to start unless the local-only option below is set | — |
+| `DASHBOARD_ALLOW_EMPTY_PASSWORD` | Set to `1` for local development without a password; listens on `127.0.0.1` only | off |
 | `DAILY_BUDGET_USD` | Company daily budget in Analytics | — |
 | `STUCK_AFTER_MIN` | Silence before an active run is stuck | `15` |
 | `SWARM_DATA_DIR` | Persisted budgets, missions, topologies, memory scopes, Telegram config | `./data`, else `/tmp/swarm-dashboard` |
@@ -132,6 +143,9 @@ Frontend development: `npm --prefix web run dev` (Vite proxies the API).
 | `SWARM_HEALTHCHECK_ALLOW_PRIVATE` | Set to `1` to let environment health-checks call private, link-local, and metadata addresses. Default is to refuse them | off |
 | `TELEGRAM_POLLING` | Set to `1` to long-poll instead of a webhook | off |
 | `SWARM_FORCE_DEMO` | `1` ignores `DATABASE_URL` (the `--demo` flag) | — |
+| `SWARM_WORKER_TOKEN` | Shared token that remote workers use to connect to the hub. If unset, remote connections are rejected | — |
+| `SWARM_REPOS_DIR` | Root directory for discovering git repositories on the hub or a remote worker | `~/repos` |
+| `SWARM_LOCAL_MAX_SLOTS` | Parallel runs on the hub before auto routing uses remote workers | CPU count |
 | `POLL_MS` | State poll interval | `1500` |
 | `PORT` | HTTP port | `3000` |
 
@@ -180,13 +194,13 @@ Agent-facing API. Mission runs get a scoped run token in their prompt (`Authoriz
 | `GET /api/artifacts/:id` | metadata + `text` for text artifacts (md/csv/txt/json) |
 | `GET /api/artifacts/:id/download` | download (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`; images may use `?inline=1`) |
 
-Limits: `SWARM_ARTIFACT_MAX_BYTES` (default 25 MB) per file, `SWARM_ARTIFACT_MISSION_MAX_BYTES` (default 200 MB) per mission. File names are sanitized; files are stored in `SWARM_DATA_DIR/artifacts/<missionId>/` with metadata (name, mime, size, sha256, createdBy, createdAt) in `artifacts/index.json`.
+Limits: `SWARM_ARTIFACT_MAX_BYTES` (default 25 MB) per file, `SWARM_ARTIFACT_MISSION_MAX_BYTES` (default 200 MB) per mission. File names are sanitized; files are stored in `SWARM_DATA_DIR/artifacts/<missionId>/<artifactId>__<name>`. Metadata (name, mime, size, sha256, and creation details) is kept in the `artifacts` table of `SWARM_DATA_DIR/swarm.sqlite`.
 
 **Follow-up mission**: on a finished mission use **Follow-up** (header, Result block, or the Telegram mission card link). New Mission opens with the same projects, repo and base branch, the Full-Stack PR Squad topology, an empty goal, and checkboxes for the parent's report, its files and items parsed from the report. `POST /api/missions` accepts `parentMissionId`, `followUp: true`, `inputArtifactIds` and `inputItems`. Parent artifacts are passed **by reference**: the supervisor and workers get a short list (id, type, title, size, summary), the selected items, and an excerpt of the report of at most 1k chars, plus curl instructions to fetch full content with the run token. The mission page shows "Follow-up of …" and the parent lists its follow-ups.
 
 ## Data
 
-Per-agent caps, missions, playbooks, topologies, memory scopes, and Telegram settings live in `SWARM_DATA_DIR` (`budgets.json`, `missions.json`, `topologies.json`, `memory-scopes.json`, `telegram.json`). That directory is gitignored. Docker Compose mounts a named volume at `/data`. The image entrypoint creates the directory and starts the server as the unprivileged `node` user. If the configured directory is not writable, the process falls back to `/tmp/swarm-dashboard`.
+Per-agent caps, projects, missions, triggers, playbooks, topologies, memory scopes, and Telegram settings live in the SQLite database `SWARM_DATA_DIR/swarm.sqlite`. On first startup, legacy JSON stores are imported once and the original files are left untouched as a backup; later edits to those files are ignored. See [SQLite persistence](server/store/SQLITE.md). The default data directory, `./data`, is gitignored. Docker Compose mounts a named volume at `/data`. The image entrypoint creates the directory and starts the server as the unprivileged `node` user. If the configured directory is not writable, the process falls back to `/tmp/swarm-dashboard`.
 
 Nothing here writes to Paperclip's database. Control actions go through Paperclip's HTTP API.
 
@@ -195,6 +209,8 @@ Nothing here writes to Paperclip's database. Control actions go through Papercli
 - **Backend** (`server/`, Node 22, Express, `ws`, `pg`): `index.js` polls the active adapter (Paperclip, Local CLI, or Demo) and broadcasts state, logs, playbook, and mission updates on `/ws`. Stores under `server/store/` power `missions.js`, `integration-gate.js`, `topologies.js`, `memory-scopes.js`, `playbooks.js`, `analytics.js`, `budgets.js`, and `stuck.js`.
 - **Frontend** (`web/`, React 19, Vite, Tailwind 4, vanilla Three.js): views in `web/src/views`, feature panels (`MissionsPanel`, `TopologyStudio`, `LiveConsole`, `AttentionInbox`) in `web/src/features`, and UI primitives in `web/src/ui`.
 - **CLI** (`bin/swarm-dashboard.js`): `--port`, `--demo`, `--paperclip-url`, `--database-url`. A `prepare` script builds `web/dist` when it is missing, and skips itself when `SWARM_SKIP_PREPARE=1` or when the web package is not in the tree (the Docker deps stage).
+- **Remote workers** (`worker/`): additional Linux nodes that connect outbound to the hub over WebSocket and appear under **Machines**.
+- **Project map** (`project-map/`): a map of the code, routes, stores, and rules for people and agents. `node scripts/map.mjs check` verifies it and its coverage in CI; see [`AGENTS.md`](AGENTS.md) and the [map format](project-map/FORMAT.md).
 - The production image builds the frontend and serves it on port `3000`. `GET /api/health` is the healthcheck.
 
 ## License
