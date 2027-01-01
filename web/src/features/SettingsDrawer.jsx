@@ -243,6 +243,21 @@ function BudgetsSection({ sectionRef, onOpenAgents, onClose, todayCents = null }
   );
 }
 
+function VersionLine() {
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    // Health returns 503 with the version when not ready, so read the body either way.
+    fetch("/api/health", { credentials: "same-origin" })
+      .then((r) => r.json())
+      .then((d) => { if (!cancelled && typeof d?.version === "string") setVersion(d.version); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  if (!version) return null;
+  return <p className="text-xs text-[color:var(--text-muted)]" data-settings-version="1">Swarm v{version}</p>;
+}
+
 export default function SettingsDrawer({
   onClose,
   container,
@@ -495,6 +510,7 @@ export default function SettingsDrawer({
           <Button variant="secondary" size="md" disabled={busy} onClick={test}>Send test</Button>
           <Button variant="ghost" size="md" disabled={busy || !status?.tokenSet} onClick={clearToken}>Clear token</Button>
         </div>
+        <VersionLine />
       </div>
     </DrawerShell>
   );

@@ -47,7 +47,7 @@ npx github:Loafer19/swarm-dashboard --database-url postgres://user:pass@localhos
 | `POLL_MS` | State poll interval | `1500` |
 | `PORT` | HTTP port | `3000` |
 
-`GET /api/health` is a public readiness check. It returns `200` with `{"ok":true,...}` when the SQLite database responds and the data directory is writable, or `503` with `ok: false` otherwise.
+`GET /api/health` is a public readiness check. It returns `200` with `{"ok":true,...}` when the SQLite database responds and the data directory is writable, or `503` with `ok: false` otherwise. Both responses include the `version` from `package.json`, which is also shown at the bottom of Settings.
 
 ## Telegram
 
@@ -95,6 +95,13 @@ Agent-facing API. Mission runs get a scoped run token in their prompt (`Authoriz
 Limits: `SWARM_ARTIFACT_MAX_BYTES` (default 25 MB) per file, `SWARM_ARTIFACT_MISSION_MAX_BYTES` (default 200 MB) per mission. File names are sanitized; files are stored in `SWARM_DATA_DIR/artifacts/<missionId>/<artifactId>__<name>`. Metadata (name, mime, size, sha256, and creation details) is kept in the `artifacts` table of `SWARM_DATA_DIR/swarm.sqlite`.
 
 **Follow-up mission**: on a finished mission use **Follow-up** (header, Result block, or the Telegram mission card link). New Mission opens with the same projects, repo and base branch, the Full-Stack PR Squad topology, an empty goal, and checkboxes for the parent's report, its files and items parsed from the report. `POST /api/missions` accepts `parentMissionId`, `followUp: true`, `inputArtifactIds` and `inputItems`. Parent artifacts are passed **by reference**: the supervisor and workers get a short list (id, type, title, size, summary), the selected items, and an excerpt of the report of at most 1k chars, plus curl instructions to fetch full content with the run token. The mission page shows "Follow-up of …" and the parent lists its follow-ups.
+
+## Releases
+
+1. Create a branch `release/x.y.z` from `main`.
+2. Set `version` to `x.y.z` in the root `package.json`, `server/package.json`, `web/package.json` and the corresponding entries in `package-lock.json`.
+3. In `CHANGELOG.md`, move the `## [Unreleased]` entries into a new `## [x.y.z] - YYYY-MM-DD` section and update the comparison links at the bottom.
+4. Open a PR and merge it into `main`. The [Release workflow](../.github/workflows/release.yml) creates the tag `vX.Y.Z` and publishes a GitHub Release with the notes from that changelog section. If needed, run the workflow manually from `main` under Actions → Release.
 
 ## Data
 
