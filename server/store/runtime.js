@@ -12,6 +12,7 @@ export function createRuntime(memory, demoStore) {
   let missions = null;
   let enforcer = null;
   let checkSuggestions = null;
+  let triggers = null;
 
   // Company daily budget comes from /data (saved in Analytics) and falls back to DAILY_BUDGET_USD.
   function applyCompanyBudget(s) {
@@ -55,6 +56,19 @@ export function createRuntime(memory, demoStore) {
     const attention = s.attention || { approvals: [], failedRuns: [], blockedIssues: [], errorAgents: [], count: 0 };
     const before = (attention.checkSuggestions || []).length;
     attention.checkSuggestions = items;
+    attention.count = (attention.count || 0) - before + items.length;
+    s.attention = attention;
+    return s;
+  }
+
+  // Trigger runs waiting for a human approval show in the attention inbox.
+  function applyTriggerApprovals(s) {
+    if (!s || !triggers) return s;
+    let items = [];
+    try { items = triggers.listPendingApprovals(); } catch { items = []; }
+    const attention = s.attention || { approvals: [], failedRuns: [], blockedIssues: [], errorAgents: [], count: 0 };
+    const before = (attention.triggerApprovals || []).length;
+    attention.triggerApprovals = items;
     attention.count = (attention.count || 0) - before + items.length;
     s.attention = attention;
     return s;
@@ -157,7 +171,7 @@ export function createRuntime(memory, demoStore) {
   let recoveredAfterError = false;
   async function refresh(broadcast = true) {
     try {
-      const s = applyAdapter(applyCheckSuggestions(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState())))));
+      const s = applyAdapter(applyTriggerApprovals(applyCheckSuggestions(applyMissionEscalations(applyPlaybookGates(applyCompanyBudget(await loadState()))))));
       memory.lastError = null;
       const recovered = recoveredAfterError;
       const changed = recordSnapshot(memory, s);
@@ -183,6 +197,7 @@ export function createRuntime(memory, demoStore) {
     setPlaybooks(p) { playbooks = p; },
     setMissions(m) { missions = m; },
     setCheckSuggestions(c) { checkSuggestions = c; },
+    setTriggers(t) { triggers = t; },
     setEnforcer(e) { enforcer = e; },
   };
 }

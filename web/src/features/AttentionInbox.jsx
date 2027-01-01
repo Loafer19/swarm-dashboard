@@ -48,6 +48,7 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
     { key: "stuck", label: "Stuck", items: attention?.stuckRuns || [] },
     { key: "missions", label: "Mission escalations", items: attention?.missionEscalations || [] },
     { key: "gates", label: "Playbook gates", items: attention?.playbookGates || [] },
+    { key: "triggerApprovals", label: "Trigger approvals", items: attention?.triggerApprovals || [] },
     { key: "approvals", label: "Approvals", items: attention?.approvals || [] },
     { key: "checkSuggestions", label: "Check suggestions", items: attention?.checkSuggestions || [] },
     { key: "failed", label: "Failed runs", items: attention?.failedRuns || [] },
@@ -56,7 +57,7 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
     { key: "budget", label: "Budgets", items: attention?.budgetAlerts || [] },
   ];
   const visibleGroups = groups.filter((g) => {
-    if (activeFilter === "attention") return ["approvals", "gates", "missions", "checkSuggestions"].includes(g.key);
+    if (activeFilter === "attention") return ["approvals", "gates", "missions", "checkSuggestions", "triggerApprovals"].includes(g.key);
     if (activeFilter === "failed") return ["stuck", "failed", "errors"].includes(g.key);
     return true;
   });
@@ -119,6 +120,26 @@ export default function AttentionInbox({ attention, state, filter = "all", onFil
                 <div className="flex gap-1.5 mt-2">
                   <Btn tone="accent" disabled={!!busy} onClick={() => run("approve", "/api/playbook-runs/" + encodeURIComponent(runId) + "/approve", body)}>{busy === "approve" ? "…" : "Approve"}</Btn>
                   <Btn tone="danger" disabled={!!busy} onClick={() => run("reject", "/api/playbook-runs/" + encodeURIComponent(runId) + "/reject", body)}>{busy === "reject" ? "…" : "Reject"}</Btn>
+                </div>
+              </div>
+              );
+            })}
+            {g.key === "triggerApprovals" && g.items.map((tr) => {
+              const base = "/api/triggers/" + encodeURIComponent(tr.triggerId) + "/runs/" + encodeURIComponent(tr.id);
+              return (
+              <div key={tr.id} className="inbox-card" data-inbox-trigger-approval={tr.id}>
+                <div className="flex items-center gap-1.5 text-xs min-w-0">
+                  <span className="mono inbox-kicker status-waiting shrink-0">Trigger</span>
+                  <span className="text-white/90 font-medium truncate" title={tr.triggerName}>{tr.triggerName}</span>
+                </div>
+                {tr.title && <div className="text-[11px] text-white/80 mt-0.5 truncate" title={tr.title}>{tr.title}</div>}
+                <div className="text-[11px] text-white/55 line-clamp-2" title={tr.summary || ""}>{tr.summary}</div>
+                <div className="mono text-[10px] text-white/40 mt-0.5">
+                  {tr.kind} · waiting since {ago(tr.since)}{tr.expiresAt ? " · expires " + new Date(tr.expiresAt).toLocaleString("uk-UA", { timeZone: "Europe/Kiev", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}
+                </div>
+                <div className="flex gap-1.5 mt-2">
+                  <Btn tone="accent" disabled={!!busy} onClick={() => run("approve-" + tr.id, base + "/approve", {})}>{busy === "approve-" + tr.id ? "…" : "Approve"}</Btn>
+                  <Btn tone="danger" disabled={!!busy} onClick={() => run("reject-" + tr.id, base + "/reject", {})}>{busy === "reject-" + tr.id ? "…" : "Reject"}</Btn>
                 </div>
               </div>
               );

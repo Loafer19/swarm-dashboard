@@ -421,6 +421,41 @@ export function buildTriggerFireCard(trigger, run, { openBtn = null, kyivTimeFn 
   });
 }
 
+// Card asking a human to approve or reject a trigger run that is waiting for approval.
+export function buildTriggerApprovalCard(trigger, run, { openBtn = null, kyivTimeFn = kyivTime, decision = null } = {}) {
+  const st = String(decision || run?.status || "waiting_approval");
+  const kind = trigger?.kind || run?.kind || "event";
+  const lines = [
+    statusDot(st) + " Status: <b>" + esc(st.replace(/_/g, " ")) + "</b> · " + triggerKindIcon(kind) + " " + esc(kind),
+  ];
+  const target = run?.target || {};
+  if (target.title) lines.push(ICONS.missions + " " + esc(target.type === "playbook" ? "Playbook" : "Mission") + ": <b>" + esc(short(target.title, 80)) + "</b>");
+  if (run?.missionId) lines.push(ICONS.missions + " Mission: <code>" + esc(run.missionId) + "</code>");
+  if (run?.pipelineRunId) lines.push(ICONS.playbooks + " Playbook run: <code>" + esc(run.pipelineRunId) + "</code>");
+  if (st === "waiting_approval" && run?.expiresAt) lines.push(ICONS.waiting + " Expires: " + esc(kyivTimeFn(new Date(run.expiresAt))));
+  const rows = [];
+  if (st === "waiting_approval" && run?.id && run?.triggerId) {
+    rows.push([
+      btn(ICONS.approve + " Approve", "trg:approve:" + run.triggerId + ":" + run.id, "success"),
+      btn(ICONS.reject + " Reject", "trg:reject:" + run.triggerId + ":" + run.id, "danger"),
+    ]);
+  }
+  const nav = [];
+  if (run?.missionId) nav.push(btn(ICONS.missions + " View Mission", "cp:msn:" + run.missionId, "primary"));
+  if (openBtn) nav.push(openBtn({ view: "triggers" }, ICONS.open + " Open Triggers"));
+  if (nav.length) rows.push(nav);
+  rows.push(footerRow({ back: { label: "Triggers", data: "cp:triggers" } }));
+  return renderRichCard({
+    icon: ICONS.approvals,
+    title: "Trigger approval · " + short(trigger?.name || run?.triggerName || "Trigger", 30),
+    id: run?.id ? String(run.id).slice(-6) : "",
+    lines,
+    expandableQuote: target.summary || "",
+    footer: "Updated " + kyivTimeFn(),
+    buttons: rows,
+  });
+}
+
 // Standardized Help card.
 export function buildHelpCard({ openBtn = null } = {}) {
   const lines = [

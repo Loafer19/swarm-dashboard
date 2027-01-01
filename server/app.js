@@ -79,6 +79,8 @@ missions.setTriggers?.(triggers);
 playbooks.setTriggers?.(triggers);
 runtime.setMissions(missions);
 runtime.setCheckSuggestions(checkSuggestions);
+runtime.setTriggers(triggers);
+triggers.setApprovalHooks({ onChange: () => { runtime.refresh(true).catch(() => {}); } });
 runtime.setEnforcer(createBudgetEnforcer({ memory, demoStore, refresh: (b) => runtime.refresh(b) }));
 const control = createControl({ memory, demoStore, refresh: (broadcast) => runtime.refresh(broadcast) });
 
@@ -285,6 +287,34 @@ if (memory.telegram.registerApprovalSource && memory.telegram.sourceButton) {
     },
   });
 }
+
+// Trigger runs waiting for approval appear in the Telegram Approvals screen and get a card with Approve / Reject.
+if (memory.telegram.registerApprovalSource && memory.telegram.sourceButton) {
+  const sb = memory.telegram.sourceButton;
+  memory.telegram.registerApprovalSource({
+    id: "trgapproval",
+    label: "Trigger approvals",
+    list: () => triggers.listPendingApprovals().map((r) => ({
+      id: r.triggerId + ":" + r.id,
+      title: r.triggerName + (r.title ? " · " + r.title : ""),
+      detail: r.summary,
+    })),
+    actions: (it) => [sb("trgapproval", "a", "✅ Approve", it.id), sb("trgapproval", "r", "❌ Reject", it.id)],
+    onAction: (action, id) => {
+      const cut = String(id).indexOf(":");
+      const triggerId = String(id).slice(0, cut);
+      const runId = String(id).slice(cut + 1);
+      if (action === "a") { triggers.approveRun(triggerId, runId, { actor: "telegram" }); return "Approved"; }
+      if (action === "r") { triggers.rejectRun(triggerId, runId, { actor: "telegram" }); return "Rejected"; }
+      return null;
+    },
+  });
+}
+triggers.setApprovalHooks({
+  notifier: {
+    pending: (trigger, run) => { memory.telegram.onTriggerApproval?.(trigger, run)?.catch?.(() => {}); },
+  },
+});
 
 // Retro proposals from Memory v1 appear in the Telegram Approvals screen.
 if (memory.telegram.registerApprovalSource && memory.telegram.sourceButton) {

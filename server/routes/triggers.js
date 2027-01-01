@@ -62,6 +62,7 @@ export function mountTriggersApi(app, triggers) {
     return validateCron(expr, tz);
   }));
 
+  app.get("/api/triggers/pending-approvals", wrap(() => ({ runs: triggers.listPendingApprovals() })));
   app.post("/api/triggers", wrap((req) => ({ ok: true, trigger: triggers.create(req.body || {}) }), 201));
   app.get("/api/triggers/:id", wrap((req) => ({
     trigger: triggers.get(req.params.id),
@@ -71,6 +72,8 @@ export function mountTriggersApi(app, triggers) {
   app.delete("/api/triggers/:id", wrap((req) => ({ ok: true, ...triggers.remove(req.params.id) })));
   app.post("/api/triggers/:id/rotate-secret", wrap((req) => ({ ok: true, trigger: triggers.rotateSecret(req.params.id) })));
   app.post("/api/triggers/:id/fire", wrap((req) => ({ ok: true, ...triggers.fireManual(req.params.id, req.body || {}) })));
+  app.post("/api/triggers/:id/runs/:runId/approve", wrap((req) => ({ ok: true, ...triggers.approveRun(req.params.id, req.params.runId, { actor: "dashboard" }) })));
+  app.post("/api/triggers/:id/runs/:runId/reject", wrap((req) => ({ ok: true, ...triggers.rejectRun(req.params.id, req.params.runId, { actor: "dashboard" }) })));
   app.get("/api/triggers/:id/runs", wrap((req) => ({
     runs: triggers.listRuns(req.params.id, req.query?.limit),
   })));

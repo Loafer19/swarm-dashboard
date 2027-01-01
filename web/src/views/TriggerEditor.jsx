@@ -4,7 +4,7 @@ import {
   Link2, Play, Plus, RefreshCw, Save, Trash2, Webhook, Workflow, Zap,
 } from "lucide-react";
 import { api } from "../api.js";
-import { Badge, Button, CopyButton, Input, DetailHeader, DetailBack, PageSubnav, Select, Textarea, Toggle } from "../ui/index.js";
+import { Badge, Button, CopyButton, Field, Input, DetailHeader, DetailBack, PageSubnav, Select, Textarea, Toggle } from "../ui/index.js";
 import { pushToast } from "../toast.js";
 
 const KIND_OPTIONS = [
@@ -73,6 +73,7 @@ function blankTrigger() {
     kind: "cron",
     concurrency: "skip",
     cooldownSec: 0,
+    approval: { required: false, expiresHours: 24 },
     cron: { expr: "0 9 * * 1-5", tz: "Europe/Kiev", catchUp: "skip" },
     webhook: {
       secret: "",
@@ -115,6 +116,7 @@ function hydrate(t) {
   return {
     ...b,
     ...t,
+    approval: { ...b.approval, ...(t.approval || {}) },
     cron: { ...b.cron, ...(t.cron || {}) },
     webhook: {
       ...b.webhook,
@@ -146,6 +148,7 @@ function hydrate(t) {
 function statusBadgeVariant(status) {
   if (status === "fired") return "running";
   if (status === "queued") return "idle";
+  if (status === "waiting_approval" || status === "approving") return "paused";
   if (status === "skipped") return "paused";
   return "error";
 }
@@ -246,6 +249,16 @@ export default function TriggerEditor({
     return () => clearTimeout(cronTimer.current);
   }, [form.kind, form.cron?.expr, form.cron?.tz]);
 
+  const decideRun = async (r, decision) => {
+    try {
+      await api("/api/triggers/" + encodeURIComponent(triggerId) + "/runs/" + encodeURIComponent(r.id) + "/" + decision, { method: "POST", body: JSON.stringify({}) });
+      pushToast({ ok: true, text: decision === "approve" ? "Approved: launching" : "Rejected" });
+    } catch (e) {
+      pushToast({ ok: false, text: e.message || "Action failed" });
+    }
+    loadExisting();
+  };
+
   const patch = (fn) => {
     setDirty(true);
     setErr("");
@@ -268,6 +281,10 @@ export default function TriggerEditor({
         kind: form.kind,
         concurrency: form.concurrency,
         cooldownSec: Number(form.cooldownSec) || 0,
+        approval: {
+          required: form.approval?.required === true,
+          expiresHours: Number(form.approval?.expiresHours) || 24,
+        },
         cron: form.kind === "cron" ? form.cron : undefined,
         webhook: form.kind === "webhook" ? {
           githubComments: form.webhook.githubComments === true,
@@ -491,6 +508,12 @@ export default function TriggerEditor({
                     {r.sourceEvent && r.sourceEvent !== r.kind && <span className="mono text-[10px] text-white/45 truncate max-w-[260px]">{r.sourceEvent}</span>}
                   </div>
                   <div className="flex items-center gap-2">
+                    {r.status === "waiting_approval" && (
+                      <>
+                        <Button type="button" variant="secondary" size="sm" data-run-approve={r.id} onClick={() => decideRun(r, "approve")}>Approve</Button>
+                        <Button type="button" variant="ghost" size="sm" data-run-reject={r.id} onClick={() => decideRun(r, "reject")}>Reject</Button>
+                      </>
+                    )}
                     {r.missionId && (
                       <Button
                         type="button"
@@ -883,6 +906,31 @@ export default function TriggerEditor({
                   />
                 </div>
               </div>
+              <div className="flex items-center justify-between gap-3 pt-1" data-approval-option="1">
+                <span className="min-w-0">
+                  <span className="block text-xs text-white/70">Require approval before launch</span>
+                  <span className="block text-xs text-white/70 mt-1">Cron, webhook and event fires wait in the Inbox and Telegram until you approve them. «Fire now» launches directly.</span>
+                </span>
+                <span className="trigger-approval-toggle shrink-0">
+                <Toggle
+                  id="trigger-approval-required"
+                  checked={form.approval?.required === true}
+                  onCheckedChange={(v) => patch((p) => ({ ...p, approval: { ...(p.approval || {}), required: v } }))}
+                  ariaLabel="Require approval before launch"
+                />
+                </span>
+              </div>
+              {form.approval?.required === true && (
+                <Field label="Approval expires after (hours)" hint="Pending runs that nobody approves expire without launching. Default 24.">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={form.approval?.expiresHours ?? 24}
+                    onChange={(e) => patch((p) => ({ ...p, approval: { ...(p.approval || {}), expiresHours: e.target.value } }))}
+                  />
+                </Field>
+              )}
             </section>
           </div>
 

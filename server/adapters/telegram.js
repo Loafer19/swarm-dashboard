@@ -4,7 +4,7 @@ import { readJson, writeJson } from "../store/data-dir.js";
 import { createProjectsPanel } from "./telegram-panel.js";
 import { getCiGate, ciGateTelegramLine } from "../store/ci-gate.js";
 import { isReportOnlyAudit, auditExcerpt } from "../store/review-report.js";
-import { ICONS, BOT_COMMANDS as UI_BOT_COMMANDS, buildReplyKeyboard, buildRemoveKeyboard, matchReplyKeyboardText, buildChatMenuButton, buildTriggerFireCard, buildHelpCard, footerRow, pagerRow as uiPagerRow, btn as uiBtn, urlBtn as uiUrlBtn, statusDot } from "./telegram-ui.js";
+import { ICONS, BOT_COMMANDS as UI_BOT_COMMANDS, buildReplyKeyboard, buildRemoveKeyboard, matchReplyKeyboardText, buildChatMenuButton, buildTriggerFireCard, buildTriggerApprovalCard, buildHelpCard, footerRow, pagerRow as uiPagerRow, btn as uiBtn, urlBtn as uiUrlBtn, statusDot } from "./telegram-ui.js";
 import { webhookAuthError } from "../runtime/telegram-webhook.js";
 
 const CONFIG_FILE = "telegram.json";
@@ -2286,6 +2286,18 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
         note = result.summary || verb;
         detail = "<b>" + esc(verb === "stop" ? "Stopped" : verb === "retry" ? "Retried" : "Woke") + "</b> · " + esc(note.replace(/^(stopped|retried|woke) /, ""));
         dropButtons = true;
+      } else if (op === "trg") {
+        const decision = parts[1];
+        const triggerId = parts[2];
+        const runId = parts.slice(3).join(":");
+        if (!triggers || typeof triggers.approveRun !== "function") throw new Error("triggers unavailable");
+        if (decision !== "approve" && decision !== "reject") throw new Error("unknown trigger action");
+        const out = decision === "approve"
+          ? triggers.approveRun(triggerId, runId, { actor: "telegram" })
+          : triggers.rejectRun(triggerId, runId, { actor: "telegram" });
+        note = decision === "approve" ? (out.launched === false && out.run?.status !== "fired" ? "Already decided" : "Approved") : "Rejected";
+        const card = buildTriggerApprovalCard(out.trigger || { name: out.run?.triggerName }, out.run, { openBtn, kyivTimeFn: kyivTime });
+        panel = { text: card.html, rows: card.rows };
       } else if (op === "appr" || op === "ok") {
         const decision = op === "ok" ? "approve" : parts[1];
         const id = op === "ok" ? parts.slice(1).join(":") : parts.slice(2).join(":");
@@ -2493,6 +2505,20 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     }
   }
 
+  async function onTriggerApproval(trigger, run) {
+    const cfg = effective();
+    if (!cfg.enabled || !cfg.token || !cfg.chatId) return false;
+    if (isMuted(cfg)) return false;
+    const card = buildTriggerApprovalCard(trigger, run, { openBtn, kyivTimeFn: kyivTime });
+    try {
+      await send(cfg.chatId, card.html, buttons(card.rows));
+      return true;
+    } catch (e) {
+      stats.lastError = safeTelegramError(e);
+      return false;
+    }
+  }
+
   async function onTriggerFire(trigger, run) {
     const cfg = effective();
     if (!cfg.enabled || !cfg.token || !cfg.chatId) return false;
@@ -2511,6 +2537,7 @@ export function createTelegram({ onManagedChange = null, getState, exec, playboo
     start,
     onState,
     onTriggerFire,
+    onTriggerApproval,
     status: publicStatus,
     updateConfig,
     sendTest,

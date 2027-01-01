@@ -82,4 +82,9 @@ jobs:
             echo "Release $tag already exists."
             exit 0
           fi
-          gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
+          # The release title is "vX.Y.Z — <summary>", where summary is the first non-empty
+          # line under the version heading in CHANGELOG.md (just vX.Y.Z when there is none).
+          summary=$(awk 'found && NF { if ($0 !~ /^### /) print; exit } /^## \[/ { found = index($0, "## [" v "]") == 1 }' v="$version" CHANGELOG.md)
+          title="$tag"
+          if [ -n "$summary" ]; then title="$tag — $summary"; fi
+          gh release create "$tag" --verify-tag --title "$title" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
