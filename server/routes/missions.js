@@ -2,6 +2,7 @@
 import { getActiveAdapter } from "../adapters/registry.js";
 import { supervisorApiConfigured } from "../config.js";
 import { commandExecAllowed } from "../security/control-plane.js";
+import { MISSION_PAGE_DEFAULT } from "../store/missions.js";
 import { authed } from "./auth.js";
 
 function assertBuildCmd(req, body) {
@@ -38,12 +39,28 @@ export function mountMissions(app, engine, { ciGate = null } = {}) {
     // Default is the lightweight summary projection. ?full=1 keeps the old full payload.
     const fullParam = String(req.query?.full || "").toLowerCase();
     const full = fullParam === "1" || fullParam === "true";
-    const missions = full || typeof engine.listSummary !== "function"
-      ? engine.list({ includeArchived, archivedOnly, q })
-      : engine.listSummary({ includeArchived, archivedOnly, q });
-    const activeCount = archivedOnly ? 0 : missions.filter((m) => m.status === "running" || m.status === "waiting_human").length;
+    const rawLimit = req.query?.limit;
+    const limit = rawLimit == null || String(rawLimit).trim() === "" ? MISSION_PAGE_DEFAULT : rawLimit;
+    const offset = req.query?.offset;
+    const pageOpts = { includeArchived, archivedOnly, q, limit, offset, withMeta: true };
+    const page = full || typeof engine.listSummary !== "function"
+      ? engine.list(pageOpts)
+      : engine.listSummary(pageOpts);
+    const missions = Array.isArray(page) ? page : page.missions;
+    const activeCount = page && typeof page.activeCount === "number"
+      ? page.activeCount
+      : (archivedOnly ? 0 : missions.filter((m) => m.status === "running" || m.status === "waiting_human").length);
     const archivedCount = typeof engine.archivedCount === "function" ? engine.archivedCount() : 0;
-    return { missions, activeCount, archivedCount, adapterMode: getActiveAdapter().id, supervisorApiConfigured: supervisorApiConfigured() };
+    return {
+      missions,
+      activeCount,
+      archivedCount,
+      adapterMode: getActiveAdapter().id,
+      supervisorApiConfigured: supervisorApiConfigured(),
+      limit: page?.limit ?? missions.length,
+      offset: page?.offset ?? 0,
+      total: page?.total ?? missions.length,
+    };
   }));
   app.post("/api/missions", wrap((req) => {
     assertBuildCmd(req, req.body || {});

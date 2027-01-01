@@ -1005,6 +1005,9 @@ function viewPr(url, cwd) {
   });
 }
 
+export const MISSION_PAGE_DEFAULT = 100;
+export const MISSION_PAGE_MAX = 500;
+
 export function createMissions({ memory, refresh, topologies = null, memoryScopes = null, memoryRetro = null, projects = null, checkSuggestions = null, roles = null }) {
   const baseTypeOf = (w) => workerBaseType(w, roles);
   const isCodeWorker = (w) => baseTypeOf(w) === "code";
@@ -1126,10 +1129,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return view;
   }
 
-  function missionRepos(m) {
+  function missionRepos(m, projMap) {
     const repos = [];
     try {
-      for (const p of projectsRef?.list?.() || []) {
+      const projects = projMap ? [...projMap.values()] : (projectsRef?.list?.() || []);
+      for (const p of projects) {
         if ((m.projectIds || []).includes(p.id)) {
           for (const r of p.repos || []) if (r?.slug) repos.push(String(r.slug).toLowerCase());
         }
@@ -1172,9 +1176,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return null;
   }
 
-  function filterDisplayedPrs(m, view) {
+  function filterDisplayedPrs(m, view, projMap) {
     const audit = isReportOnlyAudit(m);
-    const repos = audit ? [] : missionRepos(m);
+    const repos = audit ? [] : missionRepos(m, projMap);
     if (!audit && !repos.length) return view;
     const declared = declaredPrUrls(m);
     const ok = (u) => !u || (!audit && (repos.includes(prRepo(u)) || declared.includes(String(u).toLowerCase())));
@@ -1183,22 +1187,31 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return view;
   }
 
-  function present(m, previews) {
+  function projectMap() {
+    if (!projectsRef || typeof projectsRef.list !== "function") return null;
+    return new Map(projectsRef.list().map((p) => [p.id, p]));
+  }
+
+  function attachProjects(view, m, projMap) {
+    if (!projectsRef) {
+      view.projects = [];
+      return;
+    }
+    const inferred = projectsRef.inferProjectIdsForMission(m);
+    if (inferred.length) view.projectIds = inferred;
+    const map = projMap || projectMap() || new Map();
+    view.projects = (view.projectIds || []).map((pid) => {
+      const p = map.get(pid);
+      return p ? { id: p.id, name: p.name, color: p.color } : { id: pid, name: pid, color: "#ff5500" };
+    });
+  }
+
+  function present(m, previews, projMap) {
     const view = decorateMission(m);
     const topo = lookupTopology(m.topologyId);
     view.supervisorNodeId = supervisorNodeFor(m, topologies);
     view.topologyName = topo?.name || null;
-    if (projectsRef) {
-      const inferred = projectsRef.inferProjectIdsForMission(m);
-      if (inferred.length) view.projectIds = inferred;
-      const projMap = new Map(projectsRef.list().map((p) => [p.id, p]));
-      view.projects = (view.projectIds || []).map((pid) => {
-        const p = projMap.get(pid);
-        return p ? { id: p.id, name: p.name, color: p.color } : { id: pid, name: pid, color: "#ff5500" };
-      });
-    } else {
-      view.projects = [];
-    }
+    attachProjects(view, m, projMap);
     if (!topo) {
       view.memoryBadges = [];
     } else {
@@ -1219,7 +1232,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       view.memoryBadges = [...badges.values()];
     }
     const ids = (m.workers || []).map((w) => w.runId);
-    return filterDisplayedPrs(m, overlayPreviews(view, previews || liveRunPreviews(ids)));
+    return filterDisplayedPrs(m, overlayPreviews(view, previews || liveRunPreviews(ids)), projMap);
   }
 
   function supervisorActor(m) {
@@ -3991,16 +4004,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
 
   function list(opts = {}) {
-    const archivedOnly = Boolean(opts?.archivedOnly);
-    const q = String(opts?.q || "").trim().toLowerCase();
-    const hot = archivedOnly ? [] : load();
-    const arch = loadArchive();
+    const { hot, matched, archivedOnly } = matchedMissions(opts);
+    const { page, total, limit, offset } = pageOf(matched, opts);
+    const hotIds = new Set(hot);
     const ids = [];
-    for (const m of hot) for (const w of m.workers || []) if (w.runId) ids.push(w.runId);
+    for (const m of page) {
+      if (!hotIds.has(m)) continue;
+      for (const w of m.workers || []) if (w.runId) ids.push(w.runId);
+    }
     const previews = liveRunPreviews(ids);
-    const hotOut = hot.filter((m) => matchesQuery(m, q)).map((m) => present(m, previews));
-    const archOut = arch.filter((m) => matchesQuery(m, q)).map((m) => present(m));
-    return archivedOnly ? archOut : [...hotOut, ...archOut];
+    const projMap = projectMap();
+    const missions = page.map((m) => present(m, hotIds.has(m) ? previews : undefined, projMap));
+    if (opts.withMeta) return { missions, total, limit, offset, activeCount: activeCountOf(matched, archivedOnly) };
+    return missions;
   }
 
   // Lightweight list projection: what list rows, project rows, the command
@@ -4027,33 +4043,45 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return out;
   }
 
-  function presentSummary(m) {
+  function presentSummary(m, projMap) {
     const view = decorateMission(m);
     const topo = lookupTopology(m.topologyId);
     view.supervisorNodeId = supervisorNodeFor(m, topologies);
     view.topologyName = topo?.name || null;
-    if (projectsRef) {
-      const inferred = projectsRef.inferProjectIdsForMission(m);
-      if (inferred.length) view.projectIds = inferred;
-      const projMap = new Map(projectsRef.list().map((p) => [p.id, p]));
-      view.projects = (view.projectIds || []).map((pid) => {
-        const p = projMap.get(pid);
-        return p ? { id: p.id, name: p.name, color: p.color } : { id: pid, name: pid, color: "#ff5500" };
-      });
-    } else {
-      view.projects = [];
+    attachProjects(view, m, projMap);
+    return summarize(filterDisplayedPrs(m, view, projMap));
+  }
+
+  function matchedMissions(opts) {
+    const archivedOnly = Boolean(opts?.archivedOnly);
+    const q = String(opts?.q || "").trim().toLowerCase();
+    const hot = (archivedOnly ? [] : load()).filter((m) => matchesQuery(m, q));
+    const arch = loadArchive().filter((m) => matchesQuery(m, q));
+    return { hot, matched: archivedOnly ? arch : [...hot, ...arch], archivedOnly };
+  }
+
+  function pageOf(matched, opts) {
+    const offset = Math.max(0, Math.floor(Number(opts?.offset) || 0));
+    if (opts?.limit == null || opts.limit === "") {
+      const page = matched.slice(offset);
+      return { page, total: matched.length, limit: page.length, offset };
     }
-    return summarize(filterDisplayedPrs(m, view));
+    const limit = Math.min(MISSION_PAGE_MAX, Math.max(1, Math.floor(Number(opts.limit)) || MISSION_PAGE_DEFAULT));
+    return { page: matched.slice(offset, offset + limit), total: matched.length, limit, offset };
+  }
+
+  function activeCountOf(matched, archivedOnly) {
+    if (archivedOnly) return 0;
+    return matched.filter((m) => m.status === "running" || m.status === "waiting_human").length;
   }
 
   function listSummary(opts = {}) {
-    const archivedOnly = Boolean(opts?.archivedOnly);
-    const q = String(opts?.q || "").trim().toLowerCase();
-    const hot = archivedOnly ? [] : load();
-    const arch = loadArchive();
-    const hotOut = hot.filter((m) => matchesQuery(m, q)).map((m) => presentSummary(m));
-    const archOut = arch.filter((m) => matchesQuery(m, q)).map((m) => presentSummary(m));
-    return archivedOnly ? archOut : [...hotOut, ...archOut];
+    const { matched, archivedOnly } = matchedMissions(opts);
+    const { page, total, limit, offset } = pageOf(matched, opts);
+    const projMap = projectMap();
+    const missions = page.map((m) => presentSummary(m, projMap));
+    if (opts.withMeta) return { missions, total, limit, offset, activeCount: activeCountOf(matched, archivedOnly) };
+    return missions;
   }
 
   // Summary of an already presented (full) mission, e.g. for WS broadcasts.

@@ -393,14 +393,25 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     return out;
   }
 
+  // The HMAC secret stays in storage. Callers see it only from create and rotate.
+  function stripSecret(t) {
+    const out = decorate(t);
+    if (out.webhook && typeof out.webhook === "object") {
+      const webhook = { ...out.webhook };
+      delete webhook.secret;
+      out.webhook = webhook;
+    }
+    return out;
+  }
+
   function list() {
-    return readAllRaw().map(decorate);
+    return readAllRaw().map(stripSecret);
   }
 
   function get(id) {
     const t = readOneRaw(id);
     if (!t) throw bad("trigger not found", 404);
-    return decorate(t);
+    return stripSecret(t);
   }
 
   function create(input = {}) {
@@ -420,9 +431,9 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       updatedAt: now,
     };
     writeTrigger(t);
-    const dec = decorate(t);
-    try { memory.sendAll?.({ type: "trigger", trigger: dec }); } catch {}
-    return dec;
+    const full = decorate(t);
+    try { memory.sendAll?.({ type: "trigger", trigger: stripSecret(t) }); } catch {}
+    return full;
   }
 
   function update(id, input = {}) {
@@ -438,9 +449,8 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       updatedAt: nowIso(),
     };
     writeTrigger(updated);
-    const dec = decorate(updated);
-    try { memory.sendAll?.({ type: "trigger", trigger: dec }); } catch {}
-    return dec;
+    try { memory.sendAll?.({ type: "trigger", trigger: stripSecret(updated) }); } catch {}
+    return stripSecret(updated);
   }
 
   function remove(id) {
@@ -464,9 +474,9 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     existing.webhook = { ...(existing.webhook || {}), secret: genSecret() };
     existing.updatedAt = nowIso();
     writeTrigger(existing);
-    const dec = decorate(existing);
-    try { memory.sendAll?.({ type: "trigger", trigger: dec }); } catch {}
-    return dec;
+    const full = decorate(existing);
+    try { memory.sendAll?.({ type: "trigger", trigger: stripSecret(existing) }); } catch {}
+    return full;
   }
 
   function listRuns(triggerId, limit = 50) {
@@ -524,7 +534,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     trigger.updatedAt = nowIso();
     writeTrigger(trigger);
     appendRun(run);
-    try { memory.sendAll?.({ type: "trigger", trigger: decorate(trigger) }); } catch {}
+    try { memory.sendAll?.({ type: "trigger", trigger: stripSecret(trigger) }); } catch {}
     return run;
   }
 
