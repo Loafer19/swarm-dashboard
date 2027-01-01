@@ -3,7 +3,7 @@ import { Activity, ArrowRight, Bot, FileText } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago, timeKyiv } from "../App.jsx";
 import { deleteIssue } from "../api.js";
 import { pushToast } from "../toast.js";
-import { ConfirmDeleteButton, CopyButton, DrawerShell, Hint, Input } from "../ui/index.js";
+import { ConfirmDeleteButton, CopyButton, DrawerShell, Hint, Input, PageSubnav } from "../ui/index.js";
 import { StatusPill, Btn, useAction, StuckBadge, FailedBadge } from "../views/CardsView.jsx";
 import LiveConsole from "./LiveConsole.jsx";
 import LiveRunPanel, { runIsActive, diffAbsentReason } from "./LiveRunPanel.jsx";
@@ -20,7 +20,7 @@ function WorktreeCard({ run, live }) {
   const deletions = Number(diff?.deletions || 0);
   return (
     <div className="wt-card glass px-3 py-2">
-      <div className="mono text-[10px] uppercase tracking-widest text-white/40">Worktree &amp; diff</div>
+      <div className="drawer-section-title">Worktree &amp; diff</div>
       <div className="wt-meta">
         {branch && <span className="copy-host inline-flex items-center gap-1"><Hint content={branch} side="top"><span className="adapter-badge">{branch}</span></Hint><CopyButton value={branch} label="Copy branch name" /></span>}
         <span className="mono text-[11px] text-white/70">{files.length} {files.length === 1 ? "file" : "files"}</span>
@@ -147,15 +147,17 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
       subtitle={kindSubtitle}
       label={selected.kind + " inspector"}
       tabs={(agent || focusRun) ? (
-        <div className="seg" role="tablist" aria-label="Inspector view">
-          <button type="button" role="tab" aria-selected={tab === "overview"} data-on={tab === "overview" ? "1" : "0"} onClick={() => setTab("overview")}>Overview</button>
-          <button type="button" role="tab" aria-selected={tab === "console"} data-on={tab === "console" ? "1" : "0"} onClick={() => setTab("console")}>Live console</button>
-        </div>
+        <PageSubnav
+          label="Inspector view"
+          items={[{ id: "overview", label: "Overview" }, { id: "console", label: "Live console" }]}
+          value={tab}
+          onChange={setTab}
+        />
       ) : null}
       bodyClassName={tab === "console" && (agent || focusRun) ? "flex flex-col overflow-hidden" : "space-y-4"}
       footer={steerIssueId && !panelSteer ? (
         <div className="flex gap-2 w-full">
-          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder={previewActive ? "Steer this run…" : "Steer: comment + wake agent…"} className="flex-1 text-xs mono" />
+          <Input value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendSteer()} placeholder={previewActive ? "Steer this run…" : "Comment and wake the agent…"} aria-label="Steer this run" className="flex-1 text-xs mono" />
           <Btn tone="accent" disabled={busy || !steer.trim()} onClick={sendSteer}>Steer</Btn>
         </div>
       ) : null}
@@ -181,24 +183,21 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
                 {!focusRun.stuck && focusRun.status === "failed" && <FailedBadge />}
                 <span className="mono text-[11px] text-white/45">{fmtDur(focusRun.startedAt || focusRun.createdAt, focusRun.finishedAt)} · {fmtNum((focusRun.inputTokens || 0) + (focusRun.outputTokens || 0))} tok · {fmtCost(focusRun.costCents)}</span>
               </div>
-              {focusRun.error && <div className="text-red-300 text-xs mt-2">{focusRun.error}</div>}
+              {focusRun.error && <div className="status-failed text-xs mt-2">{focusRun.error}</div>}
             </div>
             <div className="flex flex-wrap gap-1.5">
               <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(focusRun.id) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>
               {["running", "queued", "starting"].includes(focusRun.status) && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(focusRun.id) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
               {focusRun.agentId && <Btn disabled={busy} onClick={() => setSelected({ kind: "agent", id: focusRun.agentId })}>Agent</Btn>}
               {focusRun.issueId && <Btn disabled={busy} onClick={() => setSelected({ kind: "issue", id: focusRun.issueId })}>Issue</Btn>}
-              {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
+              {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "status-done" : "status-failed")}>{msg.text}</span>}
             </div>
           </>
         )}
         {agent && (
           <>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-lg font-semibold">{agent.name}</div>
-                <div className="mono text-[11px] text-white/45">{agent.title || agent.role}{agent.model ? " · " + agent.model : ""}</div>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="mono text-[11px] text-muted-token truncate min-w-0">{agent.title || agent.role}{agent.model ? " · " + agent.model : ""}</div>
               <div className="flex flex-col items-end gap-1">
                 <StatusPill status={agent.status} />
                 {agent.stuck && <StuckBadge minutes={agent.stuckMinutes} />}
@@ -206,9 +205,9 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2 mono text-[11px]">
-              <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Tokens</div>{fmtNum(agent.tokens.input + agent.tokens.output)}</div>
-              <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Cost</div>{fmtCost(agent.costCents)}</div>
-              <div className="bg-black/30 rounded-md p-2"><div className="text-white/35 text-[9px] uppercase">Runtime</div>{agent.activeRunId ? fmtDur(agent.activeRunStartedAt) : "idle"}</div>
+              <div className="inspector-stat"><div className="inspector-stat-label">Tokens</div>{fmtNum(agent.tokens.input + agent.tokens.output)}</div>
+              <div className="inspector-stat"><div className="inspector-stat-label">Cost</div>{fmtCost(agent.costCents)}</div>
+              <div className="inspector-stat"><div className="inspector-stat-label">Runtime</div>{agent.activeRunId ? fmtDur(agent.activeRunStartedAt) : "idle"}</div>
             </div>
             <details className="tech-details glass px-3 py-2 mono text-[10.5px] text-white/55">
               <summary className="text-white/60 uppercase tracking-widest text-[10px]">Technical details</summary>
@@ -238,26 +237,26 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               {agent.activeRunId && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(agent.activeRunId) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
               {(agent.stuck || agent.lastRunStatus === "failed") && (agent.stuckRunId || agent.lastRunId) && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(agent.stuckRunId || agent.lastRunId) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
               <Btn onClick={() => setTab("console")}>Live console</Btn>
-              {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "text-green-300" : "text-red-300")}>{msg.text}</span>}
+              {msg && <span className={"mono text-[10px] self-center " + (msg.ok ? "status-done" : "status-failed")}>{msg.text}</span>}
             </div>
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <div className="mono text-[10px] uppercase tracking-widest text-white/40">Budget</div>
+            <section className="inspector-section" aria-label="Budget">
+              <div className="inspector-section-head">
+                <div className="drawer-section-title">Budget</div>
                 {onOpenAnalytics && <button type="button" onClick={onOpenAnalytics} className="mono text-[10px] text-accent/90 hover:text-accent inline-flex items-center gap-1">Edit in Analytics <ArrowRight size={12} strokeWidth={1.75} /></button>}
               </div>
               {agent.budget ? <BudgetBars budget={agent.budget} /> : <div className="text-xs text-white/30">no budget data</div>}
-              {agent.budget?.enforcedAt && <div className="mono text-[10px] text-red-300/90 mt-1">Auto-stopped at limit · {timeKyiv(agent.budget.enforcedAt)}</div>}
-            </div>
-            <div>
-              <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Assigned issues</div>
+              {agent.budget?.enforcedAt && <div className="mono text-[10px] status-failed mt-1">Auto-stopped at limit · {timeKyiv(agent.budget.enforcedAt)}</div>}
+            </section>
+            <section className="inspector-section" aria-label="Assigned issues">
+              <div className="drawer-section-title">Assigned issues</div>
               {agentIssues.map((i) => (
                 <button key={i.id} type="button" title={i.identifier + " " + i.title} onClick={() => setSelected({ kind: "issue", id: i.id })} className="w-full text-left flex items-center gap-2 py-1 text-xs hover:text-accent min-w-0">
                   <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: statusColor(i.status) }} />
                   <span className="mono text-white/50 shrink-0">{i.identifier}</span><span className="truncate min-w-0">{i.title}</span>
                 </button>
               ))}
-              {agentIssues.length === 0 && <div className="text-xs text-white/30">none</div>}
-            </div>
+              {agentIssues.length === 0 && <div className="ui-state" role="status">No assigned issues</div>}
+            </section>
           </>
         )}
         {selected.kind === "issue" && issue && (
@@ -298,8 +297,8 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
           />
         )}
 
-        <div>
-          <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Runs</div>
+        <section className="inspector-section" aria-label="Runs">
+          <div className="drawer-section-title">Runs</div>
           {agentRuns.slice(0, 8).map((r) => (
             <div key={r.id} className="mono text-[10.5px] flex justify-between gap-2 py-0.5 text-white/55 min-w-0">
               <span className="shrink-0" style={{ color: statusColor(r.status) }}>{r.status}{r.stuck ? " · STUCK" : ""}</span>
@@ -307,24 +306,24 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               <span className="shrink-0">{fmtDur(r.startedAt || r.createdAt, r.finishedAt)}</span>
             </div>
           ))}
-          {agentRuns.length === 0 && <div className="text-xs text-white/30">no runs yet</div>}
-        </div>
+          {agentRuns.length === 0 && <div className="ui-state" role="status">No runs yet</div>}
+        </section>
 
         {(agent || focusRun) && (
-          <button type="button" onClick={() => setTab("console")} className="w-full glass px-3 py-2 flex items-center justify-between gap-2 mono text-[11px] text-white/70 hover:text-white">
+          <button type="button" onClick={() => setTab("console")} className="inspector-console-link w-full glass px-3 py-2 flex items-center justify-between gap-2 mono text-[11px] text-white/70 hover:text-white">
             <span className="truncate">Logs live in the Live console{agentLogs.length ? " · " + agentLogs.length + " lines" : ""}</span>
             <span className="text-accent inline-flex items-center gap-1 shrink-0 whitespace-nowrap">Open Live Console <ArrowRight size={12} strokeWidth={1.75} /></span>
           </button>
         )}
 
         {issueId && (
-          <div>
-            <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Comments</div>
+          <section className="inspector-section" aria-label="Comments">
+            <div className="drawer-section-title">Comments</div>
             <div className="space-y-1.5 max-h-48 overflow-y-auto scroll-thin">
               {comments.map((c) => <div key={c.id} className="text-xs bg-black/25 rounded-md px-2.5 py-1.5"><span className="mono text-[10px] text-accent/80">{c.author}</span> <span className="mono text-[10px] text-white/30">{timeKyiv(c.createdAt)}</span><div className="whitespace-pre-wrap text-white/75">{c.body}</div></div>)}
-              {comments.length === 0 && <div className="text-xs text-white/30">no comments</div>}
+              {comments.length === 0 && <div className="ui-state" role="status">No comments</div>}
             </div>
-          </div>
+          </section>
         )}
         </>
         )}

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Bot, Check, Circle, Clock, Copy, ExternalLink, Folder, GitPullRequest, Inbox, Play, Send, Server, ShieldCheck, Workflow, X, Zap } from "lucide-react";
 import { api } from "../api.js";
-import { Button } from "../ui/index.js";
+import { Button, DetailBack } from "../ui/index.js";
+import { OverlayHeader } from "../ui/DrawerShell.jsx";
 import "./onboarding.css";
 
 const STEPS = ["What is Swarm", "How to start", "Telegram", "Checklist"];
@@ -46,7 +47,7 @@ function FlowDiagram() {
       <div className="ob-arrow" aria-hidden="true" />
       <div className="ob-node"><GitPullRequest size={15} /><span>PR</span></div>
       <div className="ob-arrow" aria-hidden="true" />
-      <div className="ob-node ob-node-approve"><ShieldCheck size={15} /><span>Your approval</span><small><Inbox size={11} /> Inbox · <Send size={11} /> Telegram</small></div>
+      <div className="ob-node ob-node-approve"><ShieldCheck size={15} /><span>Your approval</span><small className="ob-node-channels"><span><Inbox size={11} /> Inbox</span><span><Send size={11} /> Telegram</span></small></div>
     </div>
   );
 }
@@ -253,18 +254,20 @@ export default function OnboardingModal({ onClose, onPick, onChecklistGo, onPast
   return (
     <div className="ob-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) finish(false); }}>
       <div className="ob-modal" role="dialog" aria-modal="true" aria-labelledby="ob-title" tabIndex={-1} ref={ref} onKeyDown={onKey} data-onboarding="1">
-        <header className="ob-head">
-          <div className="ob-steps" role="tablist" aria-label="Onboarding steps">
-            {STEPS.map((s, i) => (
-              <button key={s} type="button" role="tab" aria-selected={i === step} className={"ob-step" + (i === step ? " is-active" : i < step ? " is-past" : "")} onClick={() => setStep(i)} data-ob-step={i + 1}>
-                <span className="ob-step-num">{i < step ? <Check size={11} /> : i + 1}</span><span className="ob-step-label">{s}</span>
-              </button>
-            ))}
-          </div>
-          <button type="button" className="ob-close" onClick={() => finish(false)} aria-label="Close onboarding"><X size={16} /></button>
-        </header>
+        <OverlayHeader
+          title="Getting started"
+          titleId="ob-title"
+          subtitle={"Step " + (step + 1) + " of " + STEPS.length + " · " + STEPS[step]}
+          close={<button type="button" className="drawer-close-btn" onClick={() => finish(false)} aria-label="Close onboarding"><X size={14} strokeWidth={1.75} /></button>}
+        />
+        <div className="ob-steps" role="tablist" aria-label="Onboarding steps">
+          {STEPS.map((s, i) => (
+            <button key={s} type="button" role="tab" aria-selected={i === step} className={"ob-step" + (i === step ? " is-active" : i < step ? " is-past" : "")} onClick={() => setStep(i)} data-ob-step={i + 1}>
+              <span className="ob-step-num">{i < step ? <Check size={11} /> : i + 1}</span><span className="ob-step-label">{s}</span>
+            </button>
+          ))}
+        </div>
         <div className="ob-body scroll-thin">
-          <h2 id="ob-title" className="ob-title">{STEPS[step]}</h2>
           {step === 0 && <ScreenStructure />}
           {step === 1 && <ScreenStart onPick={(kind) => { setOnboardingDismissed(); onPick(kind); }} />}
           {step === 2 && <ScreenTelegram status={tg} managed={managed} busy={busy} onRefresh={refreshManaged} onPaste={() => { setOnboardingDismissed(); onPasteToken(); }} onCreate={async () => { setBusy(true); try { setManaged(await api("/api/telegram/managed-link")); } catch { setManaged({ reason: "manager_unreachable" }); } finally { setBusy(false); } }} />}
@@ -273,7 +276,7 @@ export default function OnboardingModal({ onClose, onPick, onChecklistGo, onPast
         <footer className="ob-foot">
           <button type="button" className="ob-link" onClick={() => finish(false)} data-ob-skip="1">Skip</button>
           <div className="ob-foot-nav">
-            <Button variant="secondary" size="sm" onClick={() => setStep(step - 1)} disabled={step === 0} data-ob-back="1"><ArrowLeft size={13} /> Back</Button>
+            <DetailBack onClick={() => setStep(step - 1)} disabled={step === 0} data-ob-back="1" aria-label="Previous step"><ArrowLeft size={14} strokeWidth={1.75} /> Back</DetailBack>
             {step < STEPS.length - 1
               ? <Button variant="primary" size="sm" onClick={() => setStep(step + 1)} data-ob-next="1">Next <ArrowRight size={13} /></Button>
               : <Button variant="primary" size="sm" onClick={() => finish(true)} data-ob-done="1"><Check size={13} /> Done</Button>}

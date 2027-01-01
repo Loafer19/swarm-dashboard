@@ -23,6 +23,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node scripts/ui-lint.mjs
       - run: npm test
       - run: node scripts/map-fixtures/run.mjs
       # On push to main there is no PR event: read the labels of the PR that brought this commit.

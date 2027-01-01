@@ -604,14 +604,14 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       <div ref={mountRef} className="graph-stage" />
       <div className="graph-toolbar select-none">
         <SceneSwitch allow3d={allow3d} sceneMode={sceneMode} setSceneMode={setSceneMode} showLabels={showLabels} setShowLabels={setShowLabels} heatmap={heatmap} setHeatmap={setHeatmap} />
-        <button type="button" onClick={() => setAutoRotate((v) => !v)} className={"inline-flex items-center gap-1 mono text-[11px] h-7 px-2.5 rounded-md border glass " + (autoRotate ? "text-orange-300 border-accent/40" : "text-white/60 hover:text-white")}><RotateCw size={14} strokeWidth={1.75} />auto-rotate {autoRotate ? "on" : "off"}</button>
-        {Object.keys(PRESETS).map((p) => <button type="button" key={p} onClick={() => preset(p)} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">{p}</button>)}
-        <button type="button" onClick={() => preset("iso")} className="mono text-[11px] h-7 px-2.5 rounded-md glass text-white/60 hover:text-white">reset</button>
+        <button type="button" onClick={() => setAutoRotate((v) => !v)} className="graph-tool" aria-pressed={autoRotate} aria-label="Auto-rotate"><RotateCw size={14} strokeWidth={1.75} />Rotate</button>
+        {Object.keys(PRESETS).map((p) => <button type="button" key={p} onClick={() => preset(p)} className="graph-tool">{p}</button>)}
+        <button type="button" onClick={() => preset("iso")} className="graph-tool" aria-label="Reset view">Reset</button>
       </div>
       <div className="graph-hint">
         {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">{state.adapter?.id === "local" ? "swarm idle — local CLI runner" : state.adapter?.id === "demo" ? "swarm idle — demo sandbox" : "swarm idle — live Paperclip topology"}</div>}
         <div className="glass graph-chip px-3 py-2 mono text-[10px] text-white/60 space-y-0.5" title="Hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom">
-          {!heatmap && <div><span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("running") }} />running · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("idle") }} />idle · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("paused") }} />paused · <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: statusColor("error") }} />error</div>}
+          {!heatmap && <div className="status-legend"><span className="status-dot status-running" />running · <span className="status-dot status-done" />idle · done · <span className="status-dot status-stopped" />stopped · <span className="status-dot status-failed" />failed</div>}
           <div>hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom</div>
         </div>
       </div>

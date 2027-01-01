@@ -17,7 +17,7 @@ export default function SwarmView(props) {
   return (
     <div className={"h-full relative " + (props.heatmap ? "heatmap-on" : "")} data-scene={sceneMode}>
       {sceneMode === "3d" ? (
-        <Suspense fallback={<div className="h-full flex items-center justify-center mono text-[11px] text-white/40">loading 3D…</div>}>
+        <Suspense fallback={<div className="ui-state swarm-loading" role="status">Loading 3D…</div>}>
           <Swarm3D {...shared} />
         </Suspense>
       ) : (

@@ -20,7 +20,7 @@ export function Toggle({ checked, onCheckedChange, label, id, ariaLabel, disable
       >
         <Switch.Thumb className="ui-switch-thumb" />
       </Switch.Root>
-      <span id={labelId}>{label}</span>
+      {hasLabel ? <span id={labelId}>{label}</span> : null}
     </label>
   );
 }

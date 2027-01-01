@@ -35,7 +35,7 @@ export async function api(path, opts = {}) {
   }
 }
 
-export const localStatus = () => api("/api/local/status");
+export const localStatus = (opts) => api("/api/local/status", { ...(opts || {}), method: "GET" });
 export const localAgents = () => api("/api/local/agents");
 export const createLocalAgent = (body) => api("/api/local/agents", { method: "POST", body: JSON.stringify(body) });
 export const updateLocalAgent = (id, body) => api("/api/local/agents/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(body) });

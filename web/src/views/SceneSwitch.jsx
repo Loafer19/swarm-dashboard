@@ -1,18 +1,24 @@
 import React from "react";
 import { Box, Flame, Grid2x2, Tag } from "lucide-react";
-import { Button } from "../ui/index.js";
+import { Segmented } from "../ui/index.js";
 
 export default function SceneSwitch({ allow3d = true, sceneMode, setSceneMode, showLabels, setShowLabels, heatmap, setHeatmap }) {
+  const overlays = [
+    { value: "labels", label: "Labels", icon: Tag, selected: !!showLabels, onSelect: () => setShowLabels((v) => !v), tooltip: "Show node names" },
+  ];
+  if (setHeatmap) overlays.push({ value: "heat", label: "Heat", icon: Flame, selected: !!heatmap, onSelect: () => setHeatmap((v) => !v), tooltip: "Colour nodes by activity" });
   return (
     <>
-      {allow3d && <div className="glass p-0.5 flex" role="group" aria-label="Scene">
-        <Button variant={sceneMode === "3d" ? "primary" : "ghost"} size="sm" onClick={() => setSceneMode("3d")}><Box size={14} strokeWidth={1.75} />3D</Button>
-        <Button variant={sceneMode === "2d" ? "primary" : "ghost"} size="sm" onClick={() => setSceneMode("2d")}><Grid2x2 size={14} strokeWidth={1.75} />2D</Button>
-      </div>}
-      <Button variant={showLabels ? "secondary" : "ghost"} size="sm" aria-pressed={showLabels} onClick={() => setShowLabels((v) => !v)} className={showLabels ? "border-accent/40 text-orange-300" : ""}><Tag size={14} strokeWidth={1.75} />labels {showLabels ? "on" : "off"}</Button>
-      {setHeatmap && (
-        <Button variant={heatmap ? "secondary" : "ghost"} size="sm" aria-pressed={!!heatmap} onClick={() => setHeatmap((v) => !v)} className={heatmap ? "border-accent/40 text-orange-300" : ""}><Flame size={14} strokeWidth={1.75} />heatmap {heatmap ? "on" : "off"}</Button>
+      {allow3d && (
+        <Segmented
+          ariaLabel="Scene"
+          options={[
+            { value: "3d", label: "3D", icon: Box, selected: sceneMode === "3d", onSelect: () => setSceneMode("3d"), tooltip: "Orbit the swarm" },
+            { value: "2d", label: "2D", icon: Grid2x2, selected: sceneMode === "2d", onSelect: () => setSceneMode("2d"), tooltip: "Flat graph" },
+          ]}
+        />
       )}
+      <Segmented ariaLabel="Graph overlays" toggles options={overlays} />
     </>
   );
 }

@@ -1,1 +1,4 @@
 # map-tooling: the map generator, link parser, coverage check and fixtures. See FORMAT.md.
+
+part scripts/ui-lint.mjs
+  does: ratcheting UI lint for raw headings, back buttons, hardcoded colours, page width and unnamed switches

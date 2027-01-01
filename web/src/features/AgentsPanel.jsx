@@ -4,16 +4,21 @@ import {
   api, createLocalAgent, deleteLocalAgent, listRoles, localAgents as fetchLocalAgents, localStatus,
   setLocalAdapter, updateLocalAgent,
 } from "../api.js";
-
-let pendingAddAgent = false;
-export function requestAddAgent() {
-  pendingAddAgent = true;
-}
 import { ago, fmtCost, fmtDur, fmtNum, statusColor } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import {
   Badge, Button, ConfirmDeleteButton, DrawerShell, Input, PageHeader, EmptyState, Select, Textarea, Toggle,
 } from "../ui/index.js";
+
+let pendingAddAgent = false;
+export function requestAddAgent() {
+  pendingAddAgent = true;
+}
+
+function clearAddAgentRequest() {
+  pendingAddAgent = false;
+  try { sessionStorage.removeItem("swarm.addAgent"); } catch { /* ignore */ }
+}
 
 const ADAPTER_OPTIONS = [
   { value: "auto", label: "Auto (Paperclip → Local → Demo)" },
@@ -218,7 +223,7 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={"px-2.5 py-1 rounded text-xs mono transition " + (tab === t.id ? "bg-accent text-black font-bold" : "text-white/55 hover:text-white")}
+                className={"agent-drawer-tab mono" + (tab === t.id ? " is-on" : "")}
                 data-agent-drawer-tab={t.id}
               >
                 {t.label}
@@ -274,7 +279,8 @@ function AgentDrawer({ mode, agent, localConfig, runs, container, onClose, onSav
                   id={"drawer-local-on-" + localConfig.id}
                   checked={form.enabled}
                   onCheckedChange={(on) => setForm((prev) => ({ ...prev, enabled: on }))}
-                  label={form.enabled ? "Enabled" : "Disabled"}
+                  label="Enabled"
+                  ariaLabel={form.enabled ? "Agent enabled" : "Agent disabled"}
                 />
               )}
             </div>
@@ -389,21 +395,30 @@ function subscribeHeaderStatus(listener) {
 }
 const getHeaderStatus = () => cachedHeaderStatus;
 let headerChanges = 0;
+let statusSeq = 0;
+let statusAbort = null;
 
 export function AgentsPageHeader({ onAddAgent }) {
   const status = useSyncExternalStore(subscribeHeaderStatus, getHeaderStatus, getHeaderStatus);
 
   const loadStatus = useCallback(async () => {
+    statusAbort?.abort();
+    const controller = new AbortController();
+    statusAbort = controller;
+    const requestId = ++statusSeq;
     const changes = headerChanges;
     try {
-      const next = await localStatus().catch(() => null);
+      const next = await localStatus({ signal: controller.signal });
+      if (requestId !== statusSeq || controller.signal.aborted) return;
       if (changes !== headerChanges) {
         // Keep detection data without undoing an adapter change made during this request.
         if (next?.detected) updateHeaderStatus({ ...(cachedHeaderStatus || {}), detected: next.detected });
         return;
       }
       if (next || !cachedHeaderStatus) updateHeaderStatus(next);
-    } catch {}
+    } catch (err) {
+      if (requestId !== statusSeq || controller.signal.aborted || err?.name === "AbortError") return;
+    }
   }, []);
   useEffect(() => { loadStatus(); }, [loadStatus]);
 
@@ -458,18 +473,13 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
 
   useEffect(() => { loadLocal(); }, [loadLocal]);
   useEffect(() => {
-    if (pendingAddAgent) {
-      pendingAddAgent = false;
-      setDrawer({ mode: "create" });
-      try { sessionStorage.removeItem("swarm.addAgent"); } catch {}
-      return;
+    let requested = pendingAddAgent;
+    if (!requested) {
+      try { requested = sessionStorage.getItem("swarm.addAgent") === "1"; } catch { requested = false; }
     }
-    try {
-      if (sessionStorage.getItem("swarm.addAgent") === "1") {
-        sessionStorage.removeItem("swarm.addAgent");
-        setDrawer({ mode: "create" });
-      }
-    } catch {}
+    clearAddAgentRequest();
+    if (requested) setDrawer({ mode: "create" });
+    return () => clearAddAgentRequest();
   }, []);
 
   const controlAgent = async (agent, action) => {
@@ -656,7 +666,7 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
           localConfig={activeDrawerRow?.local || null}
           runs={activeDrawerRow ? (runsByAgent.get(activeDrawerRow.agent.id) || []) : []}
           container={container}
-          onClose={() => setDrawer(null)}
+          onClose={() => { clearAddAgentRequest(); setDrawer(null); }}
           onSaved={loadLocal}
           onSelectRun={(runId) => { setDrawer(null); setSelected?.({ kind: "run", id: runId }); }}
         />

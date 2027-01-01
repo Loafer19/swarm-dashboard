@@ -43,4 +43,4 @@ area checks
   code: e2e scripts/smoke server/smoke playwright.config.js
 area map-tooling
   file: project-map/map-tooling.map
-  code: scripts/map.mjs scripts/map-links.mjs scripts/map-coverage.mjs scripts/map-fixtures
+  code: scripts/map.mjs scripts/map-links.mjs scripts/map-coverage.mjs scripts/map-fixtures scripts/ui-lint.mjs scripts/ui-lint.allowlist.json

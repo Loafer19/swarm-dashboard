@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api, downloadBackup } from "../api.js";
 import { pushToast } from "../toast.js";
 import { ArrowRight, Bot, ChartColumn, Download, Settings } from "lucide-react";
-import { Button, DrawerShell, Input, Toggle } from "../ui/index.js";
+import { Button, DrawerShell, Field, Input, Toggle } from "../ui/index.js";
 import { PLUGINS } from "../plugins.js";
 import { THEMES, applyTheme, useTheme } from "../theme.js";
 
@@ -93,7 +93,7 @@ function StorageSection() {
           <br />Last prune {fmtWhen(stats.lastPruneAt)} · last VACUUM {fmtWhen(stats.lastVacuumAt)}
         </p>
       )}
-      {err && <div className="mono text-[11px] text-red-300" role="alert">{err}</div>}
+      {err && <div className="ui-field-error" role="alert">{err}</div>}
     </section>
   );
 }
@@ -113,7 +113,7 @@ function ThemeSection() {
             aria-checked={t.id === theme}
             data-theme-option={t.id}
             onClick={() => applyTheme(t.id)}
-            className={"mono text-[11px] px-2 h-7 rounded-[4px] border " + (t.id === theme ? "border-accent text-white" : "border-white/10 text-white/60")}
+            className={"settings-theme-btn mono text-[11px] px-3 rounded-[4px] border " + (t.id === theme ? "is-on" : "")}
           >
             {t.name}
           </button>
@@ -170,7 +170,8 @@ function TriggersKillSwitchSection() {
         checked={!paused}
         disabled={envPaused || busy}
         onCheckedChange={onToggle}
-        label={paused ? "All triggers paused" : "Triggers active"}
+        label="Triggers"
+        ariaLabel={paused ? "All triggers paused" : "Triggers active"}
       />
     </section>
   );
@@ -229,17 +230,15 @@ function BudgetsSection({ sectionRef, onOpenAgents, onClose, todayCents = null }
       </div>
       <p className="text-[11px] text-white/45">Company-wide daily spend cap. Per-agent caps live on each agent card in Agents.</p>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="w-[200px]">
-          <div className="mono text-[10px] text-white/50 mb-1">Daily budget (USD)</div>
+        <Field label="Daily budget (USD)" error={err} className="w-[200px]">
           <Input type="number" min="0" step="1" value={budgetText} onChange={(e) => onBudget(e.target.value)} placeholder="unset" aria-label="Global daily budget USD" className="mono" />
-        </label>
+        </Field>
         <div className="mono text-xs text-white/70 pb-1.5">
           {todayCents != null && <>Today: <strong>${(todayCents / 100).toFixed(2)}</strong></>}
           {valid ? (" / $" + Number(budgetUsd).toFixed(2) + " (" + pct.toFixed(0) + "%)") : " · no global cap"}
           {saved && <span className="text-emerald-300 ml-2">saved</span>}
         </div>
       </div>
-      {err && <div className="mono text-[11px] text-red-300">{err}</div>}
     </section>
   );
 }
@@ -391,7 +390,7 @@ export default function SettingsDrawer({
               <Download size={12} /> {backupBusy ? "Preparing…" : "Download backup"}
             </Button>
           </div>
-          {backupErr && <div className="mono text-[11px] text-red-300" role="alert">{backupErr}</div>}
+          {backupErr && <div className="ui-field-error" role="alert">{backupErr}</div>}
         </section>
 
         <ThemeSection />
@@ -423,27 +422,27 @@ export default function SettingsDrawer({
                     <div className="text-sm text-white/90 flex items-center gap-2 flex-wrap">{pl.title}<span className="mono text-[9px] uppercase tracking-wider text-white/35 border border-white/10 rounded px-1">{pl.defaultEnabled ? "on" : "off"} by default</span></div>
                     <div className="text-[11px] text-white/45 mt-0.5">{pl.description}</div>
                   </div>
-                  <Toggle id={"plugin-" + pl.id} checked={!!on} onCheckedChange={(next) => onPlugin(pl.id, next)} label={<span className="sr-only">{pl.title}</span>} />
+                  <Toggle id={"plugin-" + pl.id} checked={!!on} onCheckedChange={(next) => onPlugin(pl.id, next)} ariaLabel={pl.title} label="" />
                 </div>
               );
             })}
           </div>
-          {pluginErr && <div className="mono text-[10px] text-red-300 mt-1">{pluginErr}</div>}
+          {pluginErr && <div className="ui-field-error" role="alert">{pluginErr}</div>}
         </section>
 
         {onToggleNotify && (
           <section className="glass p-3 space-y-2" aria-labelledby="settings-alerts-title">
             <div id="settings-alerts-title" className="mono text-[10px] uppercase tracking-[0.25em] text-accent">Browser alerts</div>
             <p className="text-[11px] text-white/45">Desktop notifications when approvals, playbook gates, or failed/stuck runs need attention.</p>
-            <Toggle id="browser-alerts" checked={!!notifyOn} onCheckedChange={() => onToggleNotify()} label={notifyOn ? "Browser alerts enabled" : "Enable browser alerts"} />
-            {notifyErr && <div className="mono text-[10px] text-yellow-300">{notifyErr}</div>}
+            <Toggle id="browser-alerts" checked={!!notifyOn} onCheckedChange={() => onToggleNotify()} label="Browser alerts" ariaLabel={notifyOn ? "Browser alerts enabled" : "Enable browser alerts"} />
+            {notifyErr && <div className="ui-field-error" role="alert">{notifyErr}</div>}
           </section>
         )}
 
         <div ref={telegramRef} id="settings-telegram" className="mono text-[10px] uppercase tracking-[0.25em] text-white/45 pt-1">Telegram bridge</div>
         <div className="glass p-3 space-y-1 mono text-[11px]">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full" style={{ background: status?.configured ? "#3ddc97" : "#8b90a0" }} />
+            <span className={"status-dot " + (status?.configured ? "status-done" : "status-stopped")} />
             {status?.configured ? "configured" : "not configured"}
             {status?.polling ? " · polling" : ""}
             {isMuted ? " · muted until " + mutedLabel : ""}
@@ -451,7 +450,7 @@ export default function SettingsDrawer({
           <div className="text-white/50">chat {status?.chatId || "—"}</div>
           <div className="text-white/50">token {status?.tokenSet ? status.tokenMasked : "—"}</div>
           <div className="text-white/50">last sent {status?.lastSentAt || "—"}</div>
-          {status?.lastError && <div className="text-red-300 break-words">last error {status.lastError}</div>}
+          {status?.lastError && <div className="status-failed break-words" role="alert">last error {status.lastError}</div>}
           {isMuted && (
             <div className="pt-1">
               <Button variant="secondary" size="sm" disabled={busy} onClick={unmute}>Unmute now</Button>
@@ -459,15 +458,15 @@ export default function SettingsDrawer({
           )}
         </div>
         <p className="text-xs text-white/45">Optional. The control room works with Telegram unset. Values are stored on the server and never shown in full.</p>
-        <label className="block text-xs text-white/50">Bot token
-          <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={status?.tokenSet ? "saved · enter to replace" : "123456:ABC…"} className="mt-1 mono" />
-        </label>
-        <label className="block text-xs text-white/50">Chat id
-          <Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-100…" className="mt-1 mono" />
-        </label>
-        <label className="block text-xs text-white/50">Webhook secret
-          <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={status?.secretSet ? "saved · enter to replace" : "shared header secret"} className="mt-1 mono" />
-        </label>
+        <Field label="Bot token">
+          <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={status?.tokenSet ? "saved · enter to replace" : "123456:ABC…"} className="mono" aria-label="Bot token" />
+        </Field>
+        <Field label="Chat id">
+          <Input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-100…" className="mono" aria-label="Chat id" />
+        </Field>
+        <Field label="Webhook secret">
+          <Input type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={status?.secretSet ? "saved · enter to replace" : "shared header secret"} className="mono" aria-label="Webhook secret" />
+        </Field>
         <Toggle id="tg-enabled" checked={enabled} onCheckedChange={setEnabled} label="Bridge enabled" />
         <div>
           <div className="mono text-[10px] uppercase tracking-widest text-white/40 mb-1">Alerts &amp; Notifications</div>
@@ -477,13 +476,13 @@ export default function SettingsDrawer({
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="block text-xs text-white/50">Min completion (min)
-            <Input type="number" min="0" step="0.5" value={minCompletionMinutes} onChange={(e) => setMinCompletionMinutes(e.target.value)} className="mt-1 mono" />
-          </label>
-          <label className="block text-xs text-white/50">Min completion ($)
-            <Input type="number" min="0" step="0.05" value={minCompletionCost} onChange={(e) => setMinCompletionCost(e.target.value)} className="mt-1 mono" />
-          </label>
+        <div className="overlay-fields">
+          <Field label="Min completion (min)">
+            <Input type="number" min="0" step="0.5" value={minCompletionMinutes} onChange={(e) => setMinCompletionMinutes(e.target.value)} className="mono" aria-label="Min completion minutes" />
+          </Field>
+          <Field label="Min completion ($)">
+            <Input type="number" min="0" step="0.05" value={minCompletionCost} onChange={(e) => setMinCompletionCost(e.target.value)} className="mono" aria-label="Min completion cost" />
+          </Field>
         </div>
         <div className="glass p-3 text-[11px] text-white/55 space-y-1">
           <div className="mono text-[10px] uppercase tracking-widest text-white/40">Webhook</div>

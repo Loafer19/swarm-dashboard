@@ -22,11 +22,11 @@ function matches(line, filter) {
 }
 
 function tone(line) {
-  if (line.level === "error" || line.stream === "stderr" && line.level !== "warn") return "text-red-300";
-  if (line.level === "warn" || line.level === "warning") return "text-yellow-200";
-  if (line.type === "step") return "text-orange-300";
-  if (line.type === "tool") return "text-sky-300";
-  return "text-white/75";
+  if (line.level === "error" || line.stream === "stderr" && line.level !== "warn") return "status-failed";
+  if (line.level === "warn" || line.level === "warning") return "status-waiting";
+  if (line.type === "step") return "status-running";
+  if (line.type === "tool") return "log-tool";
+  return "log-line";
 }
 
 export default function LiveConsole({ logs, agents, runs, focus, tall = false }) {
@@ -67,7 +67,7 @@ export default function LiveConsole({ logs, agents, runs, focus, tall = false })
     <div className="flex flex-col min-h-0 gap-2">
       <div className="flex flex-col gap-1.5 shrink-0 select-none">
         <div className="flex items-center gap-1.5 min-w-0">
-          {run ? <StatusPill status={run.status} /> : <span className="mono text-[10px] text-white/40">no run</span>}
+          {run ? <StatusPill status={run.status} /> : <span className="ui-field-hint">No run</span>}
           {run?.stuck && <StuckBadge minutes={run.stuckMinutes} />}
           <span className="mono text-[10px] text-white/45 truncate min-w-0" title={meta}>{meta}</span>
         </div>
@@ -90,7 +90,7 @@ export default function LiveConsole({ logs, agents, runs, focus, tall = false })
           </div>
         </div>
       </div>
-      <div className={"relative bg-black/55 border border-white/[0.06] rounded-md min-w-0 min-h-0 " + (tall ? "flex-1 min-h-[240px]" : "h-56")}>
+      <div className={"log-panel relative min-w-0 min-h-0 " + (tall ? "flex-1 log-panel-tall" : "log-panel-short")}>
         {view === "activity" ? (
           <ActivityStream logs={source} run={run} follow={follow} setFollow={setFollow} paused={paused} />
         ) : (
@@ -103,13 +103,13 @@ export default function LiveConsole({ logs, agents, runs, focus, tall = false })
           }}
           className="absolute inset-0 overflow-auto scroll-thin px-2.5 py-2 mono text-[11px] leading-[1.55]"
         >
-          {shown.length === 0 && <div className="text-white/30 px-0.5">— no log events —</div>}
+          {shown.length === 0 && <div className="ui-state" role="status">No log events</div>}
           {shown.map((l) => {
             const full = nameOf(l.agentId);
             const short = full.split(/\s+/)[0] || "—";
             return (
               <div key={l.runId + ":" + l.seq + ":" + (l.at || "")} className="grid grid-cols-[4.7rem_4.6rem_minmax(0,1fr)] gap-x-2 min-w-0">
-                <span className="text-white/35 tabular-nums">{timeKyiv(l.at)}</span>
+                <span className="log-meta tabular-nums">{timeKyiv(l.at)}</span>
                 <span className="truncate" title={full} style={{ color: statusColor(runs.find((r) => r.id === l.runId)?.status) }}>{short}</span>
                 <span className={tone(l) + " whitespace-pre-wrap break-words"}>{l.message}</span>
               </div>
