@@ -150,10 +150,18 @@ Initial dashboard over Paperclip.
 ### Security
 - The Paperclip API key can be read from the file named by `PAPERCLIP_API_KEY_FILE`.
 
+## [0.0.1] - 2026-12-22
+
+First commit.
+
+### Added
+- Swarm dashboard over Paperclip with agent cards, a 3D swarm view and a live matrix view.
+
 [Unreleased]: https://github.com/Loafer19/swarm-dashboard/compare/v0.6.0...HEAD
 [0.6.0]: https://github.com/Loafer19/swarm-dashboard/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Loafer19/swarm-dashboard/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Loafer19/swarm-dashboard/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Loafer19/swarm-dashboard/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Loafer19/swarm-dashboard/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/Loafer19/swarm-dashboard/releases/tag/v0.1.0
+[0.1.0]: https://github.com/Loafer19/swarm-dashboard/compare/v0.0.1...v0.1.0
+[0.0.1]: https://github.com/Loafer19/swarm-dashboard/releases/tag/v0.0.1
