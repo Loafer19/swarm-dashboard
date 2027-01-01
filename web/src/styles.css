@@ -436,7 +436,7 @@ select.h-control { flex-shrink: 1; min-width: 0; }
 .ui-btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); color: #fff; }
 .ui-btn-danger { background: rgba(255, 59, 92, 0.1); border-color: rgba(255, 59, 92, 0.4); color: #ffb3c0; }
 .ui-btn-danger:hover:not(:disabled) { background: rgba(255, 59, 92, 0.2); }
-.ui-btn-on { background: var(--accent); color: #111; font-weight: 700; }
+.ui-btn-on { background: var(--accent); color: #111; }
 
 .ui-badge {
   display: inline-flex;
@@ -480,6 +480,16 @@ select.h-control { flex-shrink: 1; min-width: 0; }
 .ui-input:focus { border-color: var(--accent); }
 .ui-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ui-textarea { height: auto; padding: var(--space-2) var(--space-3); resize: vertical; }
+/* Coarse pointers and narrow screens: shared controls meet the 44px touch floor. */
+@media (max-width: 720px), (pointer: coarse) {
+  .ui-btn,
+  .seg > button,
+  .ui-select,
+  .ui-input,
+  .mobile-nav-btn {
+    min-height: var(--touch-min);
+  }
+}
 
 .ui-select {
   align-items: center;
@@ -1154,6 +1164,16 @@ select.h-control { flex-shrink: 1; min-width: 0; }
 [data-theme="anime"] .seg, [data-theme="paper"] .seg { border-color: var(--border); }
 [data-theme="anime"] .seg > button, [data-theme="paper"] .seg > button { color: var(--text-muted); border-right-color: var(--border); }
 [data-theme="anime"] .seg > button:hover, [data-theme="paper"] .seg > button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+[data-theme="anime"] .seg > button[data-on="1"],
+[data-theme="paper"] .seg > button[data-on="1"] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+[data-theme="anime"] .seg > button[data-on="1"]:hover,
+[data-theme="paper"] .seg > button[data-on="1"]:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
 [data-theme="anime"] .ui-btn-secondary, [data-theme="paper"] .ui-btn-secondary { background: #ffffff; border-color: var(--border); color: var(--text); }
 [data-theme="anime"] .ui-btn-secondary:hover:not(:disabled), [data-theme="paper"] .ui-btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, #ffffff); color: var(--text); }
 [data-theme="anime"] .ui-btn-ghost, [data-theme="paper"] .ui-btn-ghost { color: var(--text-muted); }
@@ -1195,7 +1215,7 @@ select.h-control { flex-shrink: 1; min-width: 0; }
   --radius-pill: 999px;
   --header-bg: rgba(255, 240, 246, 0.96);
   --graph-chip: #ffffff;
-  --on-accent: #ffffff;
+  --on-accent: #141416;
   --muted-25: #7a6b88;
   --muted-30: #746584;
   --muted-35: #6e5f7e;
@@ -1220,8 +1240,8 @@ select.h-control { flex-shrink: 1; min-width: 0; }
   box-shadow: 3px 3px 0 #1e1629;
   backdrop-filter: none;
 }
-[data-theme="anime"] .glass-hover { transition: transform .15s, box-shadow .15s; }
-[data-theme="anime"] .glass-hover:hover { transform: translate(-1px, -1px); border-color: #1e1629; box-shadow: 5px 5px 0 #ff4d8d; }
+[data-theme="anime"] .glass-hover { transition: border-color .15s, background-color .15s; }
+[data-theme="anime"] .glass-hover:hover { border-color: var(--accent); }
 [data-theme="anime"] .glow-running { box-shadow: 3px 3px 0 #ff4d8d; border-color: #ff4d8d; }
 [data-theme="anime"] .panel-solid,
 [data-theme="anime"] .toast,
@@ -1250,7 +1270,7 @@ select.h-control { flex-shrink: 1; min-width: 0; }
 [data-theme="anime"] .ui-badge-done,
 [data-theme="anime"] .ui-badge-failed { background: color-mix(in srgb, currentColor 12%, var(--surface-1)); }
 [data-theme="anime"] .bg-accent { border: 2px solid #1e1629; }
-[data-theme="anime"] .bg-accent.text-black, [data-theme="anime"] .bg-accent { color: #ffffff; }
+[data-theme="anime"] .bg-accent.text-black, [data-theme="anime"] .bg-accent { color: var(--on-accent); }
 [data-theme="anime"] .ui-switch { border: 2px solid #1e1629; }
 [data-theme="anime"] .ui-switch-thumb { border: 1.5px solid #1e1629; }
 [data-theme="anime"] .rounded-md { border-radius: 14px; }
@@ -1281,7 +1301,7 @@ select.h-control { flex-shrink: 1; min-width: 0; }
   --radius-md: 6px;
   --header-bg: rgba(244, 243, 239, 0.96);
   --graph-chip: #ffffff;
-  --on-accent: #ffffff;
+  --on-accent: #141416;
   --muted-25: #74716a;
   --muted-30: #6e6b64;
   --muted-35: #68655e;
@@ -1313,7 +1333,7 @@ select.h-control { flex-shrink: 1; min-width: 0; }
 [data-theme="paper"] .graph-scrubber { background: #ffffff; border-color: #dddad2; box-shadow: 0 6px 18px rgba(20, 20, 22, 0.08); }
 [data-theme="paper"] .ui-btn-primary { background: #ff5500; }
 [data-theme="paper"] .ui-btn-primary:hover:not(:disabled) { background: #e64d00; }
-[data-theme="paper"] .bg-accent.text-black { color: #ffffff; }
+[data-theme="paper"] .bg-accent.text-black { color: var(--on-accent); }
 [data-theme="paper"] .ui-badge-running,
 [data-theme="paper"] .ui-badge-waiting,
 [data-theme="paper"] .ui-badge-done,
@@ -2371,7 +2391,6 @@ button.activity-group:hover {
 .topo-seg.sw-chips button.on { background: var(--accent); color: var(--on-accent); font-weight: 400; }
 [data-theme="anime"] .topo-seg.sw-chips button { border-radius: 999px; }
 [data-theme="anime"] .topo-seg.sw-chips { border-radius: 16px; }
-[data-theme="anime"] .topo-seg.sw-chips button.on, [data-theme="paper"] .topo-seg.sw-chips button.on { color: #ffffff; }
 .topo-seg.sw-chips button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .tm-inspector .topo-link-card[data-selected-node] > .pb-field.tm-tier-field { grid-column: 1 / -1; }
 @media (max-width: 720px), (pointer: coarse) {
@@ -6023,8 +6042,8 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   .inspector-console-link { min-height: var(--touch-min); }
 }
 
-/* Light themes: white --on-accent on the accent fill is under 4.5:1.
-   Selected toggles and segments use --text on a soft accent tint instead. */
+/* Light themes: selected toggles and segments use --text on a quiet accent tint.
+   Solid accent fills use dark --on-accent so 11–12px labels clear 4.5:1. */
 [data-theme="anime"] .graph-tool[aria-pressed="true"],
 [data-theme="paper"] .graph-tool[aria-pressed="true"],
 [data-theme="anime"] .graph-toolbar .topo-seg button.on,
