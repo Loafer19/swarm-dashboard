@@ -78,7 +78,7 @@ export function presetPlaybooks() {
         step("fu-plan", "Planner", "You are the planner. Break this feature into implementation steps and acceptance criteria.\n\nTask:\n{{task}}", 90, { dependsOn: [] }),
         step("fu-code", "Coder", "You are the coder. Implement the feature according to the plan and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan:\n{{prev_output}}", 300, { dependsOn: ["fu-plan"] }),
         step("fu-ui", "UI/UX Auditor", "You are the UI/UX auditor. Open the preview in a browser at desktop and mobile widths, check the feature against the task, fix visual issues, and report findings.\n\nTask:\n{{task}}\n\nImplementation:\n{{prev_output}}", 180, { dependsOn: ["fu-code"] }),
-        step("fu-review", "Reviewer", "You are the reviewer. Review the code and the UI audit, and if everything is good push the branch and open a pull request.\n\nTask:\n{{task}}\n\nAudit:\n{{prev_output}}", 90, { dependsOn: ["fu-ui"] }),
+        step("fu-review", "Reviewer", "You are the reviewer. Review the code and the UI audit, and if everything is good push the branch and open a draft pull request (`gh pr create --draft`).\n\nTask:\n{{task}}\n\nAudit:\n{{prev_output}}", 90, { dependsOn: ["fu-ui"] }),
       ],
       createdAt: at,
       updatedAt: at,
@@ -370,6 +370,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
   // Only the untouched preset sentences are rewritten; edited prompts stay as they are.
   const DRAFT_PR_REWRITES = [
     ["if it is good push the branch and open a pull request.", "if it is good push the branch and open a draft pull request (`gh pr create --draft`)."],
+    ["push the branch and open a pull request.", "push the branch and open a draft pull request (`gh pr create --draft`)."],
     ["Open a clean PR.", "Open a clean draft PR (`gh pr create --draft`)."],
   ];
   function rewriteDraftPrText(p) {

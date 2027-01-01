@@ -153,6 +153,30 @@ assert.equal(evRuns.find((r) => r.triggerId === te.id)?.status, "waiting_approva
 assert.equal(eng.update(t.id, { name: "Renamed" }).approval.required, true);
 assert.equal(eng.update(t.id, { approval: { required: false } }).approval.required, false);
 
+// Generic webhooks: different bodies are separate requests when concurrency is allow.
+const tg = eng.create({
+  name: "Generic webhook approval", kind: "webhook", webhook: { rateLimitPerMin: 600 }, concurrency: "allow", approval: { required: true },
+  target: { type: "mission", missionTemplate: { goal: "Check {{payload.n}}" } },
+});
+const g1 = hook(tg, { n: 1 }, "push");
+const g2 = hook(tg, { n: 2 }, "push");
+assert.equal(g1.status, "waiting_approval");
+assert.equal(g2.status, "waiting_approval", "a different webhook body gets its own pending request");
+assert.equal(hook(tg, { n: 1 }, "push").reason, "approval_pending", "an identical webhook body is deduped");
+
+// Later skipped runs never trim a pending approval.
+for (let i = 0; i < 205; i++) hook(tg, { n: 1 }, "push");
+const kept = eng.listPendingApprovals().filter((r) => r.triggerId === tg.id).map((r) => r.id);
+assert.deepEqual(kept.sort(), [g1.run.id, g2.run.id].sort(), "pending approvals survive history trimming");
+
+// The Feature + UI Audit preset also opens a draft PR.
+const { presetPlaybooks } = await import("../../server/store/playbooks.js");
+for (const pb of presetPlaybooks()) {
+  for (const st of pb.steps || []) {
+    assert.ok(!String(st.promptTemplate || "").includes("open a pull request."), pb.id + " opens draft PRs");
+  }
+}
+
 // HTTP: auth required, approve/reject endpoints.
 function freePort() {
   return new Promise((resolve) => {

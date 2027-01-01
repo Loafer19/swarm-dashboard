@@ -379,8 +379,9 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     d.prepare("INSERT INTO trigger_runs (id, trigger_id, ts, status, data) VALUES (?, ?, ?, ?, ?)")
       .run(run.id, run.triggerId, run.ts, run.status, JSON.stringify(run));
     // Trim old runs per trigger to keep DB bounded
+    // Pending approvals are never trimmed by later fires.
     d.prepare(
-      "DELETE FROM trigger_runs WHERE trigger_id = ? AND id NOT IN (SELECT id FROM trigger_runs WHERE trigger_id = ? ORDER BY ts DESC, rowid DESC LIMIT ?)"
+      "DELETE FROM trigger_runs WHERE trigger_id = ? AND status NOT IN ('waiting_approval', 'approving') AND id NOT IN (SELECT id FROM trigger_runs WHERE trigger_id = ? ORDER BY ts DESC, rowid DESC LIMIT ?)"
     ).run(run.triggerId, run.triggerId, MAX_RUNS_PER_TRIGGER);
     try { memory.sendAll?.({ type: "trigger_run", run }); } catch {}
     return run;
@@ -418,7 +419,10 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
 
   function settleApproval(trigger, run, status, reason, extra = {}) {
     const next = { ...run, ...extra, status, reason, decidedAt: nowIso() };
-    updateRun(next);
+    const claimed = db().prepare("UPDATE trigger_runs SET status = ?, data = ? WHERE id = ? AND status = 'waiting_approval'")
+      .run(next.status, JSON.stringify(next), run.id);
+    if (!claimed.changes) return readRun(run.id) || run;
+    try { memory.sendAll?.({ type: "trigger_run", run: next }); } catch {}
     if (trigger) {
       trigger.lastResult = { status, reason, missionId: next.missionId || null, pipelineRunId: next.pipelineRunId || null, at: next.decidedAt };
       trigger.updatedAt = nowIso();
@@ -434,12 +438,15 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     return next;
   }
 
-  // Same trigger + same PR (or same source mission/pipeline, or same day for cron) is one pending request.
+  // Same trigger + same PR (or same source mission/pipeline, same day for cron, or same webhook body) is one pending request.
   function approvalDedupeKey(trigger, { payload = null, event = null } = {}) {
     const pr = payload?.pull_request?.number ?? payload?.number ?? payload?.issue?.number;
     if (pr != null && pr !== "") return "pr:" + String(pr);
     const src = event?.mission?.id || event?.pipeline?.id;
     if (src) return "event:" + String(src);
+    if (trigger.kind !== "cron") {
+      return "payload:" + crypto.createHash("sha256").update(JSON.stringify(payload ?? event ?? null)).digest("hex");
+    }
     return "date:" + formatZonedDate(new Date(), trigger.cron?.tz || DEFAULT_TZ);
   }
 
@@ -854,7 +861,6 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       runId: run.id,
       payload: run.approvalPayload || null,
     });
-    // executeTriggerInner builds a new baseRun id; keep the pending run id instead.
     return { run: out, launched: out.status === "fired", trigger: get(triggerId) };
   }
 
@@ -867,6 +873,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     if (run.status === "rejected") return { run, trigger: get(triggerId) };
     if (run.status !== "waiting_approval") throw bad("run is " + run.status + ", not waiting for approval", 409);
     const next = settleApproval(trigger, { ...run, rejectedBy: String(actor || "dashboard").slice(0, 40) }, "rejected", "approval_rejected");
+    if (next.status !== "rejected") throw bad("run is " + next.status + ", not waiting for approval", 409);
     return { run: next, trigger: get(triggerId) };
   }
 

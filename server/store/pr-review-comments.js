@@ -406,7 +406,7 @@ export function createPrReviewComments({
         ...pr,
         missionId: run.missionId || null,
         commentId: prev?.commentId || null,
-        previous: Boolean(prev),
+        previous: prev && run.approvedAt && prev.triggerRunId === run.id ? Boolean(prev.previous) : Boolean(prev),
         fixedState,
         reason: fixedState ? String(run.reason || "") : "",
         published: null,
