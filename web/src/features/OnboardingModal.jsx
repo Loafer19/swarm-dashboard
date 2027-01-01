@@ -47,7 +47,7 @@ function FlowDiagram() {
       <div className="ob-arrow" aria-hidden="true" />
       <div className="ob-node"><GitPullRequest size={15} /><span>PR</span></div>
       <div className="ob-arrow" aria-hidden="true" />
-      <div className="ob-node ob-node-approve"><ShieldCheck size={15} /><span>Your approval</span><small><Inbox size={11} /> Inbox · <Send size={11} /> Telegram</small></div>
+      <div className="ob-node ob-node-approve"><ShieldCheck size={15} /><span>Your approval</span><small className="ob-node-channels"><span><Inbox size={11} /> Inbox</span><span><Send size={11} /> Telegram</span></small></div>
     </div>
   );
 }
