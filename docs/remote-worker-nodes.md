@@ -43,7 +43,7 @@ Watchdog, Shared Blackboard, File Locks, token budget, DAG playbooks, and Telegr
 
 ## Worker daemon
 
-From a clone of this repo, on the remote machine:
+Use a clone of this repo on the remote machine with Node.js 22+, and run `npm ci` there first. Install git and sign in to the coding CLIs and `gh` that the node will use, then start the worker:
 
 ```bash
 SWARM_URL=wss://hub.example/ws/worker \
@@ -52,13 +52,14 @@ SWARM_REPOS_DIR=~/repos \
 node worker/index.js
 ```
 
-Pure Node ESM. No extra npm dependency: the repo already depends on `ws`. The process reconnects with exponential backoff (1s, 2s, 4s, …, capped at 30s) and keeps a short log buffer (15 seconds, 200 frames) across a brief disconnect. Each run gets its own git worktree. `grok`, `claude`, and `codex` are detected on `PATH` and in the usual per-user install directories. Repos are the git checkouts directly under `SWARM_REPOS_DIR`. `SIGTERM` / `SIGINT` cancel local children and close the socket.
+Pure Node ESM. No extra npm dependency beyond the repo's own (the worker uses `ws`). The process reconnects with exponential backoff (1s, 2s, 4s, …, capped at 30s) and keeps a short log buffer (15 seconds, 200 frames) across a brief disconnect. Each run gets its own git worktree. `grok`, `claude`, and `codex` are detected on `PATH` and in the usual per-user install directories. Repos are the git checkouts directly under `SWARM_REPOS_DIR`. `SIGTERM` / `SIGINT` cancel local children and close the socket.
 
 Optional environment:
 
 | Variable | Purpose |
 | --- | --- |
-| `SWARM_WORKER_ID` | Preferred node id. The hub assigns a new one when the id is `local` or already online. |
+| `SWARM_WORKER_ID` | Preferred node id. Default is the hostname. The hub assigns a new id when the preferred one is `local`, is held by a live online node, or belongs to an existing node and the worker does not present that node's secret. |
+| `SWARM_WORKER_SECRET_FILE` | File where the worker stores its per-node secrets. Default is `~/.config/swarm-dashboard/worker-secrets.json`. |
 | `SWARM_WORKER_NAME` | Display name. Default is the hostname. |
 | `SWARM_WORKER_TAGS` | Comma-separated tags. |
 | `SWARM_WORKER_MAX_SLOTS` | Parallel runs. Default is the CPU count. |
@@ -66,6 +67,12 @@ Optional environment:
 A hub agent `repoPath` is used when that path exists on the worker. Otherwise the worker matches the directory basename against its discovered repos.
 
 The CLI child does not inherit `SWARM_WORKER_TOKEN` or `SWARM_URL`.
+
+### Node identity and secret
+
+On registration, the hub returns a per-node secret in `register.ok.nodeSecret`. This is separate from the shared `SWARM_WORKER_TOKEN`. The worker saves the secret automatically, keyed by hub URL and node id, to `~/.config/swarm-dashboard/worker-secrets.json` with mode `0600`, and sends it again on reconnect to keep the same node id.
+
+Keep this file across restarts and upgrades, and run the worker as the same user so it can find the file. If the file is lost, the worker registers under a new id; remove the old offline node under **Machines**. Upgrade the server and workers together: an older worker ignores the node secret and receives a new id after disconnecting.
 
 ## systemd user unit
 
@@ -81,6 +88,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now swarm-worker.service
 ```
 
+The sample unit expects the clone at `~/swarm-dashboard`. If you cloned the repository elsewhere, for example `~/.local/share/swarm-worker`, change `WorkingDirectory` and `ExecStart` in the installed unit before running `daemon-reload`.
+
 The unit reads the token from `~/.config/swarm/worker.env`. It does not contain a secret. `loginctl enable-linger "$USER"` keeps the user manager running after logout.
 
 ## Protocol
@@ -89,7 +98,7 @@ JSON text frames.
 
 Worker to hub:
 
-- `{ "type": "register", "node": { "id", "name", "hostname", "os", "cpus", "memGb", "clis", "repos", "maxSlots", "tags" } }`
+- `{ "type": "register", "node": { "id", "nodeSecret" (optional, on reconnect), "name", "hostname", "os", "cpus", "memGb", "clis", "repos", "maxSlots", "tags" } }`
 - `{ "type": "heartbeat", "id", "activeRuns", "maxSlots", "clis", "repos" }` — authoritative for that remote's capacity and inventory
 - `{ "type": "run.log", "runId", "stream": "stdout"|"stderr", "line" }`
 - `{ "type": "run.usage", "runId", "usage" }` — `usage` is the object `noteUsage()` already accepts
@@ -97,6 +106,6 @@ Worker to hub:
 
 Hub to worker:
 
-- `{ "type": "register.ok", "id" }` or `{ "type": "register.error", "error" }`
+- `{ "type": "register.ok", "id", "nodeSecret" }` or `{ "type": "register.error", "error" }`
 - `{ "type": "run.start", "runId", "targetNode", ... }` — includes the agent, prompt, model, issue, reuse path, and any other launch fields the local runner uses
 - `{ "type": "run.cancel", "runId" }`
