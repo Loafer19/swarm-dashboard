@@ -6022,3 +6022,22 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 @media (max-width: 720px), (pointer: coarse) {
   .inspector-console-link { min-height: var(--touch-min); }
 }
+
+/* Light themes: white --on-accent on the accent fill is under 4.5:1.
+   Selected toggles and segments use --text on a soft accent tint instead. */
+[data-theme="anime"] .graph-tool[aria-pressed="true"],
+[data-theme="paper"] .graph-tool[aria-pressed="true"],
+[data-theme="anime"] .graph-toolbar .topo-seg button.on,
+[data-theme="paper"] .graph-toolbar .topo-seg button.on,
+[data-theme="anime"] .topo-seg button.on,
+[data-theme="paper"] .topo-seg button.on,
+[data-theme="anime"] .topo-seg.sw-chips button.on,
+[data-theme="paper"] .topo-seg.sw-chips button.on,
+[data-theme="anime"] .agent-drawer-tab.is-on,
+[data-theme="paper"] .agent-drawer-tab.is-on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-1));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+[data-theme="anime"] .graph-tool[aria-pressed="true"],
+[data-theme="paper"] .graph-tool[aria-pressed="true"] { border-color: var(--accent); }
