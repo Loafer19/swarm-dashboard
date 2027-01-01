@@ -176,6 +176,12 @@ export function renderComment(rec, mission, state, ctx = {}) {
     body = rec.previous ? "🔍 Рев'ю почалось повторно" : "🔍 Рев'ю почалось";
   } else if (state === "waiting") {
     body = "🟡 Рев'ю очікує на рішення в Swarm. Остаточного вердикту ще немає.";
+  } else if (state === "waiting_approval") {
+    body = "🟡 Рев'ю очікує підтвердження запуску в Swarm.";
+  } else if (state === "rejected") {
+    body = "⏹ Запуск рев'ю відхилено в Swarm. Остаточного вердикту немає.";
+  } else if (state === "expired") {
+    body = "⌛ Запит на рев'ю прострочено без підтвердження в Swarm. Остаточного вердикту немає.";
   } else if (state === "skipped") {
     const reasons = {
       cooldown: "діє затримка між запусками",
@@ -329,6 +335,41 @@ export function createPrReviewComments({
     return chain;
   }
 
+  // Approval-gated triggers: the single PR comment says the review waits for approval,
+  // then rejected/expired. A repeated pending request for the same PR keeps the comment as is.
+  function recordApproval(trigger, run, payload) {
+    try {
+      if (trigger.kind !== "webhook" || trigger.webhook?.githubComments !== true || trigger.target?.type !== "mission") return;
+      if (!["waiting_approval", "rejected", "expired"].includes(run.status)) return;
+      const pr = resolvePr(trigger, payload, projects);
+      if (!pr) return;
+      const data = load();
+      const key = pr.repo.toLowerCase() + "#" + pr.number;
+      const prev = data.records[key];
+      if (run.status === "waiting_approval" && prev?.fixedState === "waiting_approval" && prev.triggerRunId === run.id) return;
+      data.records[key] = {
+        ...pr,
+        missionId: null,
+        triggerRunId: run.id,
+        commentId: prev?.commentId || null,
+        previous: Boolean(prev),
+        fixedState: run.status,
+        reason: String(run.reason || ""),
+        published: null,
+        pending: true,
+        final: false,
+        rounds: 0,
+        retryAt: 0,
+        updatedAt: Date.now(),
+        revision: run.id + ":" + run.status,
+      };
+      save(data);
+      serial(() => syncOne(key));
+    } catch (e) {
+      logError("could not track approval", e);
+    }
+  }
+
   function record(trigger, run, payload, delivery = "") {
     try {
       if (trigger.kind !== "webhook" || trigger.webhook?.githubComments !== true || trigger.target?.type !== "mission") return;
@@ -365,7 +406,7 @@ export function createPrReviewComments({
         ...pr,
         missionId: run.missionId || null,
         commentId: prev?.commentId || null,
-        previous: Boolean(prev),
+        previous: prev && run.approvedAt && prev.triggerRunId === run.id ? Boolean(prev.previous) : Boolean(prev),
         fixedState,
         reason: fixedState ? String(run.reason || "") : "",
         published: null,
@@ -492,7 +533,7 @@ export function createPrReviewComments({
   }
 
   function desired(rec) {
-    if (rec.fixedState) return { state: rec.fixedState, mission: null, final: true };
+    if (rec.fixedState) return { state: rec.fixedState, mission: null, final: rec.fixedState !== "waiting_approval" };
     let m = null;
     try { m = missions.get(rec.missionId); }
     catch (e) {
@@ -639,6 +680,7 @@ export function createPrReviewComments({
 
   return {
     record,
+    recordApproval,
     tick,
     idle: () => chain,
     start() {

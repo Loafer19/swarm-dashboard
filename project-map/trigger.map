@@ -31,3 +31,19 @@ flow trigger-manage
   via: server/routes/triggers.js server/store/triggers.js server/store/cron.js
   effects: writes table:triggers and table:trigger_runs
   check: node scripts/smoke/triggers.mjs
+
+flow trigger-approval
+  given: a trigger with approval required
+  when: the trigger fires from cron, a webhook or an event, and a human approves or rejects the pending run in the Inbox, in Telegram or through the API
+  then: the fire waits as waiting_approval without launching, approve launches the rendered target once, reject marks it rejected, and an expired request never launches
+  steps: trigger.fire
+  via: server/store/triggers.js server/routes/triggers.js server/store/runtime.js server/adapters/telegram.js
+  effects: writes table:trigger_runs
+  check: node scripts/smoke/trigger-approval.mjs
+
+flow trigger-approval-api
+  when: GET /api/triggers/pending-approvals, POST /api/triggers/:id/runs/:runId/approve or POST /api/triggers/:id/runs/:runId/reject
+  then: pending trigger approvals are listed, a pending run is approved and launched once, or a pending run is rejected
+  via: server/routes/triggers.js server/store/triggers.js
+  effects: writes table:trigger_runs
+  check: node scripts/smoke/trigger-approval.mjs

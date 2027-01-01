@@ -96,12 +96,20 @@ Limits: `SWARM_ARTIFACT_MAX_BYTES` (default 25 MB) per file, `SWARM_ARTIFACT_MIS
 
 **Follow-up mission**: on a finished mission use **Follow-up** (header, Result block, or the Telegram mission card link). New Mission opens with the same projects, repo and base branch, the Full-Stack PR Squad topology, an empty goal, and checkboxes for the parent's report, its files and items parsed from the report. `POST /api/missions` accepts `parentMissionId`, `followUp: true`, `inputArtifactIds` and `inputItems`. Parent artifacts are passed **by reference**: the supervisor and workers get a short list (id, type, title, size, summary), the selected items, and an excerpt of the report of at most 1k chars, plus curl instructions to fetch full content with the run token. The mission page shows "Follow-up of …" and the parent lists its follow-ups.
 
+## Pull requests and reviews
+
+Swarm missions and playbooks open pull requests as drafts by default (`gh pr create --draft`). The PR review trigger ignores drafts and fires on `ready_for_review`, so mark a pull request **Ready for review** to start the Swarm review. To run the review again on the same commit, use `gh pr ready N --undo && gh pr ready N`.
+
+## Triggers
+
+A trigger can require approval before launch (`approval: { required: true, expiresHours: 24 }`, set in the trigger editor under Execution Policy). When such a trigger fires from cron, a webhook or an event, it does not start the mission or playbook. The run is saved as `waiting_approval` with the rendered target and appears in the Attention Inbox and as a Telegram card with **Approve** and **Reject**. Approve launches exactly what would have launched, once; reject marks the run `rejected`; a request that nobody decides expires after `expiresHours` (1 to 720, default 24) and never launches. "Fire now" launches directly. The cooldown counts from the fire time. With concurrency `skip` or `queue`, a pending request blocks later fires, and a repeated fire for the same pull request (the same day for cron, or the same body for other webhooks) is skipped as `approval_pending`. For GitHub PR review webhooks with comments enabled, the single review comment says the review is waiting for approval. API: `GET /api/triggers/pending-approvals`, `POST /api/triggers/:id/runs/:runId/approve`, `POST /api/triggers/:id/runs/:runId/reject`.
+
 ## Releases
 
 1. Create a branch `release/x.y.z` from `main`.
 2. Set `version` to `x.y.z` in the root `package.json`, `server/package.json`, `web/package.json` and the corresponding entries in `package-lock.json`.
 3. In `CHANGELOG.md`, move the `## [Unreleased]` entries into a new `## [x.y.z] - YYYY-MM-DD` section and update the comparison links at the bottom.
-4. Open a PR and merge it into `main`. The [Release workflow](../.github/workflows/release.yml) creates the tag `vX.Y.Z` and publishes a GitHub Release with the notes from that changelog section. If needed, run the workflow manually from `main` under Actions → Release.
+4. Open a PR and merge it into `main`. The [Release workflow](../.github/workflows/release.yml) creates the tag `vX.Y.Z` and publishes a GitHub Release with the notes from that changelog section. The release title is `vX.Y.Z — <summary>`, where the summary is the first non-empty line under the version heading (just `vX.Y.Z` when the section starts with a subsection). If needed, run the workflow manually from `main` under Actions → Release.
 
 ## Data
 

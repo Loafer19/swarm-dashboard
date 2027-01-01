@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Trigger option **Require approval before launch**: cron, webhook and event fires wait as `waiting_approval` in the Attention Inbox and in Telegram with Approve / Reject, expire after a configurable time (default 24 hours), and launch once when approved.
+
+### Changed
+- Missions and playbooks open pull requests as drafts by default (`gh pr create --draft`); mark a PR ready for review to start the Swarm review.
+- The Release workflow titles each GitHub Release "vX.Y.Z — <summary>" from the first line under the version heading in this changelog.
+
 ## [0.6.0] - 2027-01-02
 
 Project map and UI standard.

@@ -118,7 +118,7 @@ function pruneTriggerRuns(days, now) {
   if (!(days > 0)) return 0;
   const cutoff = new Date(now - days * DAY).toISOString();
   const db = openDatabase();
-  const res = db.prepare("DELETE FROM trigger_runs WHERE ts < ?").run(cutoff);
+  const res = db.prepare("DELETE FROM trigger_runs WHERE ts < ? AND status NOT IN ('waiting_approval', 'approving')").run(cutoff);
   return Number(res.changes || 0);
 }
 

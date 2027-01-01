@@ -63,7 +63,7 @@ export function presetPlaybooks() {
       steps: [
         step("bf-plan", "Planner", "You are the planner. Investigate this bug and write a short fix plan with the files to touch and how to verify it.\n\nTask:\n{{task}}", 60, { dependsOn: [] }),
         step("bf-code", "Coder", "You are the coder. Implement the fix from the plan below, add or update tests, and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan from the previous step:\n{{prev_output}}", 180, { dependsOn: ["bf-plan"] }),
-        step("bf-review", "Reviewer", "You are the reviewer. Review the fix below against the task, run the checks, and if it is good push the branch and open a pull request.\n\nTask:\n{{task}}\n\nFix summary:\n{{prev_output}}", 90, { dependsOn: ["bf-code"] }),
+        step("bf-review", "Reviewer", "You are the reviewer. Review the fix below against the task, run the checks, and if it is good push the branch and open a draft pull request (`gh pr create --draft`).\n\nTask:\n{{task}}\n\nFix summary:\n{{prev_output}}", 90, { dependsOn: ["bf-code"] }),
       ],
       createdAt: at,
       updatedAt: at,
@@ -78,7 +78,7 @@ export function presetPlaybooks() {
         step("fu-plan", "Planner", "You are the planner. Break this feature into implementation steps and acceptance criteria.\n\nTask:\n{{task}}", 90, { dependsOn: [] }),
         step("fu-code", "Coder", "You are the coder. Implement the feature according to the plan and commit to a branch. Do not push yet.\n\nTask:\n{{task}}\n\nPlan:\n{{prev_output}}", 300, { dependsOn: ["fu-plan"] }),
         step("fu-ui", "UI/UX Auditor", "You are the UI/UX auditor. Open the preview in a browser at desktop and mobile widths, check the feature against the task, fix visual issues, and report findings.\n\nTask:\n{{task}}\n\nImplementation:\n{{prev_output}}", 180, { dependsOn: ["fu-code"] }),
-        step("fu-review", "Reviewer", "You are the reviewer. Review the code and the UI audit, and if everything is good push the branch and open a pull request.\n\nTask:\n{{task}}\n\nAudit:\n{{prev_output}}", 90, { dependsOn: ["fu-ui"] }),
+        step("fu-review", "Reviewer", "You are the reviewer. Review the code and the UI audit, and if everything is good push the branch and open a draft pull request (`gh pr create --draft`).\n\nTask:\n{{task}}\n\nAudit:\n{{prev_output}}", 90, { dependsOn: ["fu-ui"] }),
       ],
       createdAt: at,
       updatedAt: at,
@@ -187,13 +187,13 @@ export function presetPlaybooks() {
           type: "mission",
           label: "Fix",
           agentId: null,
-          promptTemplate: "Implement the approved fixes for: {{task}}. Open a clean PR.",
+          promptTemplate: "Implement the approved fixes for: {{task}}. Open a clean draft PR (`gh pr create --draft`).",
           requireApproval: false,
           gate: false,
           gateConfig: null,
           mission: cleanMissionConfig({
             topologyId: "preset-hub-spoke",
-            goalTemplate: "Implement the approved fixes for: {{task}}. Open a clean PR.",
+            goalTemplate: "Implement the approved fixes for: {{task}}. Open a clean draft PR (`gh pr create --draft`).",
             autonomyPolicy: "full_auto",
             budgetCapUsd: 12,
             maxCycles: 6,
@@ -366,6 +366,31 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
     return pool ? "paperclip" : "demo";
   };
 
+  // Stored playbooks seeded before draft-by-default still carry the old PR wording.
+  // Only the untouched preset sentences are rewritten; edited prompts stay as they are.
+  const DRAFT_PR_REWRITES = [
+    ["if it is good push the branch and open a pull request.", "if it is good push the branch and open a draft pull request (`gh pr create --draft`)."],
+    ["push the branch and open a pull request.", "push the branch and open a draft pull request (`gh pr create --draft`)."],
+    ["Open a clean PR.", "Open a clean draft PR (`gh pr create --draft`)."],
+  ];
+  function rewriteDraftPrText(p) {
+    let changed = false;
+    const fix = (text) => {
+      if (typeof text !== "string") return text;
+      let out = text;
+      for (const [from, to] of DRAFT_PR_REWRITES) out = out.split(from).join(to);
+      if (out !== text) changed = true;
+      return out;
+    };
+    for (const st of Array.isArray(p?.steps) ? p.steps : []) {
+      if (!st || typeof st !== "object") continue;
+      if ("promptTemplate" in st) st.promptTemplate = fix(st.promptTemplate);
+      if ("prompt" in st) st.prompt = fix(st.prompt);
+      if (st.mission && typeof st.mission === "object" && "goalTemplate" in st.mission) st.mission.goalTemplate = fix(st.mission.goalTemplate);
+    }
+    return changed;
+  }
+
   // Defaults are seeded once. After that every stored playbook is an ordinary
   // playbook; deleting one is permanent until the user restores defaults.
   function loadPlaybooks() {
@@ -382,6 +407,7 @@ export function createPlaybooks({ memory, refresh, missions = null, projects = n
           delete next.builtin;
           changed = true;
         }
+        if (rewriteDraftPrText(next)) changed = true;
         playbooks.push(next);
       }
       if (changed) savePlaybooks();

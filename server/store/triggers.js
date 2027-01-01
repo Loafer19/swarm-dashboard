@@ -163,6 +163,15 @@ function normalizeTriggerInput(input = {}, existing = null) {
     ? String(input.concurrency ?? existing?.concurrency ?? "skip").toLowerCase()
     : "skip";
   const cooldownSec = Math.round(clamp(input.cooldownSec ?? existing?.cooldownSec ?? 0, 0, 86400, 0));
+  const rawApproval = input.approval !== undefined ? input.approval : existing?.approval;
+  const approvalObj = rawApproval && typeof rawApproval === "object" ? rawApproval : null;
+  const approval = {
+    required: approvalObj ? approvalObj.required === true : rawApproval === true,
+    expiresHours: Math.round(clamp(
+      approvalObj?.expiresHours ?? existing?.approval?.expiresHours ?? 24,
+      1, 720, 24
+    )),
+  };
 
   let cron = null;
   if (kind === "cron") {
@@ -258,10 +267,13 @@ function normalizeTriggerInput(input = {}, existing = null) {
     };
   }
 
-  return { name, kind, enabled, concurrency, cooldownSec, cron, webhook, event, target };
+  return { name, kind, enabled, concurrency, cooldownSec, approval, cron, webhook, event, target };
 }
 
 export function createTriggers({ memory = {}, missions = null, playbooks = null, projects = null, tickMs = 15000 } = {}) {
+  // Optional hooks set by app.js: attention refresh and Telegram cards for pending approvals.
+  let onApprovalChange = null;
+  let approvalNotifier = null;
   let missionsRef = missions;
   let playbooksRef = playbooks;
   let projectsRef = projects;
@@ -367,11 +379,75 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     d.prepare("INSERT INTO trigger_runs (id, trigger_id, ts, status, data) VALUES (?, ?, ?, ?, ?)")
       .run(run.id, run.triggerId, run.ts, run.status, JSON.stringify(run));
     // Trim old runs per trigger to keep DB bounded
+    // Pending approvals are never trimmed by later fires.
     d.prepare(
-      "DELETE FROM trigger_runs WHERE trigger_id = ? AND id NOT IN (SELECT id FROM trigger_runs WHERE trigger_id = ? ORDER BY ts DESC, rowid DESC LIMIT ?)"
+      "DELETE FROM trigger_runs WHERE trigger_id = ? AND status NOT IN ('waiting_approval', 'approving') AND id NOT IN (SELECT id FROM trigger_runs WHERE trigger_id = ? ORDER BY ts DESC, rowid DESC LIMIT ?)"
     ).run(run.triggerId, run.triggerId, MAX_RUNS_PER_TRIGGER);
     try { memory.sendAll?.({ type: "trigger_run", run }); } catch {}
     return run;
+  }
+
+  function readRun(runId) {
+    const row = db().prepare("SELECT data FROM trigger_runs WHERE id = ?").get(String(runId));
+    return row ? JSON.parse(row.data) : null;
+  }
+
+  function updateRun(run) {
+    db().prepare("UPDATE trigger_runs SET status = ?, data = ? WHERE id = ?").run(run.status, JSON.stringify(run), run.id);
+    try { memory.sendAll?.({ type: "trigger_run", run }); } catch {}
+    return run;
+  }
+
+  function notifyApprovalChange() {
+    try { onApprovalChange?.(); } catch {}
+  }
+
+  function pendingRuns(triggerId = null) {
+    const rows = triggerId
+      ? db().prepare("SELECT data FROM trigger_runs WHERE trigger_id = ? AND status = 'waiting_approval' ORDER BY ts ASC, rowid ASC").all(String(triggerId))
+      : db().prepare("SELECT data FROM trigger_runs WHERE status = 'waiting_approval' ORDER BY ts ASC, rowid ASC").all();
+    return rows.map((r) => JSON.parse(r.data));
+  }
+
+  // Pending runs past their expiry become expired and never launch.
+  function expirePending(now = Date.now()) {
+    for (const run of pendingRuns()) {
+      if (!run.expiresAt || new Date(run.expiresAt).getTime() > now) continue;
+      settleApproval(readOneRaw(run.triggerId), run, "expired", "approval_expired");
+    }
+  }
+
+  function settleApproval(trigger, run, status, reason, extra = {}) {
+    const next = { ...run, ...extra, status, reason, decidedAt: nowIso() };
+    const claimed = db().prepare("UPDATE trigger_runs SET status = ?, data = ? WHERE id = ? AND status = 'waiting_approval'")
+      .run(next.status, JSON.stringify(next), run.id);
+    if (!claimed.changes) return readRun(run.id) || run;
+    try { memory.sendAll?.({ type: "trigger_run", run: next }); } catch {}
+    if (trigger) {
+      trigger.lastResult = { status, reason, missionId: next.missionId || null, pipelineRunId: next.pipelineRunId || null, at: next.decidedAt };
+      trigger.updatedAt = nowIso();
+      writeTrigger(trigger);
+      try { memory.sendAll?.({ type: "trigger", trigger: stripSecret(trigger) }); } catch {}
+      if (run.githubComment && trigger.webhook?.githubComments === true && prComments?.recordApproval) {
+        prComments.recordApproval(trigger, next, run.approvalPayload || null);
+      }
+    }
+    notifyApprovalChange();
+    try { approvalNotifier?.resolved?.(trigger, next); } catch {}
+    setTimeout(() => { try { drainQueue(run.triggerId); } catch {} }, 50).unref?.();
+    return next;
+  }
+
+  // Same trigger + same PR (or same source mission/pipeline, same day for cron, or same webhook body) is one pending request.
+  function approvalDedupeKey(trigger, { payload = null, event = null } = {}) {
+    const pr = payload?.pull_request?.number ?? payload?.number ?? payload?.issue?.number;
+    if (pr != null && pr !== "") return "pr:" + String(pr);
+    const src = event?.mission?.id || event?.pipeline?.id;
+    if (src) return "event:" + String(src);
+    if (trigger.kind !== "cron") {
+      return "payload:" + crypto.createHash("sha256").update(JSON.stringify(payload ?? event ?? null)).digest("hex");
+    }
+    return "date:" + formatZonedDate(new Date(), trigger.cron?.tz || DEFAULT_TZ);
   }
 
   function decorate(t) {
@@ -462,6 +538,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     });
     queues.delete(String(id));
     saveQueues();
+    notifyApprovalChange();
     rateWindows.delete(String(id));
     try { memory.sendAll?.({ type: "trigger_deleted", id: String(id) }); } catch {}
     return { removed: true, id: String(id) };
@@ -541,7 +618,8 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
   function executeTrigger(trigger, options = {}) {
     const run = executeTriggerInner(trigger, options);
     if (prComments && options.githubComment && trigger.webhook?.githubComments === true) {
-      prComments.record(trigger, run, options.payload, options.delivery || "");
+      if (run.status === "waiting_approval" && prComments.recordApproval) prComments.recordApproval(trigger, run, options.payload);
+      else if (!(run.status === "skipped" && run.reason === "approval_pending")) prComments.record(trigger, run, options.payload, options.delivery || "");
     }
     return run;
   }
@@ -556,10 +634,12 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     ignoreGuards = false,
     githubComment = false,
     delivery = "",
+    approvedLaunch = null,
+    runId = null,
   } = {}) {
     const ts = nowIso();
     const baseRun = {
-      id: uid("trun"),
+      id: runId || uid("trun"),
       triggerId: trigger.id,
       triggerName: trigger.name,
       kind: fireKind,
@@ -586,7 +666,16 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
           return recordResult(trigger, { ...baseRun, status: "skipped", reason: "cooldown" });
         }
       }
-      if (trigger.concurrency !== "allow" && hasActiveRunForTrigger(trigger.id)) {
+      expirePending();
+      // A run waiting for approval occupies the trigger like an active run.
+      const pendingHere = trigger.approval?.required ? pendingRuns(trigger.id) : [];
+      if (pendingHere.length) {
+        const key = approvalDedupeKey(trigger, { payload, event });
+        if (pendingHere.some((r) => r.dedupeKey === key)) {
+          return recordResult(trigger, { ...baseRun, status: "skipped", reason: "approval_pending" });
+        }
+      }
+      if (trigger.concurrency !== "allow" && (hasActiveRunForTrigger(trigger.id) || pendingHere.length)) {
         if (trigger.concurrency === "queue") {
           const q = queues.get(trigger.id) || [];
           if (q.length >= MAX_QUEUE_PER_TRIGGER) {
@@ -611,16 +700,22 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
       triggerChainIds: nextChainIds,
     };
 
+    // Approval gate: render the target now and hold it until a human approves.
+    // "Fire now" is already a human action, so manual fires launch directly.
+    if (!approvedLaunch && fireKind !== "manual" && trigger.approval?.required) {
+      return holdForApproval(trigger, baseRun, ctx, triggerMeta, { payload, event, githubComment, delivery });
+    }
+
     try {
-      if (trigger.target.type === "mission") {
+      if ((approvedLaunch ? approvedLaunch.type : trigger.target.type) === "mission") {
         if (!missionsRef || typeof missionsRef.create !== "function") {
           throw new Error("missions engine unavailable");
         }
-        const mt = trigger.target.missionTemplate || {};
-        const goal = renderTemplate(mt.goal || "", ctx).trim();
-        const projectId = resolveMissionProjectId(mt, payload);
+        const mt = approvedLaunch ? approvedLaunch : (trigger.target.missionTemplate || {});
+        const goal = approvedLaunch ? approvedLaunch.goal : renderTemplate(mt.goal || "", ctx).trim();
+        const projectId = approvedLaunch ? approvedLaunch.projectId : resolveMissionProjectId(mt, payload);
         if (!goal) throw new Error("rendered mission goal is empty");
-        const title = renderTemplate(mt.title || trigger.name, ctx).trim().slice(0, 100);
+        const title = approvedLaunch ? approvedLaunch.title : renderTemplate(mt.title || trigger.name, ctx).trim().slice(0, 100);
         const created = missionsRef.create({
           title,
           goal,
@@ -633,26 +728,171 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
           autonomyPolicy: mt.autonomyPolicy,
           requireIntegrationGate: mt.requireIntegrationGate !== false,
           reviewOnly: mt.reviewOnly === true,
-          ...triggerMeta,
+          ...(approvedLaunch?.triggerMeta || triggerMeta),
         });
+        if (approvedLaunch) return finishApproved(trigger, baseRun, { missionId: created.id });
         return recordResult(trigger, { ...baseRun, status: "fired", missionId: created.id });
       } else {
         if (!playbooksRef || typeof playbooksRef.start !== "function") {
           throw new Error("playbooks engine unavailable");
         }
+        const task = approvedLaunch ? approvedLaunch.task : renderTemplate(trigger.target.taskText || "", ctx).trim();
+        if (!task) throw new Error("rendered playbook task is empty");
+        const started = playbooksRef.start(approvedLaunch ? approvedLaunch.playbookId : trigger.target.playbookId, {
+          task,
+          projectId: approvedLaunch ? (approvedLaunch.projectId || undefined) : (trigger.target.projectId || undefined),
+          budgetCapUsd: approvedLaunch ? (approvedLaunch.budgetCapUsd ?? undefined) : (trigger.target.budgetCapUsd != null ? trigger.target.budgetCapUsd : undefined),
+          ...(approvedLaunch?.triggerMeta || triggerMeta),
+        });
+        if (approvedLaunch) return finishApproved(trigger, baseRun, { pipelineRunId: started.id });
+        return recordResult(trigger, { ...baseRun, status: "fired", pipelineRunId: started.id });
+      }
+    } catch (e) {
+      if (approvedLaunch) return finishApproved(trigger, baseRun, { status: "error", reason: String(e?.message || e).slice(0, 300) });
+      return recordResult(trigger, { ...baseRun, status: "error", reason: String(e?.message || e).slice(0, 300) });
+    }
+  }
+
+  function finishApproved(trigger, baseRun, patch) {
+    const prev = readRun(baseRun.id) || baseRun;
+    const next = { ...prev, status: "fired", reason: null, missionId: null, pipelineRunId: null, ...patch, launchedAt: nowIso() };
+    if (next.status === "fired") {
+      trigger.fireCount = Number(trigger.fireCount || 0) + 1;
+    }
+    trigger.lastResult = { status: next.status, reason: next.reason || null, missionId: next.missionId || null, pipelineRunId: next.pipelineRunId || null, at: next.launchedAt };
+    trigger.updatedAt = nowIso();
+    writeTrigger(trigger);
+    updateRun(next);
+    try { memory.sendAll?.({ type: "trigger", trigger: stripSecret(trigger) }); } catch {}
+    notifyApprovalChange();
+    if (next.githubComment && trigger.webhook?.githubComments === true && prComments) {
+      prComments.record(trigger, next, next.approvalPayload || null, "");
+    }
+    try { approvalNotifier?.resolved?.(trigger, next); } catch {}
+    setTimeout(() => { try { drainQueue(trigger.id); } catch {} }, 50).unref?.();
+    return next;
+  }
+
+  function holdForApproval(trigger, baseRun, ctx, triggerMeta, { payload, event, githubComment, delivery }) {
+    let launch;
+    try {
+      if (trigger.target.type === "mission") {
+        const mt = trigger.target.missionTemplate || {};
+        const goal = renderTemplate(mt.goal || "", ctx).trim();
+        if (!goal) throw new Error("rendered mission goal is empty");
+        launch = {
+          type: "mission",
+          title: renderTemplate(mt.title || trigger.name, ctx).trim().slice(0, 100),
+          goal,
+          projectId: resolveMissionProjectId(mt, payload),
+          topologyId: mt.topologyId || null,
+          budgetCapUsd: mt.budgetCapUsd,
+          maxTokens: mt.maxTokens,
+          maxCycles: mt.maxCycles,
+          maxWorkers: mt.maxWorkers,
+          autonomyPolicy: mt.autonomyPolicy,
+          requireIntegrationGate: mt.requireIntegrationGate !== false,
+          reviewOnly: mt.reviewOnly === true,
+        };
+      } else {
         const task = renderTemplate(trigger.target.taskText || "", ctx).trim();
         if (!task) throw new Error("rendered playbook task is empty");
-        const started = playbooksRef.start(trigger.target.playbookId, {
-          task,
-          projectId: trigger.target.projectId || undefined,
-          budgetCapUsd: trigger.target.budgetCapUsd != null ? trigger.target.budgetCapUsd : undefined,
-          ...triggerMeta,
-        });
-        return recordResult(trigger, { ...baseRun, status: "fired", pipelineRunId: started.id });
+        launch = { type: "playbook", playbookId: trigger.target.playbookId, task, projectId: trigger.target.projectId || "", budgetCapUsd: trigger.target.budgetCapUsd != null ? trigger.target.budgetCapUsd : null };
       }
     } catch (e) {
       return recordResult(trigger, { ...baseRun, status: "error", reason: String(e?.message || e).slice(0, 300) });
     }
+    const hours = Number(trigger.approval?.expiresHours) || 24;
+    const summary = launch.type === "mission" ? launch.goal : launch.task;
+    const run = {
+      ...baseRun,
+      status: "waiting_approval",
+      reason: "approval_required",
+      dedupeKey: approvalDedupeKey(trigger, { payload, event }),
+      expiresAt: new Date(Date.now() + hours * 3600000).toISOString(),
+      target: {
+        type: launch.type,
+        title: launch.type === "mission" ? launch.title : (trigger.name || ""),
+        summary: String(summary || "").slice(0, 600),
+        projectId: launch.projectId || null,
+        playbookId: launch.playbookId || null,
+      },
+      launch: { ...launch, triggerMeta },
+      githubComment: Boolean(githubComment),
+      approvalPayload: githubComment && payload ? payload : null,
+      delivery: delivery || "",
+    };
+    // Cooldown counts from the moment the trigger fired, not from the approval.
+    trigger.lastFiredAt = baseRun.ts;
+    const saved = recordResult(trigger, run);
+    notifyApprovalChange();
+    try { approvalNotifier?.pending?.(stripSecret(trigger), saved); } catch {}
+    return saved;
+  }
+
+  function approveRun(triggerId, runId, { actor = "dashboard" } = {}) {
+    expirePending();
+    const trigger = readOneRaw(triggerId);
+    if (!trigger) throw bad("trigger not found", 404);
+    const run = readRun(runId);
+    if (!run || run.triggerId !== String(triggerId)) throw bad("trigger run not found", 404);
+    if (run.status !== "waiting_approval") {
+      // Idempotent: a second approve returns the earlier decision without launching again.
+      if (["fired", "error", "approving"].includes(run.status) && run.approvedAt) return { run, launched: false, trigger: get(triggerId) };
+      throw bad("run is " + run.status + ", not waiting for approval", 409);
+    }
+    // Claim the run before launching so concurrent approvals cannot launch twice.
+    const claimed = { ...run, status: "approving", approvedAt: nowIso(), approvedBy: String(actor || "dashboard").slice(0, 40) };
+    const res = db().prepare("UPDATE trigger_runs SET status = 'approving', data = ? WHERE id = ? AND status = 'waiting_approval'")
+      .run(JSON.stringify(claimed), run.id);
+    if (!res.changes) {
+      const cur = readRun(runId);
+      return { run: cur, launched: false, trigger: get(triggerId) };
+    }
+    const launch = run.launch || {};
+    const meta = launch.triggerMeta || {};
+    const out = executeTriggerInner(trigger, {
+      fireKind: run.kind,
+      chainDepth: Number(meta.triggerChainDepth || 1) - 1,
+      chainIds: Array.isArray(meta.triggerChainIds) ? meta.triggerChainIds.slice(0, -1) : [],
+      sourceEvent: run.sourceEvent,
+      ignoreGuards: true,
+      approvedLaunch: launch,
+      runId: run.id,
+      payload: run.approvalPayload || null,
+    });
+    return { run: out, launched: out.status === "fired", trigger: get(triggerId) };
+  }
+
+  function rejectRun(triggerId, runId, { actor = "dashboard" } = {}) {
+    expirePending();
+    const trigger = readOneRaw(triggerId);
+    if (!trigger) throw bad("trigger not found", 404);
+    const run = readRun(runId);
+    if (!run || run.triggerId !== String(triggerId)) throw bad("trigger run not found", 404);
+    if (run.status === "rejected") return { run, trigger: get(triggerId) };
+    if (run.status !== "waiting_approval") throw bad("run is " + run.status + ", not waiting for approval", 409);
+    const next = settleApproval(trigger, { ...run, rejectedBy: String(actor || "dashboard").slice(0, 40) }, "rejected", "approval_rejected");
+    if (next.status !== "rejected") throw bad("run is " + next.status + ", not waiting for approval", 409);
+    return { run: next, trigger: get(triggerId) };
+  }
+
+  function listPendingApprovals() {
+    expirePending();
+    const names = new Map(readAllRaw().map((t) => [t.id, t]));
+    return pendingRuns().filter((r) => names.has(r.triggerId)).map((r) => ({
+      id: r.id,
+      triggerId: r.triggerId,
+      triggerName: names.get(r.triggerId)?.name || r.triggerName,
+      kind: r.kind,
+      sourceEvent: r.sourceEvent || null,
+      targetType: r.target?.type || "mission",
+      title: r.target?.title || "",
+      summary: r.target?.summary || "",
+      projectId: r.target?.projectId || null,
+      since: r.ts,
+      expiresAt: r.expiresAt || null,
+    }));
   }
 
   // Mission project for a trigger fire. The template's project wins while it still exists.
@@ -742,6 +982,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     const t = readOneRaw(triggerId);
     if (!t || !t.enabled) return;
     if (hasActiveRunForTrigger(triggerId)) return;
+    if (t.concurrency !== "allow" && pendingRuns(triggerId).length) return;
     const next = q.shift();
     if (!q.length) queues.delete(triggerId);
     // Persist before starting so a crash mid-start cannot replay the same delivery.
@@ -920,7 +1161,7 @@ function storedMission(id) {
     setTimeout(() => { try { tickCron(); } catch {} }, 1500).unref?.();
     // Resume queues persisted before a restart, and sweep queues whose mission ended while down.
     setTimeout(() => { try { drainAllQueues(); } catch {} }, 2500).unref?.();
-    timer = setInterval(() => { try { tickCron(); drainAllQueues(); } catch {} }, Math.max(2000, tickMs));
+    timer = setInterval(() => { try { tickCron(); drainAllQueues(); expirePending(); } catch {} }, Math.max(2000, tickMs));
     timer.unref?.();
   }
 
@@ -951,5 +1192,13 @@ function storedMission(id) {
     setMissions: (m) => { missionsRef = m; },
     setPlaybooks: (p) => { playbooksRef = p; },
     setProjects: (p) => { projectsRef = p; },
+    approveRun,
+    rejectRun,
+    listPendingApprovals,
+    expirePending,
+    setApprovalHooks: ({ onChange = null, notifier = null } = {}) => {
+      if (onChange) onApprovalChange = onChange;
+      if (notifier) approvalNotifier = notifier;
+    },
   };
 }

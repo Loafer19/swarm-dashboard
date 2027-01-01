@@ -1669,7 +1669,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       ...(m.adapterMode !== "demo" ? ["", renderArtifactApiBlock(m, { kind: "worker", role: w.role })] : []),
       ...(m.adapterMode === "local" && isCodeWorker(w) ? [
         "",
-        "Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it with `gh pr create`.",
+        "Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it as a draft pull request with `gh pr create --draft`, unless the task explicitly asks for a ready PR. A draft does not start the automatic Swarm review; a human marks it ready for review.",
       ] : []),
     ].join("\n");
     const footer = "---\nMission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.";

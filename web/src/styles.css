@@ -6073,3 +6073,8 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 }
 [data-theme="anime"] .graph-tool[aria-pressed="true"],
 [data-theme="paper"] .graph-tool[aria-pressed="true"] { border-color: var(--accent); }
+
+/* Trigger approval toggle: 44px touch target on mobile. */
+@media (max-width: 720px), (pointer: coarse) {
+  .trigger-approval-toggle .ui-switch-row { min-height: var(--touch-min); min-width: var(--touch-min); justify-content: flex-end; }
+}
