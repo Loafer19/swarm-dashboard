@@ -61,9 +61,15 @@ export function requestIsHttps(req) {
   return first === "https";
 }
 
+export function publicUrlIsHttps(env) {
+  return /^https:\/\//i.test(String(envOf(env).SWARM_PUBLIC_URL || "").trim());
+}
+
 export function sessionCookieHeader(value, req, { maxAge, sameSite = true } = {}) {
   const parts = ["swarm_session=" + value, "HttpOnly"];
-  if (requestIsHttps(req)) parts.push("Secure");
+  // Secure when this hop is already HTTPS, or when the public URL is https://
+  // so a TLS terminator that omits X-Forwarded-Proto still marks the cookie.
+  if (requestIsHttps(req) || publicUrlIsHttps()) parts.push("Secure");
   if (sameSite) parts.push("SameSite=Lax");
   parts.push("Path=/", "Max-Age=" + maxAge);
   return parts.join("; ");

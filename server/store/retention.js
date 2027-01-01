@@ -5,8 +5,10 @@
 // playbooks and triggers themselves are never deleted; only large text inside
 // old finished records is trimmed. Every window is env-configurable; 0 disables
 // that particular rule.
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { openDatabase, databaseFilePath } from "./db.js";
 import { dataDir, readJson, writeJson } from "./data-dir.js";
 import { pruneSyncEventsBefore, syncEventStats } from "./sync-log.js";
@@ -144,18 +146,29 @@ function pruneLogFiles(days, now, activeRunIds) {
   return { files, bytes };
 }
 
+const VACUUM_SCRIPT = fileURLToPath(new URL("./vacuum-child.js", import.meta.url));
+let vacuumChild = null;
+
+// VACUUM takes an exclusive lock. Run it in a child so the request path and
+// the retention timer only do the incremental deletes above.
 function maybeVacuum(cfg, state, now, force = false) {
   if (!(cfg.vacuumHours > 0) && !force) return null;
   const last = state.lastVacuumAt ? Date.parse(state.lastVacuumAt) : 0;
   if (!force && Number.isFinite(last) && now - last < cfg.vacuumHours * 3600000) return null;
-  const db = openDatabase();
-  const before = fileSize(databaseFilePath());
-  try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* checkpoint is best effort */ }
-  try { db.exec("PRAGMA optimize"); } catch { /* ignore */ }
-  db.exec("VACUUM");
-  try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* ignore */ }
+  if (vacuumChild && vacuumChild.exitCode == null && vacuumChild.signalCode == null) {
+    return { mode: "child", started: false, reason: "already_running" };
+  }
+  const file = databaseFilePath();
+  const child = spawn(process.execPath, [VACUUM_SCRIPT], {
+    env: { SWARM_VACUUM_DB: file },
+    detached: true,
+    stdio: "ignore",
+  });
+  child.on("error", () => {});
+  child.unref();
+  vacuumChild = child;
   state.lastVacuumAt = new Date(now).toISOString();
-  return { beforeBytes: before, afterBytes: fileSize(databaseFilePath()) };
+  return { mode: "child", started: true };
 }
 
 // engines: { missions, playbooks, local }

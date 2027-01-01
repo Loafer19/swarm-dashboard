@@ -292,16 +292,31 @@ export function isNodeOnline(nodeId) {
   return Boolean(node && node.status === "online" && node.socket && node.socket.readyState === 1);
 }
 
+function newNodeSecret() {
+  return crypto.randomBytes(32).toString("hex");
+}
+
+// Hostname is not proof of ownership. A matching secret is.
+function nodeSecretMatches(existing, incoming) {
+  const stored = Buffer.from(String(existing?.nodeSecret || ""));
+  const presented = Buffer.from(String(incoming?.nodeSecret || ""));
+  // Compare bytes. A same-length string of multibyte characters must not throw
+  // inside timingSafeEqual or be treated as a match.
+  if (!stored.length || stored.length > 128 || presented.length !== stored.length) return false;
+  return crypto.timingSafeEqual(presented, stored);
+}
+
+// A live, recently heartbeated socket is authoritative. Reclaim only after that
+// socket is closed, the node is offline, or the heartbeat is older than
+// HEARTBEAT_TIMEOUT_MS / 2, and only when the caller presents the node secret.
 function canReclaimNode(existing, incoming, socket) {
   if (!existing) return true;
-  if (!existing.socket || existing.socket === socket || existing.socket.readyState !== 1) return true;
-  if (existing.status !== "online") return true;
+  if (existing.socket === socket) return true;
+  const socketOpen = Boolean(existing.socket && existing.socket.readyState === 1);
   const lastAt = Date.parse(existing.lastHeartbeatAt || "");
-  if (!Number.isFinite(lastAt) || Date.now() - lastAt > HEARTBEAT_TIMEOUT_MS / 2) return true;
-  const incomingHost = String(incoming?.hostname || "").trim().toLowerCase();
-  const existingHost = String(existing.hostname || "").trim().toLowerCase();
-  if (incomingHost && existingHost && incomingHost === existingHost) return true;
-  return false;
+  const fresh = Number.isFinite(lastAt) && Date.now() - lastAt <= HEARTBEAT_TIMEOUT_MS / 2;
+  if (socketOpen && existing.status === "online" && fresh) return false;
+  return nodeSecretMatches(existing, incoming);
 }
 
 function idTaken(id, socket, incoming) {
@@ -449,13 +464,16 @@ function onRegister(ws, msg) {
   const node = {
     ...fieldsFromNode(msg.node),
     id,
+    nodeSecret: prev?.nodeSecret || newNodeSecret(),
     socket: ws,
     status: "online",
     lastHeartbeatAt: nowIso(),
     disconnectTimer: null,
   };
   nodes.set(id, node);
-  send(ws, { type: "register.ok", id });
+  // nodeSecret is returned once per register so the owning process can reconnect.
+  // It is not copied into listNodes() or any other response.
+  send(ws, { type: "register.ok", id, nodeSecret: node.nodeSecret });
 }
 
 function applyMetrics(node, msg) {
@@ -503,27 +521,80 @@ function onRepos(ws, msg) {
   resolveRepoWaiters(node.id, node.repos);
 }
 
-function onDiffResult(msg) {
+const DIFF_FILE_CAP = 200;
+const DIFF_FILE_CHARS = 300;
+const DIFF_STAT_CHARS = 8000;
+const DIFF_NOTE_CHARS = 500;
+
+// Known diff fields only, each bounded, so a worker frame cannot store an
+// unbounded object on the run.
+export function capDiffSummary(summary) {
+  if (summary == null) return null;
+  if (typeof summary !== "object" || Array.isArray(summary)) return null;
+  const changedFiles = [];
+  if (Array.isArray(summary.changedFiles)) {
+    for (const file of summary.changedFiles) {
+      if (typeof file !== "string" || !file) continue;
+      changedFiles.push(file.slice(0, DIFF_FILE_CHARS));
+      if (changedFiles.length >= DIFF_FILE_CAP) break;
+    }
+  }
+  const num = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+  return {
+    changedFiles,
+    insertions: num(summary.insertions),
+    deletions: num(summary.deletions),
+    branch: typeof summary.branch === "string" ? summary.branch.slice(0, 200) : null,
+    worktreePath: typeof summary.worktreePath === "string" ? summary.worktreePath.slice(0, 500) : null,
+    diffStat: typeof summary.diffStat === "string" ? summary.diffStat.slice(0, DIFF_STAT_CHARS) : "",
+    note: typeof summary.note === "string" ? summary.note.slice(0, DIFF_NOTE_CHARS) : null,
+    base: typeof summary.base === "string" ? summary.base.slice(0, 64) : null,
+    capturedAt: typeof summary.capturedAt === "string" ? summary.capturedAt.slice(0, 40) : null,
+  };
+}
+
+function senderNode(ws) {
+  const node = findBySocket(ws);
+  return node && node.socket === ws ? node : null;
+}
+
+function frameFromOwningNode(ws, runId) {
+  const node = senderNode(ws);
+  if (!node || !runId) return null;
+  const handler = handlers.get(runId);
+  if (handler && handler.nodeId !== node.id) return null;
+  return { node, handler };
+}
+
+function onDiffResult(ws, msg) {
   const runId = msg.runId ? String(msg.runId) : "";
-  if (!runId) return;
+  const owned = frameFromOwningNode(ws, runId);
+  if (!owned) return;
   const list = diffWaiters.get(runId);
   if (!list) return;
+  const safe = { ...msg, diffSummary: capDiffSummary(msg.diffSummary) };
   for (const fn of [...list]) {
-    try { fn(msg); } catch { /* the caller already moved on */ }
+    if (fn.nodeId && fn.nodeId !== owned.node.id) continue;
+    try { fn(safe); } catch { /* the caller already moved on */ }
   }
 }
 
-function onRunMessage(msg) {
+function onRunMessage(ws, msg) {
   const runId = msg.runId ? String(msg.runId) : "";
-  if (!runId) return;
-  const handler = handlers.get(runId);
-  if (!handler) return;
-  if (msg.type === "run.started") handler.onStarted?.(msg);
-  else if (msg.type === "run.log") handler.onLog?.(msg);
-  else if (msg.type === "run.usage") handler.onUsage?.(msg);
-  else if (msg.type === "run.done") {
+  const owned = frameFromOwningNode(ws, runId);
+  if (!owned?.handler) return;
+  const safe = Object.prototype.hasOwnProperty.call(msg, "diffSummary")
+    ? { ...msg, diffSummary: capDiffSummary(msg.diffSummary) }
+    : msg;
+  if (safe.type === "run.started") owned.handler.onStarted?.(safe);
+  else if (safe.type === "run.log") owned.handler.onLog?.(safe);
+  else if (safe.type === "run.usage") owned.handler.onUsage?.(safe);
+  else if (safe.type === "run.done") {
     handlers.delete(runId);
-    handler.onDone?.(msg);
+    owned.handler.onDone?.(safe);
   }
 }
 
@@ -536,8 +607,8 @@ export function acceptWorkerConnection(ws) {
     if (msg.type === "register") onRegister(ws, msg);
     else if (msg.type === "heartbeat") onHeartbeat(ws, msg);
     else if (msg.type === "repos") onRepos(ws, msg);
-    else if (msg.type === "run.diff.result") onDiffResult(msg);
-    else if (msg.type === "run.started" || msg.type === "run.log" || msg.type === "run.usage" || msg.type === "run.done") onRunMessage(msg);
+    else if (msg.type === "run.diff.result") onDiffResult(ws, msg);
+    else if (msg.type === "run.started" || msg.type === "run.log" || msg.type === "run.usage" || msg.type === "run.done") onRunMessage(ws, msg);
   });
   ws.on("close", () => {
     const node = findBySocket(ws);
@@ -721,6 +792,7 @@ export function askRunDiff(nodeId, runId, timeoutMs = 2500) {
       resolve(msg || null);
     };
     const onMsg = (msg) => finish(msg);
+    onMsg.nodeId = id;
     const timer = setTimeout(() => finish(null), timeoutMs);
     const list = diffWaiters.get(rid) || [];
     list.push(onMsg);

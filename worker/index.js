@@ -22,6 +22,7 @@ const finishing = new Set();
 let ws = null;
 let registered = false;
 let nodeId = "";
+let nodeSecret = "";
 let inventory = { clis: [], repos: [], at: 0 };
 let heartbeatTimer = null;
 let reconnectTimer = null;
@@ -33,7 +34,49 @@ function redact(text) {
   const secret = process.env.SWARM_WORKER_TOKEN || "";
   let out = String(text ?? "");
   if (secret) out = out.split(secret).join("[redacted]");
+  if (nodeSecret) out = out.split(nodeSecret).join("[redacted]");
   return out;
+}
+
+function nodeSecretFile() {
+  const explicit = process.env.SWARM_WORKER_SECRET_FILE;
+  if (explicit) return explicit;
+  return path.join(os.homedir(), ".config", "swarm-dashboard", "worker-secrets.json");
+}
+
+function hubSecretKey(id) {
+  let hub = String(process.env.SWARM_URL || "");
+  try { hub = normalizeWsUrl(hub); } catch { /* keep the raw url; it is not logged */ }
+  return hub + "\n" + String(id || "");
+}
+
+function readStoredSecret(id) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(nodeSecretFile(), "utf8"));
+    const value = raw && raw.secrets && raw.secrets[hubSecretKey(id)];
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredSecret(id, secret) {
+  if (!id || !secret) return;
+  const file = nodeSecretFile();
+  let data = { secrets: {} };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (parsed && typeof parsed === "object" && parsed.secrets && typeof parsed.secrets === "object") data = parsed;
+  } catch { /* a missing file is the first registration */ }
+  if (!data.secrets || typeof data.secrets !== "object") data.secrets = {};
+  data.secrets[hubSecretKey(id)] = secret;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
+    fs.chmodSync(file, 0o600);
+  } catch (err) {
+    logErr("swarm-worker: could not store node secret (" + (err?.code || "error") + ")");
+  }
 }
 
 function log(text) {
@@ -199,10 +242,13 @@ async function sendRegister(socket) {
   const metrics = hostMetrics();
   if (socket !== ws || socket.readyState !== 1) return;
   const preferred = sanitizeId(process.env.SWARM_WORKER_ID || facts.hostname) || "worker";
+  const requestId = nodeId || preferred;
+  if (!nodeSecret) nodeSecret = readStoredSecret(requestId);
   sendRaw(socket, {
     type: "register",
     node: {
-      id: nodeId || preferred,
+      id: requestId,
+      ...(nodeSecret ? { nodeSecret } : {}),
       name: String(process.env.SWARM_WORKER_NAME || facts.hostname).slice(0, 80),
       hostname: facts.hostname,
       os: facts.os,
@@ -254,6 +300,10 @@ function handleHub(socket, raw) {
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "register.ok") {
     nodeId = String(msg.id || nodeId);
+    if (typeof msg.nodeSecret === "string" && msg.nodeSecret) {
+      nodeSecret = msg.nodeSecret;
+      writeStoredSecret(nodeId, nodeSecret);
+    }
     registered = true;
     attempt = 0;
     flushBuffer();

@@ -114,6 +114,25 @@ const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "don
 const LOG_RING = 800;
 const SAVE_MS = 250;
 const KILL_MS = 5000;
+const MAX_ISSUES = 500;
+const MAX_FINISHED_ISSUES = 400;
+
+// Same rule as runs: once the list passes the cap, keep every open issue and
+// only the newest finished ones. state.issues is newest-first.
+function capIssueList(issues) {
+  if (!Array.isArray(issues) || issues.length <= MAX_ISSUES) return issues;
+  const keep = [];
+  let finished = 0;
+  for (const issue of issues) {
+    const open = issue && !["done", "cancelled"].includes(issue.status);
+    if (open) keep.push(issue);
+    else if (finished < MAX_FINISHED_ISSUES) {
+      keep.push(issue);
+      finished += 1;
+    }
+  }
+  return keep;
+}
 
 const nowIso = () => new Date().toISOString();
 
@@ -296,13 +315,15 @@ export function createLocalCliAdapter({ memory, projects } = {}) {
   function loadState() {
     const raw = readJson(STATE_FILE, null);
     state = raw && typeof raw === "object" ? { ...emptyState(), ...raw } : emptyState();
-    state.issues = Array.isArray(state.issues) ? state.issues : [];
+    state.issues = capIssueList(Array.isArray(state.issues) ? state.issues : []);
     state.runs = Array.isArray(state.runs) ? state.runs : [];
     state.approvals = Array.isArray(state.approvals) ? state.approvals : [];
     state.activity = Array.isArray(state.activity) ? state.activity : [];
     state.comments = state.comments && typeof state.comments === "object" ? state.comments : {};
     state.seq = { issue: 0, approval: 0, activity: 0, comment: 0, ...(state.seq || {}) };
     let changed = false;
+    const loadedIssues = Array.isArray(raw?.issues) ? raw.issues.length : 0;
+    if (state.issues.length !== loadedIssues) changed = true;
     const interruptedEvent = (run, createdAt = nowIso()) => {
       const issue = run.issueId ? state.issues.find((i) => i && i.id === run.issueId) : null;
       return {
@@ -1532,6 +1553,7 @@ async function prepareWorkspace(agent, runId) {
       updatedAt: now,
     };
     state.issues.unshift(issue);
+    state.issues = capIssueList(state.issues);
     pushActivity({
       action: "issue.created",
       entityType: "issue",

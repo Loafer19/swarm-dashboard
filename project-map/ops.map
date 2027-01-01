@@ -17,7 +17,7 @@ flow plugins
 flow storage-retention
   when: GET /api/storage or POST /api/storage/prune
   then: storage stats are returned, or retention prunes growth-only data; missions, projects, playbooks and triggers themselves are not deleted
-  via: server/routes/storage.js server/store/retention.js server/store/sync-log.js
+  via: server/routes/storage.js server/store/retention.js server/store/vacuum-child.js server/store/sync-log.js
   effects: writes retention-state.json, prunes table:sync_events and table:trigger_runs, and updates table:sync_meta
   check: unchecked no dedicated smoke covers storage routes
 
