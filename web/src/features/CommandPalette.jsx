@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Box, CheckSquare, CircleDot, Columns3, Command, Compass, Cpu, Eye, Flame, FolderKanban, GanttChart, Inbox, Layers, LayoutGrid, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal, X } from "lucide-react";
+import { ArrowLeft, Box, CheckSquare, CircleDot, Columns3, Command, Compass, Cpu, Eye, Flame, FolderKanban, GanttChart, Inbox, Layers, LayoutGrid, Pause, Play, PlayCircle, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Square, Tags, Terminal, X } from "lucide-react";
 import { api, missionIsArchived, MISSIONS_LIST_PATH } from "../api.js";
 import { pushToast } from "../toast.js";
-import { Button, Field, Input, Modal, ModalFrame } from "../ui/index.js";
+import { Button, DetailBack, Field, Input, Modal, ModalFrame } from "../ui/index.js";
 
 function normalizeMissionKey(m) {
   const raw = String(m?.title || m?.goal || m?.id || "")
@@ -245,8 +245,7 @@ export default function CommandPalette({
           onSubmit={submitPending}
           title={"Run " + pendingRun.name}
           subtitle="Describe the task for this playbook"
-          onClose={() => setPendingRun(null)}
-          closeLabel="Cancel run"
+          back={<DetailBack onClick={() => setPendingRun(null)} data-action="cancel-run" aria-label="Back to command palette"><ArrowLeft size={14} strokeWidth={1.75} /> Back</DetailBack>}
           footer={<>
             <Button type="button" variant="secondary" size="md" onClick={() => setPendingRun(null)}>Cancel</Button>
             <Button type="submit" variant="primary" size="md" disabled={!task.trim()}>Run</Button>

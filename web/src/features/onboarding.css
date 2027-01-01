@@ -1,7 +1,7 @@
 /* Onboarding modal, checklist and getting-started card. Colors come from theme vars. */
 .ob-backdrop {
   position: fixed; inset: 0; z-index: calc(var(--z-modal, 60) + 5);
-  background: color-mix(in srgb, var(--surface-0) 66%, transparent);
+  background: var(--scrim);
   display: flex; align-items: center; justify-content: center; padding: 16px;
 }
 .ob-modal {
@@ -16,7 +16,7 @@
 }
 .ob-modal:focus { outline: none; }
 .ob-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
-.ob-steps { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.ob-steps { display: flex; gap: 6px; flex: none; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 .ob-step {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   padding: 5px 10px; border-radius: 999px; border: 1px solid transparent;

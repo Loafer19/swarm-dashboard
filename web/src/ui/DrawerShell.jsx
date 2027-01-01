@@ -16,6 +16,7 @@ export function OverlayHeader({
   subtitle = null,
   badge = null,
   titleAs: TitleTag = "h2",
+  titleId = undefined,
   headerActions = null,
   close = null,
 }) {
@@ -31,7 +32,7 @@ export function OverlayHeader({
         {iconNode ? <span className="overlay-head-icon" aria-hidden="true">{iconNode}</span> : null}
         <div className="overlay-head-text">
           <div className="overlay-title-row">
-            <TitleTag className="overlay-title">{title}</TitleTag>
+            <TitleTag className="overlay-title" id={titleId}>{title}</TitleTag>
             {badge != null && badge !== "" ? <span className="overlay-head-badge mono">{badge}</span> : null}
           </div>
           {subtitle ? <p className="overlay-subtitle">{subtitle}</p> : null}

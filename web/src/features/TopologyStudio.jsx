@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Copy, Crown, ExternalLink, Plus, Rocket, Save, Trash2, X } from "lucide-react";
-import { Badge, Button, ConfirmDeleteButton, Hint, Input, ModelTierPicker, Segmented, Select } from "../ui/index.js";
+import { Badge, Button, ConfirmDeleteButton, Field, Hint, Input, ModelTierPicker, Segmented, Select } from "../ui/index.js";
+import { OverlayHeader } from "../ui/DrawerShell.jsx";
 import { pushToast } from "../toast.js";
 import { TopologyCards } from "./TopologyExplain.jsx";
 import {
@@ -415,34 +416,35 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
         </section>
 
         {panelOpen && <aside ref={inspectorRef} className="topo-inspector tm-inspector" data-inspector="1" aria-label="Topology settings">
-          <header className="tm-inspector-head">
-            <h2 className="overlay-title">Settings</h2>
-            <Hint content="Close settings">
-              <button type="button" className="drawer-close-btn" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings">
-                <X size={14} strokeWidth={1.75} />
-              </button>
-            </Hint>
-          </header>
+          <OverlayHeader
+            title="Settings"
+            subtitle={draft ? draft.name : null}
+            close={(
+              <Hint content="Close settings">
+                <button type="button" className="drawer-close-btn" onClick={() => setSelected(null)} data-action="close-inspector" aria-label="Close settings">
+                  <X size={14} strokeWidth={1.75} />
+                </button>
+              </Hint>
+            )}
+          />
           {!draft ? (
             <div className="ui-state" role="status">Loading topologies…</div>
           ) : (
             <div className="topo-inspector-body scroll-thin">
               <div className="tm-inspector-meta">
-                <label className="pb-field">
-                  <span>Topology name</span>
+                <Field className="pb-field" label="Topology name">
                   <Input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} aria-label="Topology name" />
-                </label>
-                <label className="pb-field">
-                  <span>Description</span>
+                </Field>
+                <Field className="pb-field" label="Description">
                   <Input value={draft.description || ""} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} aria-label="Topology description" />
-                </label>
+                </Field>
               </div>
               {!selectedNode && !selectedEdge && (
                 <p className="ui-field-hint">Select a node to edit its role and links, or click a matrix cell to cycle access. Off removes the memory edge.</p>
               )}
               {selectedEdge && (
                 <div className="topo-link-card">
-                  <div className="tm-insp-actions"><span className="mono text-[10px] tracking-[0.14em] text-white/45">EDGE · {selectedEdge.kind.toUpperCase()}</span><span className="spacer" /><button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button></div>
+                  <div className="tm-insp-actions"><span className="drawer-section-title tm-insp-kicker">EDGE · {selectedEdge.kind.toUpperCase()}</span><span className="spacer" /><button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button></div>
                   <div className="text-[12px]">{selectedEdge.from} → {selectedEdge.to}</div>
                   {selectedEdge.kind === "memory" && (
                     <Segmented
@@ -461,7 +463,7 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
               {selectedNode && (
                 <div className="topo-link-card" data-selected-node={selectedNode.id}>
                   <div className="tm-insp-actions">
-                    <div className="mono text-[10px] tracking-[0.14em] text-white/45">{selectedNode.kind === "agent" ? "AGENT" : "MEMORY"}</div>
+                    <div className="drawer-section-title tm-insp-kicker">{selectedNode.kind === "agent" ? "AGENT" : "MEMORY"}</div>
                     {selectedNode.kind === "agent" && (headId === selectedNode.id ? (
                       <span className="tm-head-state" data-head-state="1"><Crown size={13} aria-hidden="true" /> Head</span>
                     ) : (
@@ -479,14 +481,12 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
                     )}
                     <button type="button" className="tm-del" onClick={() => deleteSelection(selected)} data-action="delete-selected" aria-label="Delete selected" title="Delete selected"><Trash2 size={13} aria-hidden="true" /></button>
                   </div>
-                  <label className="pb-field">
-                    <span>Label</span>
+                  <Field className="pb-field" label="Label">
                     <Input value={selectedNode.label} onChange={(e) => patchNode(selectedNode.id, { label: e.target.value })} aria-label="Node label" />
-                  </label>
+                  </Field>
                   {selectedNode.kind === "agent" ? (
                     <>
-                      <label className="pb-field">
-                        <span>Role</span>
+                      <Field className="pb-field" label="Role">
                         <Select
                           ariaLabel="Node role"
                           value={selectedNode.role || "worker"}
@@ -504,9 +504,8 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
                             return list.length ? list : [{ value: cur || "worker", label: cur || "worker" }];
                           })()}
                         />
-                      </label>
-                      <label className="pb-field">
-                        <span>Assigned agent (optional)</span>
+                      </Field>
+                      <Field className="pb-field" label="Assigned agent (optional)">
                         <Select
                           ariaLabel="Assigned agent"
                           value={selectedNode.agentId || "__any__"}
@@ -521,18 +520,17 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
                             return opts;
                           })()}
                         />
-                      </label>
-                      <label className="pb-field">
-                        <span>Model override (optional)</span>
+                      </Field>
+                      <Field className="pb-field" label="Model override (optional)">
                         <Input value={selectedNode.model || ""} onChange={(e) => patchNode(selectedNode.id, { model: e.target.value || undefined })} placeholder="e.g. grok-4, claude-sonnet-4" aria-label="Model override" />
-                      </label>
-                      <div className="pb-field tm-tier-field">
-                        <span>Model tier</span>
+                      </Field>
+                      <div className="ui-field pb-field tm-tier-field">
+                        <span className="ui-field-label">Model tier</span>
                         <ModelTierPicker value={selectedNode.modelTier || "balanced"} onValueChange={(modelTier) => patchNode(selectedNode.id, { modelTier })} />
                       </div>
                       <div className="tm-inspector-groups">
                         <div className="tm-inspector-group">
-                          <div className="mono text-[10px] tracking-[0.14em] text-white/45">MEMORY ACCESS</div>
+                          <div className="drawer-section-title tm-insp-kicker">MEMORY ACCESS</div>
                           <div className="tm-inspector-links">
                             {(draft.nodes || []).filter((n) => n.kind === "memory").map((mem) => {
                               const link = memoryLink(draft.edges, selectedNode.id, mem.id);
@@ -547,7 +545,7 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
                           </div>
                         </div>
                         <div className="tm-inspector-group">
-                          <div className="mono text-[10px] tracking-[0.14em] text-white/45">AGENT LINKS</div>
+                          <div className="drawer-section-title tm-insp-kicker">AGENT LINKS</div>
                           <div className="tm-inspector-links">
                             {(draft.nodes || []).filter((n) => n.kind === "agent" && n.id !== selectedNode.id).map((other) => {
                               const control = draft.edges.some((e) => e.kind === "control" && e.from === selectedNode.id && e.to === other.id);
@@ -565,31 +563,28 @@ export default function TopologyStudio({ onLaunchMission, onOpenMemory, retained
                     </>
                   ) : (
                     <>
-                      <label className="pb-field">
-                        <span>Scope type</span>
+                      <Field className="pb-field" label="Scope type">
                         <Select
                           ariaLabel="Scope type"
                           value={selectedNode.scopeType || "project"}
                           onValueChange={(scopeType) => patchNode(selectedNode.id, { scopeType, scopeId: scopeType === "global" ? undefined : selectedNode.scopeId })}
                           options={SCOPE_TYPES.map((value) => ({ value, label: SCOPE_LABEL[value] }))}
                         />
-                      </label>
+                      </Field>
                       {(selectedNode.scopeType === "project" || selectedNode.scopeType === "domain") && (
-                        <label className="pb-field">
-                          <span>Scope</span>
+                        <Field className="pb-field" label="Scope">
                           <Select
                             ariaLabel="Scope id"
                             value={selectedNode.scopeId || ""}
                             onValueChange={(scopeId) => patchNode(selectedNode.id, { scopeId: scopeId || undefined })}
                             options={[{ value: "", label: selectedNode.scopeType === "project" ? "Use mission project" : "Unbound" }, ...scopeOptions(selectedNode.scopeType)]}
                           />
-                        </label>
+                        </Field>
                       )}
                       {selectedNode.scopeType === "private" && (
-                        <label className="pb-field">
-                          <span>Private scope id</span>
+                        <Field className="pb-field" label="Private scope id">
                           <Input value={selectedNode.scopeId || ""} onChange={(e) => patchNode(selectedNode.id, { scopeId: e.target.value || undefined })} aria-label="Private scope id" />
-                        </label>
+                        </Field>
                       )}
                     </>
                   )}

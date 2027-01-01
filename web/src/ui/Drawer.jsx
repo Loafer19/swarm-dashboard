@@ -7,14 +7,14 @@ export function Drawer(props) {
   return <DrawerShell {...props} />;
 }
 
-export function ModalFrame({ as: Tag = "div", icon: Icon, title, subtitle, onClose, closeLabel, footer, children, bodyClassName = "", onSubmit }) {
+export function ModalFrame({ as: Tag = "div", icon: Icon, title, subtitle, onClose, closeLabel, back = null, footer, children, bodyClassName = "", onSubmit }) {
   return (
     <Tag className="overlay-frame" onSubmit={onSubmit}>
       <OverlayHeader
         icon={Icon}
         title={title}
         subtitle={subtitle}
-        close={onClose ? (
+        close={back ? back : onClose ? (
           <button type="button" className="drawer-close-btn" onClick={onClose} aria-label={closeLabel || ("Close " + (title || "dialog"))}>
             <X size={14} strokeWidth={1.75} />
           </button>

@@ -17,6 +17,12 @@
 // A missing entry, or a count that is too small, fails (new violation).
 // A count that is too large, or an entry with no remaining match, fails (stale; delete or lower it).
 // Do not add entries for violations you just introduced. Fix them.
+//
+// Base ratchet: the allowlist is also compared with the base branch (UI_LINT_BASE_REF,
+// else the merge-base with origin/main or main). An entry that the base allowlist does
+// not have, or a count above the base count, fails. When the base has no allowlist yet,
+// the base tree is linted and the allowlist may only cover violations that exist there.
+// If no base ref can be resolved, the base comparison is skipped with a note.
 // Rewrite the file only with: node scripts/ui-lint.mjs --write-allowlist
 // CI must run this script with no flags.
 //
@@ -41,6 +47,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import os from "node:os";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
@@ -1020,6 +1028,53 @@ function printStats(hits) {
   console.log("ui-lint violations: " + hits.length + " (" + parts.join(", ") + ")");
 }
 
+function git(root, args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+}
+
+function resolveBase(root) {
+  const env = process.env.UI_LINT_BASE_REF;
+  const candidates = env ? [env] : ["origin/main", "main"];
+  for (const ref of candidates) {
+    try {
+      if (env) return { ref, sha: git(root, ["rev-parse", "--verify", ref + "^{commit}"]).trim() };
+      return { ref, sha: git(root, ["merge-base", "HEAD", ref]).trim() };
+    } catch { /* try the next ref */ }
+  }
+  return null;
+}
+
+// Allowlist entries the base branch permits: its own allowlist, or the violations in its tree.
+function baseAllowlist(root, sha) {
+  try {
+    const text = git(root, ["show", sha + ":" + ALLOWLIST_REL]);
+    const parsed = parseAllowlist(text, "base " + ALLOWLIST_REL);
+    return { entries: parsed.entries, source: "allowlist" };
+  } catch { /* base predates the allowlist */ }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ui-lint-base-"));
+  try {
+    const tar = execFileSync("git", ["archive", sha, "web/src"], { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024 });
+    execFileSync("tar", ["-x", "-C", tmp], { input: tar, stdio: ["pipe", "ignore", "ignore"] });
+    return { entries: allowlistDocument(lintTree(tmp)).entries, source: "base tree" };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+export function compareWithBase(entries, baseEntries) {
+  const base = new Map(baseEntries.map((e) => [groupKey(e), e.count]));
+  const problems = [];
+  for (const e of entries) {
+    const allowed = base.get(groupKey(e));
+    if (allowed == null) {
+      problems.push("allowlist grew vs base (new entry): " + e.file + " " + e.rule + " " + JSON.stringify(e.excerpt) + " count " + e.count);
+    } else if (e.count > allowed) {
+      problems.push("allowlist grew vs base (count): " + e.file + " " + e.rule + " " + JSON.stringify(e.excerpt) + " base " + allowed + " now " + e.count);
+    }
+  }
+  return problems;
+}
+
 function main(argv) {
   if (argv.includes("--self-test")) return selfTest();
   const rootArg = argv.indexOf("--root");
@@ -1040,12 +1095,23 @@ function main(argv) {
   }
   const parsed = parseAllowlist(fs.readFileSync(allowPath, "utf8"), ALLOWLIST_REL);
   const problems = [...parsed.errors, ...compareAllowlist(hits, parsed.entries)];
+  let baseNote = "";
+  if (!argv.includes("--no-base")) {
+    const base = resolveBase(root);
+    if (!base) {
+      baseNote = "; base ratchet skipped (no origin/main or main)";
+    } else {
+      const b = baseAllowlist(root, base.sha);
+      problems.push(...compareWithBase(parsed.entries, b.entries));
+      baseNote = "; base " + base.ref + "@" + base.sha.slice(0, 7) + " (" + b.source + ", " + b.entries.length + " entries)";
+    }
+  }
   if (problems.length) {
     console.error("ui-lint: " + problems.length + " problem(s)");
     for (const p of problems) console.error("  " + p);
     return 1;
   }
-  console.log("ui-lint: ok (" + hits.length + " baselined violation(s), " + parsed.entries.length + " allowlist entries)");
+  console.log("ui-lint: ok (" + hits.length + " baselined violation(s), " + parsed.entries.length + " allowlist entries" + baseNote + ")");
   return 0;
 }
 

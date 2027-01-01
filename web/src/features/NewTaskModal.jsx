@@ -1,9 +1,17 @@
 import React, { useState } from "react";
 import { ListPlus } from "lucide-react";
 import { api } from "../App.jsx";
-import { Button, Field, Input, Modal, ModalFrame, Select, Textarea, Toggle } from "../ui/index.js";
+import { Button, Field, Input, Modal, ModalFrame, Segmented, Select, Textarea, Toggle } from "../ui/index.js";
+import { ArrowDown, ArrowUp, ChevronsUp, Equal, Flame } from "lucide-react";
 
 const PRIOS = ["low", "medium", "high", "critical", "urgent"];
+const PRIO_META = {
+  low: { icon: ArrowDown, tooltip: "Low priority" },
+  medium: { icon: Equal, tooltip: "Medium priority" },
+  high: { icon: ArrowUp, tooltip: "High priority" },
+  critical: { icon: ChevronsUp, tooltip: "Critical priority" },
+  urgent: { icon: Flame, tooltip: "Urgent priority" },
+};
 
 export default function NewTaskModal({ state, onClose }) {
   const [title, setTitle] = useState("");
@@ -71,9 +79,16 @@ export default function NewTaskModal({ state, onClose }) {
             <Select ariaLabel="Assignee" value={assigneeAgentId} onValueChange={setAssigneeAgentId} options={[{ value: "", label: "Unassigned" }, ...state.agents.map((a) => ({ value: a.id, label: a.name }))]} />
           </Field>
         </div>
-        <Field label="Priority">
-          <Select ariaLabel="Priority" value={priority} onValueChange={setPriority} options={PRIOS.map((p) => ({ value: p, label: p }))} />
-        </Field>
+        <div className="ui-field priority-field">
+          <span className="ui-field-label" id="new-task-priority">Priority</span>
+          <div className="priority-seg">
+            <Segmented
+              chips
+              ariaLabel="Priority"
+              options={PRIOS.map((p) => ({ value: p, label: p, icon: PRIO_META[p].icon, tooltip: PRIO_META[p].tooltip, selected: priority === p, onSelect: () => setPriority(p) }))}
+            />
+          </div>
+        </div>
         <Toggle id="wake-now" checked={wake} onCheckedChange={setWake} label="Wake immediately" ariaLabel="Wake immediately" />
         {error ? <div className="ui-field-error" role="alert">{error}</div> : null}
         {ok ? <div className="status-done" role="status">{ok}</div> : null}

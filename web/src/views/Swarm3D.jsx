@@ -611,7 +611,7 @@ function SwarmCanvas({ state, setSelected, sceneMode, setSceneMode, showLabels, 
       <div className="graph-hint">
         {state.mode === "idle" && <div className="glass graph-chip px-3 py-1.5 mono text-[10px] text-white/70">{state.adapter?.id === "local" ? "swarm idle — local CLI runner" : state.adapter?.id === "demo" ? "swarm idle — demo sandbox" : "swarm idle — live Paperclip topology"}</div>}
         <div className="glass graph-chip px-3 py-2 mono text-[10px] text-white/60 space-y-0.5" title="Hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom">
-          {!heatmap && <div className="status-legend"><span className="status-dot status-running" />running · <span className="status-dot status-done" />done · <span className="status-dot status-stopped" />stopped · <span className="status-dot status-failed" />failed</div>}
+          {!heatmap && <div className="status-legend"><span className="status-dot status-running" />running · <span className="status-dot status-done" />idle · done · <span className="status-dot status-stopped" />stopped · <span className="status-dot status-failed" />failed</div>}
           <div>hub = project · sphere = agent · octahedron = open issue · arc = handoff · drag to orbit · scroll to zoom</div>
         </div>
       </div>

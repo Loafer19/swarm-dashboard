@@ -227,7 +227,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "#000000",
-      "count": 5
+      "count": 4
     },
     {
       "rule": "hardcoded-color",
@@ -299,7 +299,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "#0b0c10",
-      "count": 5
+      "count": 4
     },
     {
       "rule": "hardcoded-color",

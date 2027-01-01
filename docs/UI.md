@@ -165,7 +165,7 @@ Do not put a raw `h1` in an overlay. Do not size a page or a modal with `max-w-*
 
 Command palette uses the same header and close. Its search field is the header control (`data-cmdk-input`). Results are a listbox. An empty result uses `.ui-state`.
 
-The onboarding wizard keeps its stepper shell and every `data-ob-*` attribute. Close, previous step (`DetailBack`), and footer actions follow this section.
+The onboarding wizard uses `OverlayHeader` (title, step subtitle, close on the right). Its stepper sits in its own row under the header, and every `data-ob-*` attribute stays. Previous step (`DetailBack`) and footer actions follow this section. The backdrop uses `--scrim`, a dark translucent layer, so it dims the page on light themes too.
 
 ## Forms
 
@@ -186,6 +186,7 @@ Use `Field` for every labelled control.
 | Loading | `.ui-state` with `role="status"`. One short line, such as "Loading 3D…". |
 | Empty | `EmptyState` on a page (icon, title, one line, optional action). `.ui-state` inside an overlay or a log. |
 | Error | `.ui-field-error` with `role="alert"` next to the control that failed. A failed action that should not stay on the form uses `pushToast({ ok: false, text })`. |
+| Whole-page load error | `LoadError` (`web/src/ui/LoadError.jsx`) in place of the page content when the page data failed to load. It says "Could not load …", shows the error message, and offers Retry (`data-action="retry-load"`). It is not an empty state: do not show `EmptyState` after a failed load. Use `compact` inside a panel. |
 | Success toast | `pushToast({ ok: true, text })`. The toast is the confirmation. Do not also leave a paragraph that repeats it, except a status line that replaces the form while it closes. |
 
 Loading, empty, and error copy stays short. Do not add a second explanation under it.
@@ -213,3 +214,12 @@ Canvas and graph code reads the token through `statusToneColor` so the swatch fo
 - On viewports at or under 720px, and on a coarse pointer, these are at least `--touch-min` (44px): back (`DetailBack`), close, overlay footer buttons, drawer buttons, segmented scene controls, topology inspector segments (`.topo-seg`), delete / open-memory / make-head, graph tools, project section tabs (`.proj-tab`), page subnav tabs (`.subnav-btn`), the mobile bottom nav (`.mobile-nav-btn`), live-run tabs and the raw-log toggle, command-palette rows, overlay selects, toggle rows, and onboarding steps. The mobile bottom nav selected item changes colour and background only; its weight stays 400 so the item does not grow.
 - Icon-only buttons have an accessible name. Decorative icons are `aria-hidden`.
 - Keep every e2e `data-*` attribute and every deep link. Do not rename routes.
+
+## Side panels and studio chrome
+
+- The docked Inspector uses `DrawerShell` with `OverlayHeader`. Its Overview / Live console switch is `PageSubnav`. Content is grouped into `.inspector-section` cards, each with a `.drawer-section-title`. Actions use the shared `Button` sizes. The header already shows the agent name, so the body does not repeat it.
+- Topology Studio settings use `OverlayHeader` (title, topology name as subtitle, close on the right, `data-action="close-inspector"`). Labelled controls use `Field`. Group labels use `.drawer-section-title`.
+
+## UI lint ratchet
+
+`node scripts/ui-lint.mjs` runs in the CI `test` job. Besides matching the allowlist to the current tree, it compares `scripts/ui-lint.allowlist.json` with the base branch (`UI_LINT_BASE_REF`, else the merge-base with `origin/main` or `main`). A new entry, or a count above the base count, fails. When the base has no allowlist yet, the base tree is linted instead. `--write-allowlist` only rewrites the file locally; CI never runs it, so regenerating the allowlist cannot hide a new violation.
