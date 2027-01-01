@@ -1241,7 +1241,12 @@ select.h-control { flex-shrink: 1; min-width: 0; }
   backdrop-filter: none;
 }
 [data-theme="anime"] .glass-hover { transition: border-color .15s, background-color .15s; }
-[data-theme="anime"] .glass-hover:hover { border-color: var(--accent); }
+[data-theme="anime"] .glass-hover:hover {
+  border-color: var(--accent);
+  /* Keep the resting offset shadow. The shared hover rule would swap it for a blur. */
+  box-shadow: 3px 3px 0 var(--border);
+  transform: none;
+}
 [data-theme="anime"] .glow-running { box-shadow: 3px 3px 0 #ff4d8d; border-color: #ff4d8d; }
 [data-theme="anime"] .panel-solid,
 [data-theme="anime"] .toast,
@@ -5166,6 +5171,14 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 .tm-inspector .topo-link-card[data-selected-node] > .pb-field > span:first-child { line-height: 16px; margin: 0; padding: 0; }
 .tm-inspector .topo-link-card[data-selected-node] > .pb-field > .ui-input,
 .tm-inspector .topo-link-card[data-selected-node] > .pb-field > .ui-select { box-sizing: border-box; height: 36px; min-height: 36px; flex: 0 0 36px; margin: 0; }
+@media (max-width: 720px), (pointer: coarse) {
+  .tm-inspector .topo-link-card[data-selected-node] > .pb-field > .ui-input,
+  .tm-inspector .topo-link-card[data-selected-node] > .pb-field > .ui-select {
+    height: var(--touch-min);
+    min-height: var(--touch-min);
+    flex-basis: var(--touch-min);
+  }
+}
 
 .tm-inspector-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
 .tm-inspector-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
