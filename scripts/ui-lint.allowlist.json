@@ -383,7 +383,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "#1e1629",
-      "count": 25
+      "count": 24
     },
     {
       "rule": "hardcoded-color",
@@ -875,7 +875,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "#ff4d8d",
-      "count": 4
+      "count": 3
     },
     {
       "rule": "hardcoded-color",
@@ -965,7 +965,7 @@
       "rule": "hardcoded-color",
       "file": "web/src/styles.css",
       "excerpt": "#ffffff",
-      "count": 19
+      "count": 16
     },
     {
       "rule": "hardcoded-color",
