@@ -15,3 +15,21 @@ flow project-manage
   via: server/routes/projects.js server/store/projects.js server/store/github-prs.js
   effects: writes projects.json
   check: unchecked no dedicated smoke covers the project CRUD routes
+
+object automation
+  does: a project automation template backed by one trigger
+  states: enabled disabled
+  via: server/store/automationTemplates.js
+  rel: scopes project
+  action: list | GET /api/projects/:projectId/automations -> automations listed | /api/projects/:projectId/automations
+  action: enable | POST /api/projects/:projectId/automations/:templateKey/enable -> automation saved or reported | /api/projects/:projectId/automations/:templateKey/enable
+  action: disable | POST /api/projects/:projectId/automations/:templateKey/disable -> automation turned off or refused | /api/projects/:projectId/automations/:templateKey/disable
+
+flow project-automations
+  given: a project with a default repository slug and base branch
+  when: GET /api/projects/:projectId/automations, POST /api/projects/:projectId/automations/:templateKey/enable or POST /api/projects/:projectId/automations/:templateKey/disable
+  then: PR review and weekly audit templates are listed, a new trigger is scoped to that repo and branch, an existing covering trigger is left unchanged, and only a template-created trigger can be turned off
+  steps: automation.list automation.enable automation.disable
+  via: server/routes/projectAutomations.js server/store/automationTemplates.js server/store/triggers.js
+  effects: writes table:triggers
+  check: node scripts/smoke/automation-templates.mjs
