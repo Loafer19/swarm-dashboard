@@ -28,8 +28,9 @@ function clone(value) {
 }
 
 export function clearProjectOverviewCache(id) {
-  if (id == null) overviewCache.clear();
-  else overviewCache.delete(String(id));
+  if (id == null) { overviewCache.clear(); analyticsCache.clear(); }
+  else { overviewCache.delete(String(id)); analyticsCache.delete(String(id)); }
+  analyticsGeneration += 1;
 }
 
 function cleanText(value, max = 200) {
@@ -228,7 +229,7 @@ function defaultExecGh(args) {
   return new Promise((resolve, reject) => {
     execFile("gh", args, {
       timeout: GH_TIMEOUT_MS,
-      maxBuffer: 1024 * 1024,
+      maxBuffer: 8 * 1024 * 1024,
       env: {
         ...buildAgentEnv({ baseEnv: process.env }),
         GIT_TERMINAL_PROMPT: "0",
@@ -321,7 +322,7 @@ function deploymentStatus(body) {
   return { status, at: isoOrNull(atRaw) };
 }
 
-export async function readDokployDeployment(externalId, { env = process.env, fetchImpl = globalThis.fetch, timeoutMs = DOKPLOY_TIMEOUT_MS } = {}) {
+export async function readDokployDeployment(externalId, { env = process.env, fetchImpl = globalThis.fetch, timeoutMs = DOKPLOY_TIMEOUT_MS, includeHistory = false } = {}) {
   const id = String(externalId || "").trim();
   if (!EXTERNAL_ID_RE.test(id)) return unavailableDeploy();
   const base = cleanDokployBase(env?.DOKPLOY_API_URL || env?.DOKPLOY_URL || "");
@@ -343,7 +344,17 @@ export async function readDokployDeployment(externalId, { env = process.env, fet
     let body;
     try { body = JSON.parse(text); }
     catch { return unavailableDeploy(); }
-    return deploymentStatus(body);
+      const result = deploymentStatus(body);
+      if (!includeHistory) return result;
+      const rows = deploymentRows(body);
+      if (!rows) return result;
+      return {
+        ...result,
+        history: rows.slice(0, 1000).map((row) => ({
+          status: safeToken(row?.status),
+          at: isoOrNull(row?.createdAt || row?.completedAt || row?.finishedAt || row?.updatedAt),
+        })).filter((row) => row.status && row.at),
+      };
   } catch {
     return unavailableDeploy();
   } finally {
@@ -438,4 +449,153 @@ export async function getProjectOverview(id, deps = {}) {
   const value = await buildUncached(project, deps, nowMs);
   overviewCache.set(String(project.id), { at: nowMs, value });
   return clone(value);
+}
+
+
+// --- Project analytics -------------------------------------------------------
+const analyticsCache = new Map();
+const analyticsPending = new Map();
+const PR_LIMIT = 500;
+const RUN_LIMIT = 1000;
+const kyivDayFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Kiev", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+function analyticsDay(ms) {
+  const p = Object.fromEntries(kyivDayFormat.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return p.year + "-" + p.month + "-" + p.day;
+}
+
+function numberOrZero(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+async function buildAnalytics(project, deps, nowMs) {
+  const execGh = deps.execGh || defaultExecGh;
+  const today = analyticsDay(nowMs);
+  const todayDate = new Date(today + "T00:00:00Z");
+  const weekday = (todayDate.getUTCDay() + 6) % 7;
+  // One extra day covers the difference between UTC and Kyiv search dates.
+  const since = new Date(todayDate.getTime() - (weekday + 50) * DAY_MS).toISOString().slice(0, 10);
+  const first = defaultRepo(project);
+  const repos = [...new Set([first, ...(Array.isArray(project.repos) ? project.repos : [])]
+    .filter((r) => r && SLUG_RE.test(String(r.slug || "").trim()))
+    .map((r) => String(r.slug).trim()))];
+  const selected = repos.slice(0, 5);
+
+  const missionsPromise = Promise.resolve().then(() => (deps.listMissions ? deps.listMissions() : []));
+  const repoPromise = Promise.all(selected.map(async (slug) => {
+    const [pr, ci] = await Promise.all([
+      Promise.resolve().then(() => execGh(["pr", "list", "--repo", slug, "--state", "all", "--search", "created:>=" + since, "--limit", String(PR_LIMIT), "--json", "number,state,createdAt,mergedAt,closedAt"]))
+        .then(parseJsonArray).then((rows) => ({ ok: true, rows })).catch(() => ({ ok: false, rows: [] })),
+      Promise.resolve().then(() => execGh(["run", "list", "--repo", slug, "--created", ">=" + since, "--limit", String(RUN_LIMIT), "--json", "status,conclusion,createdAt,startedAt,updatedAt"]))
+        .then(parseJsonArray).then((rows) => ({ ok: true, rows })).catch(() => ({ ok: false, rows: [] })),
+    ]);
+    return { pr, ci };
+  }));
+  const readDeploy = deps.readDeployHistory || ((externalId) => readDokployDeployment(externalId, {
+    env: deps.env || process.env,
+    fetchImpl: deps.fetchImpl,
+    includeHistory: true,
+  }));
+  const deployPromise = Promise.all((Array.isArray(project.environments) ? project.environments : [])
+    .filter((env) => isDokploy(env?.provider) && String(env?.externalId || "").trim())
+    .map(async (env) => {
+      try {
+        const result = await readDeploy(String(env.externalId).trim());
+        if (!result || !Array.isArray(result.history)) return { ok: false, rows: [] };
+        return {
+          ok: true,
+          rows: result.history.map((h) => ({ at: isoOrNull(h?.at), status: safeToken(h?.status) })).filter((h) => h.at && h.status),
+        };
+      } catch {
+        return { ok: false, rows: [] };
+      }
+    }));
+
+  const [rawMissions, repoData, deploys] = await Promise.all([missionsPromise, repoPromise, deployPromise]);
+  const cutoff = Date.parse(since + "T00:00:00Z");
+  const missions = [];
+  for (const m of missionList(rawMissions)) {
+    if (!m || !belongsToProject(m, project.id)) continue;
+    const at = isoOrNull(m.createdAt || m.startedAt);
+    if (!at || Date.parse(at) < cutoff) continue;
+    const start = Date.parse(m.startedAt || "");
+    const end = Date.parse(m.finishedAt || "");
+    missions.push({
+      at,
+      type: m.reviewOnly === true || /^PR review\b/i.test(String(m.title || "")) ? "review" : "code",
+      status: safeToken(m.status) || "unknown",
+      tokens: numberOrZero(m.tokens),
+      durationSec: Number.isFinite(start) && Number.isFinite(end) && end >= start ? Math.round((end - start) / 1000) : null,
+    });
+  }
+
+  function collect(kind, limit, map) {
+    if (!selected.length) return { availability: "no_repo", items: [], truncated: false };
+    const groups = repoData.map((r) => r[kind]);
+    const succeeded = groups.filter((g) => g.ok).length;
+    return {
+      availability: succeeded === groups.length ? "ok" : succeeded ? "partial" : "unavailable",
+      items: groups.flatMap((g) => g.rows.map(map).filter((x) => x && x.at)),
+      truncated: repos.length > selected.length || groups.some((g) => g.rows.length >= limit),
+    };
+  }
+  const pulls = collect("pr", PR_LIMIT, (p) => ({
+    at: isoOrNull(p?.createdAt),
+    state: ["OPEN", "MERGED", "CLOSED"].includes(String(p?.state || "").toUpperCase()) ? String(p.state).toLowerCase() : "unknown",
+    mergedAt: isoOrNull(p?.mergedAt),
+    closedAt: isoOrNull(p?.closedAt),
+  }));
+  const runs = collect("ci", RUN_LIMIT, (r) => {
+    const start = Date.parse(r?.startedAt || "");
+    const end = Date.parse(r?.updatedAt || "");
+    const completed = safeToken(r?.status) === "completed";
+    return {
+      at: isoOrNull(r?.createdAt),
+      status: safeToken(r?.status) || "unknown",
+      conclusion: safeToken(r?.conclusion),
+      durationSec: completed && Number.isFinite(start) && Number.isFinite(end) && end >= start ? Math.round((end - start) / 1000) : null,
+    };
+  });
+  const deployOk = deploys.filter((d) => d.ok).length;
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    timezone: "Europe/Kiev",
+    missions,
+    pulls,
+    runs,
+    deploys: {
+      availability: !deploys.length ? "not_configured" : deployOk === deploys.length ? "ok" : deployOk ? "partial" : "unavailable",
+      items: deploys.flatMap((d) => d.rows).filter((d) => Date.parse(d.at) >= cutoff),
+    },
+  };
+}
+
+let analyticsGeneration = 0;
+export async function getProjectAnalytics(id, deps = {}) {
+  const project = typeof deps.getProject === "function" ? deps.getProject(id) : null;
+  if (!project || typeof project !== "object" || !project.id) {
+    const error = new Error("project not found");
+    error.status = 404;
+    throw error;
+  }
+  const key = String(project.id);
+  const nowMs = typeof deps.now === "function" ? deps.now() : Date.now();
+  const signature = JSON.stringify([project.repos || [], (project.environments || []).map((e) => [e?.provider, e?.externalId])]);
+  const hit = analyticsCache.get(key);
+  if (!deps.force && hit && hit.signature === signature && nowMs - hit.at < DEFAULT_TTL_MS) return clone(hit.value);
+  const pendingKey = key + ":" + signature + ":" + analyticsGeneration;
+  if (analyticsPending.has(pendingKey)) return clone(await analyticsPending.get(pendingKey));
+  const generation = analyticsGeneration;
+  const promise = buildAnalytics(project, deps, nowMs).then((value) => {
+    if (generation === analyticsGeneration) {
+      if (analyticsCache.size >= 100) analyticsCache.delete(analyticsCache.keys().next().value);
+      analyticsCache.set(key, { at: nowMs, signature, value });
+    }
+    return value;
+  }).finally(() => analyticsPending.delete(pendingKey));
+  analyticsPending.set(pendingKey, promise);
+  return clone(await promise);
 }

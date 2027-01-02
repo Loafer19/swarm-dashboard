@@ -4445,10 +4445,6 @@ button.kpi-tile:hover {
 .branch-group > summary { cursor: pointer; padding: 8px 10px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text); }
 .branch-group > div { padding: 0 10px 6px; }
 
-.proj-recent { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 12px; }
-@media (max-width: 900px) { .proj-recent { grid-template-columns: minmax(0, 1fr); } }
-.proj-recent-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 2px; border-top: 1px solid var(--border); width: 100%; text-align: left; background: transparent; cursor: pointer; color: var(--text); }
-.proj-recent-row:first-child { border-top: 0; }
 
 [data-theme="paper"] .proj-avatar { color: color-mix(in srgb, currentColor 45%, #1c1917) !important; border-color: color-mix(in srgb, currentColor 60%, #1c1917) !important; }
 [data-theme="paper"] .msn-bb-type-contracts,

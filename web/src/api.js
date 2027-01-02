@@ -126,6 +126,7 @@ export const updateProject = (id, body) => api("/api/projects/" + encodeURICompo
 export const deleteProject = (id) => api("/api/projects/" + encodeURIComponent(id), { method: "DELETE" });
 export const mergeProject = (sourceId, targetId) => api("/api/projects/" + encodeURIComponent(sourceId) + "/merge", { method: "POST", body: JSON.stringify({ targetId }) });
 export const getProjectHealth = (id, force = false) => api("/api/projects/" + encodeURIComponent(id) + "/health" + (force ? "?force=1" : ""));
+export const getProjectAnalytics = (id, force = false) => api("/api/projects/" + encodeURIComponent(id) + "/analytics" + (force ? "?force=1" : ""));
 export const getProjectOverview = (id, force = false) => api("/api/projects/" + encodeURIComponent(id) + "/overview" + (force ? "?force=1" : ""));
 
 // List includes archived missions. The UI may filter them; it does not cap the list.

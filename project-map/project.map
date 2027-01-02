@@ -8,6 +8,7 @@ object project
   action: delete | DELETE /api/projects/:id -> project removed | /api/projects/:id
   action: merge | POST /api/projects/:id/merge -> projects merged | /api/projects/:id/merge
   action: overview | GET /api/projects/:id/overview -> project health overview returned | /api/projects/:id/overview
+  action: analytics | GET /api/projects/:id/analytics -> project activity analytics returned | /api/projects/:id/analytics
   action: rules | PUT /api/projects/:id -> project rules saved | web/src/views/ProjectRulesSettings.jsx
 
 part web/src/views/ProjectRulesSettings.jsx
@@ -47,6 +48,15 @@ flow project-overview
   steps: project.overview
   via: server/routes/projects.js server/store/project-overview.js server/store/projects.js
   check: node scripts/smoke/project-overview.mjs # "project overview aggregation"
+
+flow project-analytics
+  given: a project is open on Overview
+  when: GET /api/projects/:id/analytics or the user switches between Hour, Day and Week
+  then: the pipeline, activity heatmap, token usage and duration charts show the selected period in Kyiv time
+  never: credentials, external ids, authorization headers or gh error text are returned
+  steps: project.analytics
+  via: server/routes/projects.js server/store/project-overview.js server/store/projects.js web/src/views/ProjectOverview.jsx web/src/views/projectAnalytics.js web/src/views/project-overview.css web/src/views/ProjectsView.jsx
+  check: node scripts/smoke/project-analytics.mjs # "project analytics aggregation"
 
 object automation
   does: a project automation template backed by one trigger
