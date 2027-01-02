@@ -10,7 +10,7 @@ import { describeNodeLinks, resolveAgentNode, resolveHeadNode, hasPeerEdge, reso
 import { workerBaseType, defaultRoles, slugifyRole } from "./roles.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
-import { diffStatOf } from "./run-preview.js";
+import { diffStatOf, stripToolOutputLines } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
 import {
   workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, selfCheckApplies, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck,
@@ -998,11 +998,49 @@ function viewPr(url, cwd) {
       env: buildAgentEnv({ baseEnv: process.env }),
     };
     if (cwd && fs.existsSync(cwd)) opts.cwd = cwd;
-    execFile("gh", ["pr", "view", url, "--json", "state,headRefName,files,commits"], opts, (err, stdout) => {
+    execFile("gh", ["pr", "view", url, "--json", "state,headRefName,createdAt,mergedAt,files,commits"], opts, (err, stdout) => {
       if (err) return resolve(null);
       try { resolve(JSON.parse(String(stdout))); } catch { resolve(null); }
     });
   });
+}
+
+// Reject PRs that clearly do not belong to this mission: closed PRs, PRs already owned by
+// another mission, PRs merged before this mission started, or pre-existing PRs on a foreign branch.
+export function isForeignOrStalePr(m, check, { otherMissionPrs = null } = {}) {
+  if (!m || !check || !check.url) return false;
+  const lower = String(check.url).toLowerCase();
+  if (m.reviewOnly === true) return false;
+  const goal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0];
+  const declared = (goal.match(new RegExp(PR_URL_RE.source, "gi")) || []).map((u) => u.toLowerCase());
+  if (declared.includes(lower)) return false;
+  if (otherMissionPrs && otherMissionPrs.has(lower)) return true;
+
+  const state = String(check.state || "").toUpperCase();
+  if (state === "CLOSED") return true;
+
+  const workerBranches = new Set((m.workers || []).map((w) => w.branch).filter(Boolean));
+  const head = check.headRefName ? String(check.headRefName) : "";
+  const headMatchesWorker = Boolean(head && workerBranches.has(head));
+  const missionCreatedMs = Date.parse(m.createdAt || "");
+  const prCreatedMs = Date.parse(check.createdAt || "");
+  const prMergedMs = Date.parse(check.mergedAt || "");
+
+  if (state === "MERGED") {
+    if (Number.isFinite(missionCreatedMs) && Number.isFinite(prMergedMs) && prMergedMs < missionCreatedMs + 60_000) {
+      return true;
+    }
+    if (Number.isFinite(missionCreatedMs) && Number.isFinite(prCreatedMs) && prCreatedMs < missionCreatedMs - 60_000 && !headMatchesWorker) {
+      return true;
+    }
+    if (head && workerBranches.size > 0 && !headMatchesWorker) {
+      return true;
+    }
+  }
+  if (Number.isFinite(missionCreatedMs) && Number.isFinite(prCreatedMs) && prCreatedMs < missionCreatedMs - 120_000 && !headMatchesWorker) {
+    return true;
+  }
+  return false;
 }
 
 export const MISSION_PAGE_DEFAULT = 100;
@@ -1151,19 +1189,50 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return (goal.match(new RegExp(PR_URL_RE.source, "gi")) || []).map((u) => u.toLowerCase());
   }
 
-  // Only attach PRs that belong to this mission; a link merely mentioned in a report is not enough.
+  function otherMissionPrUrls(m) {
+    const out = new Set();
+    const all = load().concat(loadArchive());
+    for (const other of all) {
+      if (!other || other.id === m.id || other.reviewOnly === true) continue;
+      if (other.prUrl) out.add(String(other.prUrl).toLowerCase());
+      for (const w of other.workers || []) {
+        if (w?.prUrl) out.add(String(w.prUrl).toLowerCase());
+      }
+    }
+    return out;
+  }
+
+  function rejectMissionPr(m, url) {
+    if (!m || !url) return;
+    const lower = String(url).toLowerCase();
+    if (!Array.isArray(m._rejectedPrUrls)) m._rejectedPrUrls = [];
+    if (!m._rejectedPrUrls.includes(lower)) m._rejectedPrUrls.push(lower);
+    if (m.prUrl && String(m.prUrl).toLowerCase() === lower) m.prUrl = null;
+    if (m.prCheck?.url && String(m.prCheck.url).toLowerCase() === lower) m.prCheck = null;
+    for (const w of m.workers || []) {
+      if (w?.prUrl && String(w.prUrl).toLowerCase() === lower) w.prUrl = null;
+    }
+  }
+
+  // Only attach PRs that belong to this mission; a link merely mentioned in a report or tool output is not enough.
   function detectedWorkerPr(m, w, ...texts) {
     if (isReportOnlyAudit(m)) return null;
     const repos = missionRepos(m);
     const declared = declaredPrUrls(m);
+    const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
+    const ownedByOther = m.reviewOnly === true ? null : otherMissionPrUrls(m);
     const reporting = w.role === "reviewer" || w.role === "researcher";
     const known = [m.prUrl, ...(m.workers || [])
       .filter((x) => x.role !== "reviewer" && x.role !== "researcher").map((x) => x.prUrl)]
       .filter(Boolean).map((u) => String(u).toLowerCase());
     for (const t of texts) {
       if (!t) continue;
-      for (const url of String(t).match(new RegExp(PR_URL_RE.source, "gi")) || []) {
+      const cleaned = stripToolOutputLines(t);
+      if (!cleaned) continue;
+      for (const url of cleaned.match(new RegExp(PR_URL_RE.source, "gi")) || []) {
         const lower = url.toLowerCase();
+        if (rejected.has(lower)) continue;
+        if (ownedByOther && ownedByOther.has(lower) && !declared.includes(lower)) continue;
         if (repos.length && !repos.includes(prRepo(url)) && !declared.includes(lower)) continue;
         if (reporting) {
           if (declared.length) { if (declared.includes(lower)) return url; continue; }
@@ -3134,6 +3203,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   async function refreshPrCheck(m, { force = false } = {}) {
     const url = missionPrUrl(m);
     if (!url) return null;
+    const otherPrs = m.reviewOnly === true ? null : otherMissionPrUrls(m);
+    if (isForeignOrStalePr(m, { url }, { otherMissionPrs: otherPrs })) {
+      rejectMissionPr(m, url);
+      return null;
+    }
     const prev = m.prCheck && m.prCheck.url === url ? m.prCheck : null;
     if (!force && prev && Date.now() - (prev.checkedAtMs || 0) < PR_CHECK_TTL_MS) return prev;
     const repoPath = collectGateContext(m).repoPath || m.repoPath || null;
@@ -3145,10 +3219,16 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       available: Boolean(info),
       state: info?.state ? String(info.state).toUpperCase() : (prev?.state || null),
       headRefName: info?.headRefName || prev?.headRefName || null,
+      createdAt: info?.createdAt || prev?.createdAt || null,
+      mergedAt: info?.mergedAt || prev?.mergedAt || null,
       filesCount: Array.isArray(info?.files) ? info.files.length : (prev?.filesCount ?? null),
       commitsCount: Array.isArray(info?.commits) ? info.commits.length : (prev?.commitsCount ?? null),
       headOid: Array.isArray(info?.commits) && info.commits.length ? (info.commits[info.commits.length - 1]?.oid || null) : (prev?.headOid || null),
     };
+    if (info && isForeignOrStalePr(m, check, { otherMissionPrs: otherPrs })) {
+      rejectMissionPr(m, url);
+      return null;
+    }
     m.prCheck = check;
     return check;
   }

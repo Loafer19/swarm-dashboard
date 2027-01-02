@@ -625,14 +625,20 @@ export function createLocalCliAdapter({ memory, projects } = {}) {
   function ghPrUrl(cwd) {
     return new Promise((resolve) => {
       if (!cwd) return resolve(null);
-      execFile("gh", ["pr", "view", "--json", "url", "-q", ".url"], {
+      execFile("gh", ["pr", "view", "--json", "url,state"], {
         cwd,
         timeout: 2000,
         maxBuffer: 64 * 1024,
         env: buildAgentEnv({ baseEnv: process.env }),
       }, (err, stdout) => {
         if (err) return resolve(null);
-        resolve(detectPrUrl(stdout));
+        try {
+          const info = JSON.parse(String(stdout || ""));
+          if (String(info?.state || "").toUpperCase() !== "OPEN") return resolve(null);
+          return resolve(detectPrUrl(info?.url));
+        } catch {
+          return resolve(null);
+        }
       });
     });
   }

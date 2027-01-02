@@ -2645,7 +2645,7 @@ export default function MissionsPanel({
                 {liveSelectedWorker.error}
               </div>
             )}
-            <LiveRunPanel key={liveSelectedWorker.id}
+            <LiveRunPanel key={liveSelectedWorker.id} defaultOpen
               runId={liveSelectedWorker.runId || null}
               status={liveSelectedWorker.status || ""}
               stuck={liveSelectedWorker.status === "stuck"}
