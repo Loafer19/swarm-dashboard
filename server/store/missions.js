@@ -9,6 +9,11 @@ import { buildAgentEnv } from "./agent-env.js";
 import { describeNodeLinks, resolveAgentNode, resolveHeadNode, hasPeerEdge, resolveModelConfig, resolveSpawnNode, controlParents } from "./topologies.js";
 import { workerBaseType, defaultRoles, slugifyRole } from "./roles.js";
 import { runIntegrationGate } from "./integration-gate.js";
+import {
+  isSubMission, integrationBranchFor, subMissionDescendants, collectChildBranchRecords, childrenState,
+  integratorPrompt, CHILD_NO_PR_RULE, PARENT_FLOW_RULE, MAX_INTEGRATOR_ATTEMPTS, TERMINAL_MISSION,
+  verifyIntegrationBranch, defaultBuildCmd,
+} from "./sub-mission-rollup.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf, stripToolOutputLines } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
@@ -720,7 +725,8 @@ function decorateMission(m) {
     model: w.model || null,
     branch: w.branch || null,
     worktreePath: w.worktreePath || null,
-    prUrl: isReportOnlyAudit(m) ? null : unrejectedPr(m, w.prUrl || (isReportingWorker(w)
+    integrator: w.integrator === true,
+    prUrl: isSubMission(m) || (m.rollupParent && !w.integrator) ? null : isReportOnlyAudit(m) ? null : unrejectedPr(m, w.prUrl || (isReportingWorker(w)
       ? reportingFallbackPr(m, w)
       : extractPrUrl(stripToolOutputLines(w.output)))),
     diffSummary: w.diffSummary && typeof w.diffSummary === "object" ? {
@@ -821,8 +827,18 @@ function decorateMission(m) {
     childMissionIds: Array.isArray(m.childMissionIds) ? m.childMissionIds : [],
     childMissions: (Array.isArray(m.childMissionIds) ? m.childMissionIds : []).map((cid) => {
       const c = allMissionsOnDisk().find((x) => x.id === cid);
-      return c ? { id: c.id, title: c.title, status: c.status, followUp: Boolean(c.followUp), createdAt: c.createdAt } : null;
+      if (!c) return null;
+      const branches = [...new Set((c.workers || []).map((w) => w.branch).filter(Boolean))];
+      if (c.integration?.branch) branches.push(c.integration.branch);
+      return {
+        id: c.id, title: c.title, status: c.status, followUp: Boolean(c.followUp), createdAt: c.createdAt,
+        subMission: isSubMission(c), domain: c.domain || null, branches,
+        summary: String(c.summary || "").slice(0, 300),
+      };
     }).filter(Boolean),
+    subMission: isSubMission(m),
+    rollupParent: Boolean(m.rollupParent),
+    integration: m.integration ? { ...m.integration } : null,
     requireIntegrationGate: m.requireIntegrationGate !== false,
     repoPath: m.repoPath || null,
     targetNode: m.targetNode ? String(m.targetNode) : "auto",
@@ -963,6 +979,13 @@ function unrejectedPr(m, url) {
 
 function displayedPr(m, workers = m.workers || []) {
   if (isReportOnlyAudit(m)) return null;
+  // Sub-missions never own a PR; their branches roll up into the parent's single PR.
+  if (isSubMission(m)) return null;
+  // A parent with sub-missions only owns the integrator's PR.
+  if (m.rollupParent) {
+    const url = m.integration?.prUrl || workers.filter((w) => w.integrator).map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || null;
+    return unrejectedPr(m, url);
+  }
   const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
   const allowedUrl = (u) => (u && !rejected.has(String(u).toLowerCase()) ? u : null);
   const known = allowedUrl(m.prUrl) || workers.map((w) => allowedUrl(w.prUrl)).filter(Boolean).slice(-1)[0];
@@ -1243,6 +1266,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // Only attach PRs that belong to this mission; a link merely mentioned in a report or tool output is not enough.
   function detectedWorkerPr(m, w, ...texts) {
     if (isReportOnlyAudit(m)) return null;
+    if (isSubMission(m)) return null;
+    if (m.rollupParent && !w?.integrator) return null;
     const repos = missionRepos(m);
     const declared = declaredPrUrls(m);
     const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
@@ -1787,10 +1812,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       "",
       ...(renderInputsBlock(m, { kind: "worker", role: w.role }) ? ["", renderInputsBlock(m, { kind: "worker", role: w.role })] : []),
       ...(m.adapterMode !== "demo" ? ["", renderArtifactApiBlock(m, { kind: "worker", role: w.role })] : []),
-      ...(m.adapterMode === "local" && isCodeWorker(w) ? [
+      ...(m.adapterMode === "local" && isCodeWorker(w) && !w.integrator ? [
         "",
-        "Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it as a draft pull request with `gh pr create --draft`, unless the task explicitly asks for a ready PR. A draft does not start the automatic Swarm review; a human marks it ready for review.",
+        ...(isSubMission(m) ? ["Git workflow (local worktree): commit all your changes on your current branch before finishing, and push your branch to origin (`git push -u origin HEAD`). Do NOT open a pull request: this mission is a sub-mission, and its parent mission integrates all sub-mission branches into ONE draft PR. Finish with your branch name and a short summary of the changes."] : ["Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it as a draft pull request with `gh pr create --draft`, unless the task explicitly asks for a ready PR. A draft does not start the automatic Swarm review; a human marks it ready for review."]),
       ] : []),
+      ...(w.integrator ? ["", w.integratorPrompt || w.prompt || ""] : []),
+      ...(isSubMission(m) && !w.integrator && !(m.adapterMode === "local" && isCodeWorker(w)) ? ["", CHILD_NO_PR_RULE] : []),
     ].join("\n");
     const footer = "---\nMission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.";
     const cap = m.adapterMode === "paperclip" && selfCheckBlock ? 8000 : 18000;
@@ -2081,8 +2108,22 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     recomputeCycleDeltas(m);
   }
 
+  function repoPathFromWorkers(m) {
+    for (const w of m.workers || []) {
+      const idx = String(w.worktreePath || "").indexOf("/.swarm-worktrees/");
+      if (idx > 0) return w.worktreePath.slice(0, idx);
+    }
+    return null;
+  }
+
   function collectGateContext(m, opts = {}) {
+    if (m.rollupParent && !opts.branches && m.integration?.branch && ["running", "verifying", "retrying", "verified"].includes(m.integration.status)) {
+      return { repoPath: opts.repoPath || m.repoPath || repoPathFromWorkers(m), branches: [m.integration.branch] };
+    }
     const branches = new Set(Array.isArray(opts.branches) ? opts.branches.filter(Boolean) : []);
+    if (m.rollupParent && !opts.branches) {
+      for (const r of collectChildBranchRecords(m, rollupMissions())) if (r.branch) branches.add(r.branch);
+    }
     let repoPath = opts.repoPath || m.repoPath || null;
     for (const w of m.workers || []) {
       if (w.branch) branches.add(w.branch);
@@ -2179,6 +2220,269 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return { ok: true, denied: false, entry };
   }
 
+  function settleIntegrators(m) {
+    if (!m.integration?.workerId) return;
+    if (!["running", "retrying"].includes(m.integration.status)) return;
+    const w = integratorOf(m);
+    if (!w || isActiveWorker(w)) return;
+    if (w._integratorSettledIteration === (w.iteration || 1)) return;
+    w._integratorSettledIteration = w.iteration || 1;
+    onIntegratorSettled(m, w);
+  }
+
+  // ---------- Sub-mission rollup: children deliver branches, an integrator worker opens ONE draft PR ----------
+  function rollupMissions() {
+    return load().concat(loadArchive());
+  }
+
+  // Branches of the parent's own code workers (not the integrator), merged together with child branches.
+  function parentOwnBranchRecords(m) {
+    const out = [];
+    for (const w of m.workers || []) {
+      if (w.integrator || w.role === "reviewer" || w.role === "researcher" || !w.branch) continue;
+      if (m.integration?.branch && w.branch === m.integration.branch) continue;
+      if (out.some((r) => r.branch === w.branch)) continue;
+      const ds = w.diffSummary && typeof w.diffSummary === "object" ? w.diffSummary : null;
+      out.push({
+        missionId: m.id, title: "parent worker: " + w.title, domain: "parent", status: w.status, summary: "",
+        branch: w.branch, workerId: w.id, role: w.role,
+        changedFiles: Array.isArray(ds?.changedFiles) ? ds.changedFiles.slice(0, 50) : [],
+        insertions: Number(ds?.insertions || 0), deletions: Number(ds?.deletions || 0),
+      });
+    }
+    return out;
+  }
+
+  function integrationRecords(m) {
+    return [...collectChildBranchRecords(m, rollupMissions()), ...parentOwnBranchRecords(m)];
+  }
+
+  function rollupChildren(m) {
+    if (!m.rollupParent) return [];
+    return subMissionDescendants(m, rollupMissions());
+  }
+
+  function integratorOf(m) {
+    const id = m.integration?.workerId;
+    return id ? (m.workers || []).find((w) => w.id === id) || null : null;
+  }
+
+  function pickIntegratorAgent(m) {
+    const agents = memory.state?.agents || [];
+    // Supervisor-designated agent (usually the topology hub, e.g. Architect), else the topology head, else Backend.
+    if (m.supervisorAgentId && agents.some((a) => a.id === m.supervisorAgentId)) return m.supervisorAgentId;
+    const topo = lookupTopology(m.topologyId);
+    const head = topo ? resolveHeadNode(topo) : null;
+    if (head?.agentId && agents.some((a) => a.id === head.agentId)) return head.agentId;
+    const backend = agents.find((a) => a.id === "agt_3c221addb2a6") || agents.find((a) => /backend/i.test(String(a.name || "") + " " + String(a.role || "")));
+    return backend?.id || null;
+  }
+
+  function integratorRole() {
+    for (const r of ["coder", "backend", "worker"]) if (resolveRoleDef(r)) return r;
+    return "coder";
+  }
+
+  function parentBaseRef(m) {
+    return m.baseRef || (m.integrationGate?.baseRef && m.integrationGate.baseRef !== "HEAD" ? m.integrationGate.baseRef : null) || "origin/main";
+  }
+
+  function spawnIntegrator(m, { feedback = null } = {}) {
+    const records = integrationRecords(m);
+    const branch = m.integration?.branch || integrationBranchFor(m.id);
+    const prompt = integratorPrompt({ parent: m, records, baseRef: parentBaseRef(m), branch, feedback, openPr: !isSubMission(m) });
+    const w = spawnWorker(m, {
+      title: "Integrator: merge sub-mission branches",
+      role: integratorRole(),
+      agentId: pickIntegratorAgent(m),
+      prompt: prompt.slice(0, 4000),
+      allowDuplicate: true,
+      reason: feedback ? "Integration verification failed; retrying" : "All sub-missions finished; integrating their branches",
+    });
+    if (!w) return null;
+    w.integrator = true;
+    w.integratorPrompt = prompt.slice(0, 12000);
+    m.integration = {
+      ...(m.integration || {}),
+      status: "running",
+      branch,
+      workerId: w.id,
+      attempts: Number(m.integration?.attempts || 0) + 1,
+      lastError: feedback || null,
+      branches: records.filter((r) => r.branch).map((r) => r.branch),
+      updatedAt: nowIso(),
+    };
+    recordDecision(m, {
+      action: "spawn_integrator",
+      targetWorkerId: w.id,
+      summary: "Spawned integrator " + (w.agentName || w.role) + " for " + m.integration.branches.length + " sub-mission branch(es) -> " + branch,
+      reason: feedback ? oneLine(feedback, 200) : "All sub-missions finished",
+    });
+    save();
+    broadcast(m);
+    return w;
+  }
+
+  // Called on parent ticks and when a child finishes.
+  function maybeStartIntegration(m) {
+    if (!m.rollupParent || m.status !== "running" || m.reviewOnly === true) return false;
+    if (m.integration && m.integration.status !== "waiting_children") return false;
+    const kids = rollupChildren(m);
+    if (!kids.length) return false;
+    const st = childrenState(m, rollupMissions());
+    if (!st.allFinished) {
+      if (!m.integration) m.integration = { status: "waiting_children", branch: integrationBranchFor(m.id), attempts: 0, updatedAt: nowIso() };
+      return false;
+    }
+    if (st.failed.length) {
+      if (m.integration?.status !== "children_failed") {
+        m.integration = { ...(m.integration || {}), status: "children_failed", branch: integrationBranchFor(m.id), attempts: 0, updatedAt: nowIso() };
+        recordDecision(m, {
+          action: "sub_missions_failed",
+          summary: "Sub-mission(s) ended without success: " + st.failed.map((f) => f.id + " (" + f.status + ")").join(", "),
+          reason: "Integration waits for the supervisor or owner to decide",
+        });
+        m._needsDecision = true;
+        save();
+        broadcast(m);
+      }
+      return false;
+    }
+    if ((m.workers || []).some((w) => isActiveWorker(w) && !w.integrator)) return false;
+    return Boolean(spawnIntegrator(m));
+  }
+
+  async function verifyIntegration(m, w) {
+    const integ = m.integration || {};
+    const records = integrationRecords(m);
+    const childBranches = records.map((r) => r.branch).filter(Boolean);
+    const repoPath = collectGateContext(m).repoPath || m.repoPath || null;
+    const baseRef = parentBaseRef(m);
+    let problems = [];
+    let branch = integ.branch;
+    if (m.adapterMode === "demo") {
+      branch = integ.branch;
+    } else {
+      const v = await verifyIntegrationBranch({ repoPath, baseRef, branch: integ.branch, integratorBranch: w.branch || null, childBranches });
+      problems = v.problems;
+      if (v.branch) branch = v.branch;
+      if (v.ok && m.requireIntegrationGate !== false) {
+        const gate = await runIntegrationGate({
+          repoPath,
+          baseRef,
+          branches: [branch],
+          buildCmd: defaultBuildCmd(repoPath, m.buildCmd || null),
+          adapterMode: m.adapterMode,
+        });
+        m.integrationGate = gate;
+        if ((gate.conflicts && gate.conflicts.length) || gate.status === "failed") {
+          problems.push("Integration gate " + gate.status + ": " + gate.summary
+            + ((gate.conflicts || []).length ? " | " + gate.conflicts.map((c) => c.branch + ": " + (c.files || []).join(", ")).join(" | ") : ""));
+        } else if (gate.status === "skipped" && /repository path not found|not a git repository/i.test(String(gate.reason || ""))) {
+          problems.push("Integration gate could not verify: " + gate.summary);
+        }
+      }
+    }
+    const wantsPr = !isSubMission(m);
+    const prUrl = wantsPr ? (w.prUrl || null) : null;
+    if (wantsPr && !prUrl && m.adapterMode !== "demo") problems.push("No draft PR from the integration branch was found in the integrator output. Push " + integ.branch + " and open ONE draft PR with `gh pr create --draft`.");
+    if (m.status !== "running") return;
+    if (!problems.length) {
+      m.integration = { ...integ, status: "verified", branch, prUrl: prUrl || integ.prUrl || null, lastError: null, verifiedAt: nowIso(), updatedAt: nowIso() };
+      if (prUrl) m.prUrl = prUrl;
+      recordDecision(m, {
+        action: "integration_verified",
+        targetWorkerId: w.id,
+        summary: "Integration verified on " + branch + (prUrl ? "; PR " + prUrl : ""),
+        reason: "All sub-mission branches merged" + (m.requireIntegrationGate !== false ? "; gate passed" : ""),
+      });
+      m._needsDecision = true;
+      save();
+      broadcast(m);
+      if (isSubMission(m) && policyOf(m) !== "co_pilot") {
+        finishMission(m, "done", { summary: ("Integrated sub-mission branches on " + branch + ". " + String(m.summary || "")).slice(0, 500) });
+      }
+      return;
+    }
+    const error = problems.join("\n");
+    const attempts = Number(integ.attempts || 1);
+    recordDecision(m, {
+      action: "integration_failed",
+      targetWorkerId: w.id,
+      summary: "Integration verification failed (attempt " + attempts + "/" + MAX_INTEGRATOR_ATTEMPTS + "): " + oneLine(problems[0], 200),
+      reason: oneLine(error, 400),
+    });
+    mergeBlackboard(m, { findings: ["Integration verification failed: " + oneLine(error, 400)] }, "server");
+    if (attempts < MAX_INTEGRATOR_ATTEMPTS) {
+      m.integration = { ...integ, status: "retrying", branch, lastError: error, updatedAt: nowIso() };
+      const feedback = error + "\n\nIntegrator output tail:\n" + String(w.output || "").slice(-1200);
+      // Re-run the same integrator in its worktree so its integration branch is kept.
+      w.iteration = (w.iteration || 1) + 1;
+      w.status = "running";
+      w.error = null;
+      w.finishedAt = null;
+      w.prUrl = null;
+      w.lastActivityAt = nowIso();
+      w.integratorPrompt = integratorPrompt({ parent: m, records, baseRef, branch: integ.branch, feedback, openPr: wantsPr }).slice(0, 12000);
+      w.prompt = w.integratorPrompt.slice(0, 4000);
+      m.integration.attempts = attempts + 1;
+      m.integration.status = "running";
+      if (m.adapterMode === "demo") {
+        w._simStartedAt = Date.now();
+      } else {
+        dispatchLiveWorker(m, w).catch((e) => {
+          w.status = "failed";
+          w.error = String(e.message || e).slice(0, 300);
+          w.finishedAt = nowIso();
+          m._needsDecision = true;
+        });
+      }
+      recordDecision(m, { action: "retry_integrator", targetWorkerId: w.id, summary: "Sent the verification error back to the integrator (attempt " + (attempts + 1) + ")" });
+      save();
+      broadcast(m);
+      return;
+    }
+    m.integration = { ...integ, status: "failed", branch, lastError: error, updatedAt: nowIso() };
+    save();
+    broadcast(m);
+    escalateToHuman(m, ("Integration failed after " + attempts + " integrator attempts: " + oneLine(error, 600) + ". Nudge with guidance to retry, or stop.").slice(0, 1500), "Sub-mission integration failed verification");
+  }
+
+  // Integrator finished (or failed): verify, or send the error back.
+  function onIntegratorSettled(m, w) {
+    if (!w?.integrator || !m.integration || m.integration.workerId !== w.id) return;
+    if (m.integration.status === "verified") return;
+    if (DONE_WORKER.has(w.status)) {
+      m.integration = { ...m.integration, status: "verifying", updatedAt: nowIso() };
+      verifyIntegration(m, w).catch((e) => {
+        recordDecision(m, { action: "integration_failed", summary: "Integration verification error: " + String(e.message || e).slice(0, 200) });
+        m._needsDecision = true;
+        save();
+      });
+    } else if (FAIL_WORKER.has(w.status) || w.status === "cancelled" || w.status === "failed") {
+      const attempts = Number(m.integration.attempts || 1);
+      if (attempts < MAX_INTEGRATOR_ATTEMPTS && m.status === "running") {
+        spawnIntegrator(m, { feedback: "The previous integrator run " + w.status + ": " + String(w.error || "").slice(0, 300) + ". Continue the integration on " + m.integration.branch + " if it exists." });
+      } else if (m.status === "running") {
+        m.integration = { ...m.integration, status: "failed", lastError: String(w.error || w.status), updatedAt: nowIso() };
+        escalateToHuman(m, "Integrator failed " + attempts + " times: " + String(w.error || w.status).slice(0, 300), "Integrator worker failed");
+      }
+    }
+  }
+
+  // Block premature completion of parents with sub-missions and of sub-missions that opened nothing.
+  function rollupCompletionBlock(m) {
+    if (isSubMission(m) && m.rollupParent && m.integration && m.integration.status !== "verified") {
+      return "Nested sub-missions are not integrated yet (integration status: " + m.integration.status + ").";
+    }
+    if (!m.rollupParent) return null;
+    const st = childrenState(m, rollupMissions());
+    if (st.total && !st.allFinished) return "Sub-missions still running: " + st.active.join(", ") + ". Wait for them; the server then spawns the integrator.";
+    if (m.integration?.status === "verified") return null;
+    if (st.failed.length && !m.integration?.workerId) return null;
+    return "The integrator has not produced a verified integration yet (status: " + (m.integration?.status || "not started") + "). The parent completes with the integrator's single draft PR.";
+  }
+
   function spawnSubMission(m, act = {}) {
     const domain = String(act.domain || "sub").trim().slice(0, 60) || "sub";
     const title = String(act.title || (m.title + " · " + domain)).trim().slice(0, 100);
@@ -2188,7 +2492,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       title,
       goal,
       parentMissionId: m.id,
+      subMission: true,
       domain,
+      baseRef: m.baseRef || (m.integrationGate?.baseRef && m.integrationGate.baseRef !== "HEAD" ? m.integrationGate.baseRef : undefined),
+      projectIds: Array.isArray(m.projectIds) ? m.projectIds : [],
+      buildCmd: m.buildCmd || undefined,
       adapterMode: m.adapterMode,
       topologyId: act.topologyId || m.topologyId || null,
       projectScopeId: act.projectScopeId || m.projectScopeId || null,
@@ -2204,6 +2512,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       targetNode: act.targetNode || m.targetNode || "auto",
       requireIntegrationGate: act.requireIntegrationGate !== undefined ? act.requireIntegrationGate : m.requireIntegrationGate,
     });
+    m.rollupParent = true;
+    if (!m.integration) m.integration = { status: "waiting_children", branch: integrationBranchFor(m.id), attempts: 0, updatedAt: nowIso() };
     recordDecision(m, {
       action: "spawn_sub_mission",
       summary: "Spawned sub-mission [" + domain + "]: " + title + " (" + child.id + ")",
@@ -2218,8 +2528,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!parent) return;
     const tag = "[Sub-mission " + (child.domain || child.title) + "] ";
     const bb = ensureBlackboard(child);
+
     const decisions = [];
     if (child.summary) decisions.push(tag + child.summary);
+    if (isSubMission(child)) {
+      const br = [...new Set((child.workers || []).map((w) => w.branch).filter(Boolean))];
+      if (child.integration?.branch && !br.includes(child.integration.branch)) br.push(child.integration.branch);
+      decisions.push(tag + "branches: " + (br.join(", ") || "(none recorded)") + " (no PR: rolled up into the parent)");
+    }
     for (const d of (bb.decisions || []).slice(-5)) decisions.push(tag + bbItemText(d));
     const findings = (bb.findings || []).slice(-5).map((f) => tag + bbItemText(f));
     mergeBlackboard(parent, { decisions, findings, ...(Array.isArray(bb.lessons) ? { lessons: bb.lessons } : {}) }, "sub_mission");
@@ -2387,6 +2703,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
     save();
     broadcast(m);
+    if (status !== "done" && isSubMission(m)) {
+      try {
+        const parent = load().find((x) => x.id === m.parentMissionId);
+        if (parent && ACTIVE_MISSION.has(parent.status)) { parent._needsDecision = true; save(); }
+      } catch {}
+    }
     if (status === "done") {
       if (m.parentMissionId) {
         try { rollupToParent(m); } catch {}
@@ -2954,6 +3276,13 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         return;
       } else if (type === "complete" && rejectedNodeTurns.has(m)) {
         recordDecision(m, { action: "observe", summary: "Completion skipped: a worker was rejected because its topology node is ambiguous" });
+      } else if (type === "complete" && rollupCompletionBlock(m)) {
+        const why = rollupCompletionBlock(m);
+        recordDecision(m, { action: "complete_blocked", summary: "Completion blocked: " + oneLine(why, 220), reason: why });
+        mergeBlackboard(m, { findings: ["Completion blocked: " + why] }, "server");
+        maybeStartIntegration(m);
+        m._needsDecision = false;
+        return;
       } else if (type === "complete") {
         if (act.lessons) mergeLessons(m, act.lessons, "supervisor");
         if (m.requireIntegrationGate !== false) {
@@ -3122,6 +3451,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       '- Record agreed decisions, contracts, locked files and findings via { "type": "update_blackboard", "decisions": [], "contracts": [], "lockedFiles": [], "findings": [] }.',
       '- Send peer-to-peer messages with { "type": "send_peer_message", "from": "<role|workerId>", "to": "<role|workerId>", "message": "..." } (requires a peer edge in topology).',
       '- Delegate a domain branch to a sub-supervisor with { "type": "spawn_sub_mission", "domain": "backend|frontend|...", "title": "...", "goal": "..." }.',
+      ...(isSubMission(m) ? ["- " + CHILD_NO_PR_RULE.replace(/\n/g, " ")] : [PARENT_FLOW_RULE]),
       ...(m._gateFeedback ? ['- INTEGRATION GATE BLOCKED PREVIOUS COMPLETE: resolve these merge conflicts before completing: ' + JSON.stringify(m._gateFeedback.conflicts || [])] : []),
       ...((m.fileLockConflicts || []).length ? ['- FILE LOCK CONFLICTS DETECTED: resolve or coordinate these locked-file edits before completing: ' + JSON.stringify(m.fileLockConflicts.slice(-5))] : []),
       ...MEMORY_LESSON_GUIDANCE.map((line) => "- " + line),
@@ -3308,8 +3638,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   async function maybeCompleteFromPr(m) {
     // Review-only missions (e.g. PR review triggers) inspect an existing PR; it is not their deliverable.
     if (m.reviewOnly === true) return false;
+    if (isSubMission(m)) return false;
     const url = missionPrUrl(m);
     if (!url || m.cycle < 1) return false;
+    if (m.rollupParent && m.integration?.status !== "verified") return false;
     const workers = m.workers || [];
     if (!workers.length || workers.some(isActiveWorker)) return false;
     if ((m.pendingNudges || []).length) return false;
@@ -3520,10 +3852,13 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         w.tokens = w._simTargetTokens || 14000;
         w.cachedTokens = Math.round(w.tokens * 4.5);
         w.costUsd = w._simTargetCost || 0.4;
-        if (isCodeWorker(w)) {
+        if (w.integrator && m.integration) {
+          w.branch = m.integration.branch;
+          if (!isSubMission(m)) w.prUrl = "https://github.com/Loafer19/swarm-dashboard/pull/" + (200 + Number(m.integration.attempts || 1));
+        } else if (isCodeWorker(w)) {
           const prNum = 100 + ((m.workers || []).indexOf(w) + 1);
-          w.prUrl = "https://github.com/Loafer19/swarm-dashboard/pull/" + prNum;
-          if (!m.prUrl) m.prUrl = w.prUrl;
+          w.prUrl = isSubMission(m) ? null : "https://github.com/Loafer19/swarm-dashboard/pull/" + prNum;
+          if (!m.prUrl && !isSubMission(m) && !(m.rollupParent && !w.integrator)) m.prUrl = w.prUrl;
           w.diffSummary = {
             changedFiles: ["server/store/missions.js", "web/src/features/MissionsPanel.jsx"],
             insertions: 142,
@@ -3541,6 +3876,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
 
     if (checkBudget(m)) return;
+    if (m.rollupParent) { try { maybeStartIntegration(m); } catch {} }
+    settleIntegrators(m);
 
     // 2. Decide & act in demo mode
     const stuckWorkers = workers.filter((w) => w.status === "stuck");
@@ -3727,7 +4064,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         }
       }
       const foundPr = detectedWorkerPr(m, w, r.prUrl, r.result, r.stdoutTail, r.stderrTail, w.output);
-      if (foundPr && foundPr !== w.prUrl) { w.prUrl = foundPr; m.prUrl = foundPr; changed = true; }
+      if (foundPr && foundPr !== w.prUrl) { w.prUrl = foundPr; if (!isSubMission(m) && !(m.rollupParent && !w.integrator)) m.prUrl = foundPr; changed = true; }
       if (m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function" && RUN_ACTIVE.has(r.status)) {
         const nowMs = Date.now();
         if (!w._diffAt || nowMs - w._diffAt > 8000) {
@@ -3746,7 +4083,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             const livePr = live?.prUrl ? detectedWorkerPr(m, w, live.prUrl) : null;
             if (livePr && livePr !== w.prUrl) {
               w.prUrl = livePr;
-              if (!m.prUrl) m.prUrl = livePr;
+              if (!m.prUrl && !isSubMission(m) && !(m.rollupParent && !w.integrator)) m.prUrl = livePr;
               changed = true;
             }
           } catch { /* a live diff is optional while the run is still going */ }
@@ -3801,7 +4138,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             }
             if (diffRes?.branch) w.branch = diffRes.branch;
             const diffPr = diffRes?.prUrl ? detectedWorkerPr(m, w, diffRes.prUrl) : null;
-            if (diffPr) { w.prUrl = diffPr; m.prUrl = diffPr; }
+            if (diffPr) { w.prUrl = diffPr; if (!isSubMission(m) && !(m.rollupParent && !w.integrator)) m.prUrl = diffPr; }
             w._diffReadAtDone = true;
           } catch {}
         }
@@ -3827,7 +4164,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
           }
         }
         const donePr = detectedWorkerPr(m, w, w.output, r.result);
-        if (donePr) { w.prUrl = donePr; m.prUrl = donePr; }
+        if (donePr) { w.prUrl = donePr; if (!isSubMission(m) && !(m.rollupParent && !w.integrator)) m.prUrl = donePr; }
         if (!w._diffReadAtDone && m.adapterMode === "local" && w.runId && typeof adapter.getRunDiff === "function") {
           try {
             const diffRes = await adapter.getRunDiff(w.runId);
@@ -3839,7 +4176,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
             }
             if (diffRes?.branch) w.branch = diffRes.branch;
             const diffPr = diffRes?.prUrl ? detectedWorkerPr(m, w, diffRes.prUrl) : null;
-            if (diffPr) { w.prUrl = diffPr; m.prUrl = diffPr; }
+            if (diffPr) { w.prUrl = diffPr; if (!isSubMission(m) && !(m.rollupParent && !w.integrator)) m.prUrl = diffPr; }
           } catch {}
         }
         if (isReviewWorker(w) && checkSuggestions?.recordReview) {
@@ -3870,6 +4207,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
 
     if (await applyStuckWatchdog(m)) changed = true;
+    settleIntegrators(m);
 
     // Check in-flight supervisor turn
     if (m.supervisorRun && m.supervisorRun.mode !== "api" && ACTIVE_WORKER.has(m.supervisorRun.status)) {
@@ -3909,6 +4247,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     // Event-driven supervisor wake: never burn cycles while workers are healthy and active.
     // Supervisor wakes only on cycle 0, worker completion/failure/stall (via applyStuckWatchdog),
     // human nudge/approval, or mailbox activity.
+    if (m.status === "running" && m.rollupParent) {
+      try { maybeStartIntegration(m); } catch (e) { recordDecision(m, { action: "error", summary: "Integrator spawn failed: " + String(e.message || e).slice(0, 200) }); }
+    }
+
     const supBusy = m._supervisorApiInFlight || (m.supervisorRun && ACTIVE_WORKER.has(m.supervisorRun.status));
     if (m.status === "running" && !supBusy && (m.cycle === 0 || m._needsDecision || (m.pendingNudges || []).length)) {
       if (missionPrUrl(m)) await refreshPrCheck(m);
@@ -4456,6 +4798,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       triggerChainIds: Array.isArray(payload.triggerChainIds) ? payload.triggerChainIds.map((x) => String(x).slice(0, 80)).slice(0, 20) : [],
       reviewOnly: payload.reviewOnly === true,
       followUp: Boolean(payload.parentMissionId) && (payload.followUp === true || Array.isArray(payload.inputArtifactIds) || Array.isArray(payload.inputItems)),
+      subMission: Boolean(payload.parentMissionId) && payload.subMission === true,
       inputs: null,
       domain: payload.domain ? String(payload.domain).trim().slice(0, 60) : null,
       childMissionIds: [],

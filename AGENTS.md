@@ -24,3 +24,9 @@ The project map is a CI guard and documentation for this project. You do not nee
 ## UI
 
 Follow [`docs/UI.md`](docs/UI.md) when changing the UI layout.
+
+## Sub-missions
+
+- A supervisor can split work with `spawn_sub_mission`. A sub-mission works on branches only: it commits, pushes its branches and never opens a pull request.
+- When all sub-missions finish successfully, the server spawns an integrator worker in the parent (the supervisor agent, e.g. Architect, else the topology head, else Backend). It merges the sub-mission branches into `swarm/<parent-id>-integration`, resolves conflicts, builds, pushes and opens ONE draft PR.
+- The server verifies the integration branch contains every sub-mission branch and passes the integration gate. On failure it sends the error back to the integrator (up to 3 attempts). The parent's PR is only the integrator's PR.

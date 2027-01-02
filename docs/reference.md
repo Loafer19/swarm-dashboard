@@ -96,6 +96,14 @@ Limits: `SWARM_ARTIFACT_MAX_BYTES` (default 25 MB) per file, `SWARM_ARTIFACT_MIS
 
 **Follow-up mission**: on a finished mission use **Follow-up** (header, Result block, or the Telegram mission card link). New Mission opens with the same projects, repo and base branch, the Full-Stack PR Squad topology, an empty goal, and checkboxes for the parent's report, its files and items parsed from the report. `POST /api/missions` accepts `parentMissionId`, `followUp: true`, `inputArtifactIds` and `inputItems`. Parent artifacts are passed **by reference**: the supervisor and workers get a short list (id, type, title, size, summary), the selected items, and an excerpt of the report of at most 1k chars, plus curl instructions to fetch full content with the run token. The mission page shows "Follow-up of …" and the parent lists its follow-ups.
 
+## Sub-mission rollup
+
+Sub-missions spawned by a parent mission's supervisor (`spawn_sub_mission`) inherit the parent's repo, base branch, projects and build command. Their worker and supervisor prompts forbid opening a PR: they commit and push their branches and finish with a summary and branch names. Follow-up missions are not sub-missions and keep their own PRs.
+
+When every sub-mission (recursively) is done, the server collects their branches with summaries and diff stats and spawns an **integrator** worker in the parent mission. The integrator creates `swarm/<parent-id>-integration` from the base ref, merges each sub-mission branch, resolves conflicts, runs the build and light checks, pushes, and opens ONE draft PR. A nested sub-mission that has its own sub-missions integrates them into a branch without a PR.
+
+After the integrator finishes, the server checks that the integration branch exists and contains every sub-mission branch, then runs the integration gate on it. If verification fails, the concrete error goes back to the same integrator (up to 3 attempts); after that the mission asks the owner. The parent cannot complete before the integration is verified, and the parent's PR is only the integrator's PR. The mission page lists sub-missions with their branches and shows the integration status, branch and PR.
+
 ## Pull requests and reviews
 
 Swarm missions and playbooks open pull requests as drafts by default (`gh pr create --draft`). The PR review trigger ignores drafts and fires on `ready_for_review`, so mark a pull request **Ready for review** to start the Swarm review. To run the review again on the same commit, use `gh pr ready N --undo && gh pr ready N`.
