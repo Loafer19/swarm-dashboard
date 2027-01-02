@@ -1021,7 +1021,13 @@ export function isForeignOrStalePr(m, check, { otherMissionPrs = null } = {}) {
   const goal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0];
   const declared = (goal.match(new RegExp(PR_URL_RE.source, "gi")) || []).map((u) => u.toLowerCase());
   if (declared.includes(lower)) return false;
-  if (otherMissionPrs && otherMissionPrs.has(lower)) return true;
+  const ownCreated = Date.parse(check.createdAt || "");
+  const missionStarted = Date.parse(m.createdAt || "");
+  const ownPr = Boolean(check.headRefName)
+    && (m.workers || []).some((w) => w.branch && w.branch === check.headRefName)
+    && Number.isFinite(ownCreated) && Number.isFinite(missionStarted)
+    && ownCreated >= missionStarted - 60_000;
+  if (otherMissionPrs && otherMissionPrs.has(lower) && !ownPr) return true;
 
   const state = String(check.state || "").toUpperCase();
   if (state === "CLOSED") return true;
@@ -1196,6 +1202,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return (goal.match(new RegExp(PR_URL_RE.source, "gi")) || []).map((u) => u.toLowerCase());
   }
 
+  function verifiedOwnPr(m, lower) {
+    const c = m.prCheck;
+    if (!c || String(c.url || "").toLowerCase() !== lower) return false;
+    const created = Date.parse(c.createdAt || "");
+    const started = Date.parse(m.createdAt || "");
+    return Boolean(c.headRefName) && (m.workers || []).some((w) => w.branch && w.branch === c.headRefName)
+      && Number.isFinite(created) && Number.isFinite(started) && created >= started - 60_000;
+  }
+
   function otherMissionPrUrls(m) {
     const out = new Set();
     const all = load().concat(loadArchive());
@@ -1236,6 +1251,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const known = [m.prUrl, ...(m.workers || [])
       .filter((x) => x.role !== "reviewer" && x.role !== "researcher").map((x) => x.prUrl)]
       .filter(Boolean).map((u) => String(u).toLowerCase());
+    let contested = null;
     for (const t of texts) {
       if (!t) continue;
       const cleaned = stripToolOutputLines(t);
@@ -1243,8 +1259,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       for (const url of cleaned.match(new RegExp(PR_URL_RE.source, "gi")) || []) {
         const lower = url.toLowerCase();
         if (rejected.has(lower)) continue;
-        if (ownedByOther && ownedByOther.has(lower) && !declared.includes(lower)) continue;
         if (repos.length && !repos.includes(prRepo(url)) && !declared.includes(lower)) continue;
+        if (ownedByOther && ownedByOther.has(lower) && !declared.includes(lower) && !verifiedOwnPr(m, lower)) {
+          if (!reporting && !contested) contested = url;
+          continue;
+        }
         if (reporting) {
           if (declared.length) { if (declared.includes(lower)) return url; continue; }
           if (known.includes(lower) || m.reviewOnly === true) return url;
@@ -1253,7 +1272,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         return url;
       }
     }
-    return null;
+    // A contested URL is provisional until refreshPrCheck checks its branch and creation time.
+    return !m.prUrl ? contested : null;
   }
 
   function filterDisplayedPrs(m, view, projMap) {
@@ -1266,7 +1286,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       const blocked = (u) => {
         if (!u) return false;
         const lower = String(u).toLowerCase();
-        return rejected.has(lower) || (foreign.has(lower) && !declared.includes(lower));
+        return rejected.has(lower) || (foreign.has(lower) && !declared.includes(lower) && !verifiedOwnPr(m, lower));
       };
       let removed = false;
       for (const w of view.workers || []) {
@@ -3235,12 +3255,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const url = missionPrUrl(m);
     if (!url) return null;
     const otherPrs = m.reviewOnly === true ? null : otherMissionPrUrls(m);
-    if (isForeignOrStalePr(m, { url }, { otherMissionPrs: otherPrs })) {
-      rejectMissionPr(m, url);
-      return null;
-    }
+    const contested = isForeignOrStalePr(m, { url, ...(m.prCheck?.url === url ? m.prCheck : {}) }, { otherMissionPrs: otherPrs });
     const prev = m.prCheck && m.prCheck.url === url ? m.prCheck : null;
-    if (!force && prev && Date.now() - (prev.checkedAtMs || 0) < PR_CHECK_TTL_MS) return prev;
+    if (!contested && !force && prev && Date.now() - (prev.checkedAtMs || 0) < PR_CHECK_TTL_MS) return prev;
     const repoPath = collectGateContext(m).repoPath || m.repoPath || null;
     const info = await viewPr(url, repoPath);
     const check = {
@@ -3256,7 +3273,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       commitsCount: Array.isArray(info?.commits) ? info.commits.length : (prev?.commitsCount ?? null),
       headOid: Array.isArray(info?.commits) && info.commits.length ? (info.commits[info.commits.length - 1]?.oid || null) : (prev?.headOid || null),
     };
-    if (info && isForeignOrStalePr(m, check, { otherMissionPrs: otherPrs })) {
+    if (isForeignOrStalePr(m, check, { otherMissionPrs: otherPrs })) {
       rejectMissionPr(m, url);
       return null;
     }

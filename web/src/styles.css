@@ -6478,3 +6478,9 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
     min-height: 44px;
   }
 }
+
+@media (max-width: 768px) {
+  [data-action="open-live-log"] {
+    min-height: 44px;
+  }
+}

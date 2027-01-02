@@ -231,7 +231,7 @@ export default function LiveLog({
     if (!follow || paused) return;
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [filteredRows.length, rawLines.length, follow, paused, view]);
+  }, [filteredRows, rawLines, follow, paused, view]);
 
   const onScroll = (e) => {
     const el = e.currentTarget;
@@ -242,6 +242,10 @@ export default function LiveLog({
   };
 
   const togglePause = () => {
+    if (!paused && !follow) {
+      scrollToBottom();
+      return;
+    }
     if (!paused) {
       setFrozen(liveEvents);
       setPaused(true);

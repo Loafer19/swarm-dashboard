@@ -156,12 +156,17 @@ function DiffView({ branch, prUrl, summary, stat, status }) {
   );
 }
 
+function normalizeLog(value) {
+  return String(value ?? "").replace(/\s+/g, " ").trim();
+}
+
 function duplicateWorkerOutput(output, stdout, stderr) {
-  const out = String(output || "").trim();
+  const out = normalizeLog(output);
   if (!out) return true;
-  const hay = [stdout, stderr].filter(Boolean).join("\n").trim();
-  if (!hay) return false;
-  return hay.includes(out) || out.includes(hay);
+  return [stdout, stderr].some((log) => {
+    const text = normalizeLog(log);
+    return Boolean(text) && text.includes(out);
+  });
 }
 
 export default function LiveRunPanel({

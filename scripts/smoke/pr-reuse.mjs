@@ -114,7 +114,7 @@ assert.equal(
   isForeignOrStalePr(mission, {
     url: "https://github.com/Loafer19/swarm-dashboard/pull/74",
     state: "OPEN",
-    headRefName: "swarm/frontend-1d081462",
+    headRefName: "swarm/other-mission-1234",
     createdAt: "2027-01-01T23:50:00.000Z",
   }, { otherMissionPrs: otherPrs }),
   true,
@@ -195,5 +195,16 @@ const oversizedReadLine = JSON.stringify({
   },
 });
 assert.equal(detectPrUrl(capTail([oversizedReadLine])), null, "oversized capTail-sliced readToolCall must not trigger detectPrUrl");
+
+assert.equal(
+  isForeignOrStalePr(mission, {
+    url: "https://github.com/Loafer19/swarm-dashboard/pull/74",
+    state: "OPEN",
+    headRefName: "swarm/frontend-1d081462",
+    createdAt: "2027-01-02T00:05:00.000Z",
+  }, { otherMissionPrs: otherPrs }),
+  false,
+  "mission keeps a PR opened on its own worker branch even if another mission mentioned it first",
+);
 
 console.log("pr-reuse smoke: ok");
