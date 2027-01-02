@@ -108,6 +108,7 @@ function MissionsCard({ missions }) {
     <Card id="missions" icon={Activity} label="Missions" tone={missions.tone} tooltip={missionsTooltip(missions)}>
       <div className="proj-health-value health-plain">
         <span className={"health-" + missions.tone} data-success-rate={missions.successRate == null ? "" : String(missions.successRate)}>{missions.percentLabel}</span>
+        <span className="proj-health-name" data-success-window="all">all time</span>
       </div>
       <div className="proj-health-row">
         <span className="proj-health-name">7d</span>

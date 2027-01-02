@@ -1188,13 +1188,13 @@ export default function ProjectsView({
                 ) : (
                   <div className="space-y-2">
                     {(activeProject.environments || []).map((env) => (
-                      <div key={env.id} className="p-2.5 rounded border border-white/[0.07] bg-white/[0.02] space-y-1">
+                      <div key={env.id} className="p-2.5 rounded border border-[var(--border)] bg-[var(--surface-1)] space-y-1">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <Globe size={13} className="text-accent shrink-0" />
-                          <span className="text-xs font-semibold text-white/90 truncate">{env.name}</span>
-                          {env.provider && <span className="mono text-[10px] text-white/45 border border-white/10 rounded px-1">{env.provider}</span>}
+                          <span className="text-xs font-semibold text-[var(--text)] truncate">{env.name}</span>
+                          {env.provider && <span className="mono text-[10px] text-[var(--text-muted)] border border-[var(--border)] rounded px-1">{env.provider}</span>}
                         </div>
-                        <div className="mono text-[10px] text-white/50">
+                        <div className="mono text-[10px] text-[var(--text-muted)]">
                           {env.url ? (
                             <a href={env.url} target="_blank" rel="noopener noreferrer" className="hover:text-accent truncate inline-flex items-center gap-1">
                               <span className="truncate">{env.url}</span>

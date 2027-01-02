@@ -17,7 +17,7 @@ import {
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf, stripToolOutputLines } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
-import { applyProjectRulesPrompt, projectLaunchNode, projectLaunchViolation, projectRulesActive, renderProjectRulesBlock } from "./projects.js";
+import { applyProjectRulesPrompt, projectLaunchViolation, projectRulesActive, renderProjectRulesBlock } from "./projects.js";
 import {
   workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, selfCheckApplies, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck,
 } from "./self-check.js";
@@ -3148,7 +3148,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       model: w.model || null,
       reuseWorktreePath: w.worktreePath || null,
       reuseBranch: w.branch || null,
-      targetNode: projectLaunchNode(rulesForMission(m), m.targetNode || "auto"),
+      targetNode: m.targetNode || "auto",
       repoPath: m.repoPath || null,
       baseBranch: m.baseRef || null,
       projectId: (Array.isArray(m.projectIds) && m.projectIds[0]) || null,
@@ -4960,7 +4960,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       childMissionIds: [],
       requireIntegrationGate: payload.requireIntegrationGate !== false,
       repoPath: payload.repoPath ? String(payload.repoPath).trim().slice(0, 500) : (defaultProjectRepo?.path ? String(defaultProjectRepo.path).trim().slice(0, 500) : null),
-      targetNode: projectLaunchNode(launchRules, normalizeTargetNode(payload.targetNode)),
+      targetNode: normalizeTargetNode(payload.targetNode),
       buildCmd: payload.buildCmd ? String(payload.buildCmd).trim().slice(0, 300) : null,
       integrationGate: emptyIntegrationGate(payload.baseRef || "HEAD"),
       cycleMetrics: [],
@@ -5300,7 +5300,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     }
     if (opts.budgetCapUsd !== undefined && Number(opts.budgetCapUsd) > 0) {
       m.budgetCapUsd = clamp(opts.budgetCapUsd, 0.1, 10000, m.budgetCapUsd || 15);
-    } else if (prevStatus === "budget_stopped" && m.budgetCapUsd && Number(m.costUsd || 0) >= Number(m.budgetCapUsd)) {
+    } else if (prevStatus === "budget_stopped" && m.budgetCapUsd != null && m.budgetCapUsd !== "" && Number.isFinite(Number(m.budgetCapUsd)) && Number(m.costUsd || 0) >= Number(m.budgetCapUsd)) {
       m.budgetCapUsd = Math.round(Math.max(Number(m.budgetCapUsd) * 1.5, Number(m.costUsd) + 10) * 100) / 100;
     }
     if ((m.cycle || 0) >= (m.maxCycles || 8)) {

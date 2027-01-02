@@ -259,6 +259,24 @@ export function createAutomationTemplates({ projects, triggers }) {
     return kind && slugsOf(trigger).has(String(repoSlug || "").trim().toLowerCase());
   }
 
+  function retarget(trigger, project, scope) {
+    if (!trigger || !isStamp(trigger, trigger.templateKey, project.id)) return trigger;
+    const spec = TEMPLATES[trigger.templateKey];
+    if (!spec) return trigger;
+    const currentSlug = [...slugsOf(trigger)][0] || "";
+    const goal = String(trigger.target?.missionTemplate?.goal || "");
+    const slugOk = trigger.templateKey !== "pr-review" || currentSlug === scope.slug.toLowerCase();
+    if (slugOk && goal.includes(scope.slug) && goal.includes(scope.baseBranch)) return trigger;
+    const fresh = buildTrigger(spec, project, scope, readCanonical(triggers, spec.canonicalId));
+    const patch = {
+      name: fresh.name,
+      target: { ...trigger.target, missionTemplate: { ...trigger.target?.missionTemplate, goal: fresh.target.missionTemplate.goal } },
+    };
+    if (fresh.webhook) patch.webhook = { ...trigger.webhook, ...fresh.webhook };
+    triggers.update(trigger.id, patch);
+    return triggers.get(trigger.id);
+  }
+
   function select(templateKey, projectId, repoSlug) {
     const all = triggers.list();
     const stamped = all.find((t) => isStamp(t, templateKey, projectId));
@@ -268,10 +286,13 @@ export function createAutomationTemplates({ projects, triggers }) {
 
   function list(projectId) {
     const found = projects.get(projectId);
-    const scope = scopeOf(found);
+    let scope;
+    try { scope = scopeOf(found); } catch { scope = null; }
     return {
       automations: Object.values(TEMPLATES).map((spec) => {
-        return toAutomation(spec, select(spec.templateKey, found.id, scope.slug), found.id);
+        let trigger = select(spec.templateKey, found.id, scope ? scope.slug : "");
+        if (scope && trigger) trigger = retarget(trigger, found, scope);
+        return toAutomation(spec, trigger, found.id);
       }),
     };
   }
@@ -280,7 +301,8 @@ export function createAutomationTemplates({ projects, triggers }) {
     const spec = templateOf(templateKey);
     const found = projects.get(projectId);
     const scope = scopeOf(found);
-    const current = select(spec.templateKey, found.id, scope.slug);
+    let current = select(spec.templateKey, found.id, scope.slug);
+    if (current && isStamp(current, spec.templateKey, found.id)) current = retarget(current, found, scope);
     if (current && isStamp(current, spec.templateKey, found.id)) {
       if (isCanonicalId(current.id)) throw bad("pre-existing trigger is not a project template", 409);
       if (current.enabled !== true) triggers.update(current.id, { enabled: true });
