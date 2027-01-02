@@ -137,6 +137,266 @@ function cleanEnvs(list) {
   return out;
 }
 
+// Per-project rules. Missing rules (null) means no rules. An all-empty object is
+// stored when a client saves one, and behaves the same as missing rules.
+export const PROJECT_RULE_CLIS = ["grok", "claude", "codex"];
+const PROJECT_RULE_CLI_SET = new Set(PROJECT_RULE_CLIS);
+const CONVENTIONS_MAX = 4000;
+const RULES_HEADER = "Project rules:";
+
+function oneLine(value, max) {
+  return String(value ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, max);
+}
+
+function parseBudgetCap(value, strict) {
+  if (value == null || value === "") return null;
+  if (typeof value === "boolean" || typeof value === "object") {
+    if (strict) bad("budgetCapUsd must be a finite number >= 0");
+    return null;
+  }
+  const n = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isFinite(n) || n < 0) {
+    if (strict) bad("budgetCapUsd must be a finite number >= 0");
+    return null;
+  }
+  return n;
+}
+
+function uniqueStrings(list, { max = 64, itemMax = 80, lower = false } = {}) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (item == null || typeof item === "object") continue;
+    let text = oneLine(item, itemMax);
+    if (!text) continue;
+    if (lower) text = text.toLowerCase();
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function emptyProjectRules() {
+  return {
+    budgetCapUsd: null,
+    allowedNodes: [],
+    allowedClis: [],
+    branchRules: [],
+    commitAuthorName: "",
+    commitAuthorEmail: "",
+    prDraftByDefault: false,
+    conventions: "",
+  };
+}
+
+// strict: API writes reject a non-object, a bad budget, or an email without @.
+// Load uses strict:false so a corrupt stored document cannot blank the project list.
+export function normalizeProjectRules(raw, { strict = true } = {}) {
+  if (raw == null || raw === "") return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    if (strict) bad("rules must be an object");
+    return null;
+  }
+  const rules = emptyProjectRules();
+  rules.budgetCapUsd = parseBudgetCap(raw.budgetCapUsd, strict);
+  rules.allowedNodes = uniqueStrings(raw.allowedNodes, { max: 64, itemMax: 80 });
+  rules.allowedClis = uniqueStrings(raw.allowedClis, { max: PROJECT_RULE_CLIS.length, itemMax: 40, lower: true })
+    .filter((id) => PROJECT_RULE_CLI_SET.has(id));
+  if (Array.isArray(raw.branchRules)) {
+    for (const row of raw.branchRules) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+      const glob = oneLine(row.glob, 240);
+      const baseBranch = oneLine(row.baseBranch, 120);
+      if (!glob || !baseBranch) continue;
+      rules.branchRules.push({ glob, baseBranch });
+      if (rules.branchRules.length >= 100) break;
+    }
+  }
+  rules.commitAuthorName = oneLine(raw.commitAuthorName, 120);
+  const email = oneLine(raw.commitAuthorEmail, 200);
+  if (email && !email.includes("@")) {
+    if (strict) bad("commitAuthorEmail must contain @");
+    rules.commitAuthorEmail = "";
+  } else {
+    rules.commitAuthorEmail = email;
+  }
+  rules.prDraftByDefault = raw.prDraftByDefault === true || raw.prDraftByDefault === 1 || raw.prDraftByDefault === "1" || raw.prDraftByDefault === "true";
+  rules.conventions = String(raw.conventions ?? "").trim().slice(0, CONVENTIONS_MAX);
+  return rules;
+}
+
+export function projectRulesActive(rules) {
+  if (!rules || typeof rules !== "object") return false;
+  if (typeof rules.budgetCapUsd === "number" && Number.isFinite(rules.budgetCapUsd)) return true;
+  if (Array.isArray(rules.allowedNodes) && rules.allowedNodes.length > 0) return true;
+  if (Array.isArray(rules.allowedClis) && rules.allowedClis.length > 0) return true;
+  if (Array.isArray(rules.branchRules) && rules.branchRules.length > 0) return true;
+  if (String(rules.commitAuthorName || "").trim()) return true;
+  if (String(rules.commitAuthorEmail || "").trim()) return true;
+  if (rules.prDraftByDefault === true) return true;
+  if (String(rules.conventions || "").trim()) return true;
+  return false;
+}
+
+function formatUsd(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return "$0.00";
+  return "$" + (Math.round(v * 100) / 100).toFixed(2);
+}
+
+function cutConventions(text, keep) {
+  const s = String(text || "");
+  if (!s || keep <= 0) return "";
+  if (s.length <= keep) return s;
+  let end = keep;
+  const tail = end > 0 ? s.charCodeAt(end - 1) : 0;
+  if (tail >= 0xD800 && tail <= 0xDBFF) end -= 1;
+  if (end <= 0) return "";
+  return s.slice(0, end) + "…";
+}
+
+function rulesLines(rules, conventions, branchRules, droppedBranches) {
+  const lines = [RULES_HEADER];
+  if (typeof rules.budgetCapUsd === "number" && Number.isFinite(rules.budgetCapUsd)) {
+    lines.push("- Budget cap: " + formatUsd(rules.budgetCapUsd) + " per mission");
+  }
+  if (rules.allowedNodes.length) lines.push("- Allowed nodes: " + rules.allowedNodes.join(", "));
+  if (rules.allowedClis.length) lines.push("- Allowed CLIs: " + rules.allowedClis.join(", "));
+  if (branchRules.length || droppedBranches > 0) {
+    lines.push("- Branch rules:");
+    for (const row of branchRules) lines.push("  - " + row.glob + " -> " + row.baseBranch);
+    if (droppedBranches > 0) lines.push("  - … " + droppedBranches + " branch rule" + (droppedBranches === 1 ? "" : "s") + " omitted");
+  }
+  if (rules.commitAuthorName || rules.commitAuthorEmail) {
+    const who = rules.commitAuthorName && rules.commitAuthorEmail
+      ? rules.commitAuthorName + " <" + rules.commitAuthorEmail + ">"
+      : (rules.commitAuthorName || ("<" + rules.commitAuthorEmail + ">"));
+    lines.push("- Commit author: " + who);
+  }
+  if (rules.prDraftByDefault) lines.push("- Pull requests: draft by default");
+  if (conventions) lines.push("- Conventions: " + conventions);
+  return lines;
+}
+
+// maxChars truncates conventions first, then drops branch-rule lines from the end.
+// Returns "" when nothing is set or when even the header cannot fit.
+export function renderProjectRulesBlock(rules, { maxChars = Infinity } = {}) {
+  if (!projectRulesActive(rules)) return "";
+  const limit = Number.isFinite(maxChars) ? maxChars : Infinity;
+  if (limit < RULES_HEADER.length) return "";
+  const sourceConventions = String(rules.conventions || "");
+  let conventions = sourceConventions;
+  let branchRules = rules.branchRules.slice();
+  let dropped = 0;
+
+  const render = () => rulesLines(rules, conventions, branchRules, dropped).join("\n");
+  let text = render();
+  if (text.length <= limit) return text;
+
+  if (conventions) {
+    let lo = 0;
+    let hi = sourceConventions.length;
+    let best = "";
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      conventions = cutConventions(sourceConventions, mid);
+      text = render();
+      if (text.length <= limit) {
+        best = conventions;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    conventions = best;
+    text = render();
+  }
+  if (text.length <= limit) return text;
+
+  while (branchRules.length) {
+    branchRules.pop();
+    dropped += 1;
+    text = render();
+    if (text.length <= limit) return text;
+    if (dropped > 0) {
+      const withoutMarker = dropped;
+      dropped = 0;
+      const bare = render();
+      dropped = withoutMarker;
+      if (bare.length <= limit) return bare;
+    }
+  }
+  dropped = 0;
+  text = render();
+  if (text.length <= limit) return text;
+  return "";
+}
+
+// Prepend the rules block when it fits under cap. The base prompt is left intact
+// when rules are inactive, so projects without rules keep today's prompt bytes.
+export function applyProjectRulesPrompt(prompt, rules, cap) {
+  const base = String(prompt ?? "");
+  if (!projectRulesActive(rules)) return base;
+  const limit = Number.isFinite(cap) && cap > 0 ? cap : Infinity;
+  if (base.length >= limit) return base;
+  const sep = base ? "\n\n" : "";
+  const block = renderProjectRulesBlock(rules, { maxChars: limit - base.length - sep.length });
+  if (!block) return base;
+  const combined = block + sep + base;
+  return combined.length <= limit ? combined : base;
+}
+
+// null when the launch is allowed. A concrete node or CLI outside a non-empty
+// allow-list is a rejection, matching the 400 used for an unknown topology or CLI.
+export function projectLaunchViolation(rules, { targetNode = "auto", clis = [] } = {}) {
+  if (!projectRulesActive(rules)) return null;
+  const node = String(targetNode == null || targetNode === "" ? "auto" : targetNode).trim() || "auto";
+  if (rules.allowedNodes.length && node.toLowerCase() !== "auto") {
+    const listed = rules.allowedNodes.some((id) => id.toLowerCase() === node.toLowerCase());
+    if (!listed) {
+      return {
+        status: 400,
+        code: "node_not_allowed",
+        message: "node \"" + node + "\" is not allowed by project rules (allowed: " + rules.allowedNodes.join(", ") + ")",
+      };
+    }
+  }
+  if (rules.allowedClis.length) {
+    for (const raw of clis) {
+      const cli = String(raw || "").trim().toLowerCase();
+      if (!cli) continue;
+      if (!rules.allowedClis.includes(cli)) {
+        return {
+          status: 400,
+          code: "cli_not_allowed",
+          message: "cli \"" + cli + "\" is not allowed by project rules (allowed: " + rules.allowedClis.join(", ") + ")",
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function storedRules(raw) {
+  if (raw == null) return undefined;
+  return normalizeProjectRules(raw, { strict: false }) || undefined;
+}
+
+function presentProject(p) {
+  const view = {
+    ...copy(p),
+    ciGate: normalizeCiGate(p.ciGate),
+    selfCheck: p.selfCheck !== false,
+  };
+  if (p.rules) view.rules = normalizeProjectRules(p.rules, { strict: false });
+  else delete view.rules;
+  return view;
+}
+
 function repoBasename(p) {
   const s = String(p || "").replace(/\/+$/, "");
   const idx = s.lastIndexOf("/");
@@ -298,20 +558,24 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       writeJson(FILE, projects);
       return projects;
     }
-    projects = Array.isArray(raw) ? raw.map((p) => ({
-      id: String(p.id || uid("proj")).slice(0, 80),
-      name: String(p.name || "Untitled Project").trim().slice(0, 100),
-      description: String(p.description || "").trim().slice(0, 600),
-      repos: cleanRepos(p.repos),
-      memoryScopeId: p.memoryScopeId ? String(p.memoryScopeId).slice(0, 80) : null,
-      defaultTopologyId: p.defaultTopologyId ? String(p.defaultTopologyId).slice(0, 80) : null,
-      color: String(p.color || "#ff5500").slice(0, 32),
-      icon: String(p.icon || "folder").slice(0, 32),
-      environments: cleanEnvs(p.environments),
-      agentEnv: sanitizeAgentEnvMap(p.agentEnv),
-      createdAt: p.createdAt || nowIso(),
-      updatedAt: p.updatedAt || nowIso(),
-    })) : [];
+    projects = Array.isArray(raw) ? raw.map((p) => {
+      const rules = storedRules(p.rules);
+      return {
+        id: String(p.id || uid("proj")).slice(0, 80),
+        name: String(p.name || "Untitled Project").trim().slice(0, 100),
+        description: String(p.description || "").trim().slice(0, 600),
+        repos: cleanRepos(p.repos),
+        memoryScopeId: p.memoryScopeId ? String(p.memoryScopeId).slice(0, 80) : null,
+        defaultTopologyId: p.defaultTopologyId ? String(p.defaultTopologyId).slice(0, 80) : null,
+        color: String(p.color || "#ff5500").slice(0, 32),
+        icon: String(p.icon || "folder").slice(0, 32),
+        environments: cleanEnvs(p.environments),
+        agentEnv: sanitizeAgentEnvMap(p.agentEnv),
+        ...(rules ? { rules } : {}),
+        createdAt: p.createdAt || nowIso(),
+        updatedAt: p.updatedAt || nowIso(),
+      };
+    }) : [];
     // Move the previously seeded Swarm environment to the current health endpoint.
     let migrated = false;
     for (const project of projects) {
@@ -369,13 +633,13 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
 
   function list() {
     if (seeding) return [];
-    return copy(load()).map((p) => ({ ...p, ciGate: normalizeCiGate(p.ciGate), selfCheck: p.selfCheck !== false }));
+    return load().map((p) => presentProject(p));
   }
 
   function get(id) {
     const found = load().find((p) => p.id === id);
     if (!found) bad("project not found", 404);
-    return { ...copy(found), ciGate: normalizeCiGate(found.ciGate), selfCheck: found.selfCheck !== false };
+    return presentProject(found);
   }
 
   function create(body = {}) {
@@ -385,6 +649,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     let id = body.id ? "proj-" + slugify(body.id) : "proj-" + slugify(name);
     if (all.some((p) => p.id === id)) id = uid("proj");
     const now = nowIso();
+    const rules = body.rules == null ? null : normalizeProjectRules(body.rules);
     const record = {
       id,
       name,
@@ -398,12 +663,13 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
       agentEnv: sanitizeAgentEnvMap(body.agentEnv),
       ciGate: normalizeCiGate(body.ciGate),
       selfCheck: normalizeSelfCheck(body.selfCheck),
+      ...(rules ? { rules } : {}),
       createdAt: now,
       updatedAt: now,
     };
     all.push(record);
     save();
-    return copy(record);
+    return presentProject(record);
   }
 
   function update(id, body = {}) {
@@ -425,9 +691,13 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     if (body.agentEnv !== undefined) found.agentEnv = sanitizeAgentEnvMap(body.agentEnv);
     if (body.ciGate !== undefined) found.ciGate = normalizeCiGate(body.ciGate);
     if (body.selfCheck !== undefined) found.selfCheck = normalizeSelfCheck(body.selfCheck);
+    if (body.rules !== undefined) {
+      if (body.rules == null) delete found.rules;
+      else found.rules = normalizeProjectRules(body.rules);
+    }
     found.updatedAt = nowIso();
     save();
-    return { ...copy(found), ciGate: normalizeCiGate(found.ciGate), selfCheck: found.selfCheck !== false };
+    return presentProject(found);
   }
 
   function remove(id) {

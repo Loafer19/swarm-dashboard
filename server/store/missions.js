@@ -17,6 +17,7 @@ import {
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf, stripToolOutputLines } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
+import { applyProjectRulesPrompt, projectLaunchViolation, projectRulesActive, renderProjectRulesBlock } from "./projects.js";
 import {
   workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, selfCheckApplies, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck,
 } from "./self-check.js";
@@ -50,6 +51,29 @@ const FALLBACK_ROLES = new Map(defaultRoles().map((r) => [r.id, r]));
 function normalizeTargetNode(value) {
   const text = String(value == null || value === "" ? "auto" : value).trim().slice(0, 80);
   return text || "auto";
+}
+
+// Explicit 0 is a real budget. Clamp still lifts 0 to 0.1 when no project rule would replace it.
+function resolveMissionBudget(explicit, rules) {
+  const omitted = explicit == null || (typeof explicit === "string" && explicit.trim() === "");
+  const ruleBudget = rules && typeof rules.budgetCapUsd === "number" && Number.isFinite(rules.budgetCapUsd)
+    ? rules.budgetCapUsd
+    : null;
+  if (omitted) {
+    if (ruleBudget != null) return ruleBudget <= 0 ? 0 : clamp(ruleBudget, 0.1, 10000, 15);
+    return clamp(undefined, 0.1, 10000, 15);
+  }
+  const n = Number(explicit);
+  if (Number.isFinite(n) && n === 0 && ruleBudget != null) return 0;
+  return clamp(explicit, 0.1, 10000, 15);
+}
+
+function throwLaunchViolation(violation) {
+  if (!violation) return;
+  const e = new Error(violation.message);
+  e.status = violation.status || 400;
+  e.code = violation.code;
+  throw e;
 }
 const AUTONOMY_POLICIES = new Set(["co_pilot", "guardrailed", "full_auto"]);
 const DEFAULT_STUCK_TIMEOUT_SEC = 300;
@@ -1099,6 +1123,31 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   }
   let projectsRef = projects;
   function setProjects(p) { projectsRef = p; }
+
+  function rulesForMission(m) {
+    if (!m || !projectsRef || typeof projectsRef.get !== "function") return null;
+    const id = Array.isArray(m.projectIds) ? m.projectIds.find(Boolean) : null;
+    if (!id) return null;
+    let project = null;
+    try { project = projectsRef.get(id); } catch { return null; }
+    const rules = project?.rules || null;
+    return projectRulesActive(rules) ? rules : null;
+  }
+
+  function finishWorkerPrompt(m, body, selfCheckBlock, footer, cap) {
+    const rules = rulesForMission(m);
+    if (!rules) {
+      if (!selfCheckBlock) return (body + "\n" + footer).slice(0, cap);
+      return fitSelfCheckPrompt(body, selfCheckBlock, footer, cap);
+    }
+    const fullBlock = renderProjectRulesBlock(rules);
+    const reserve = Math.min(fullBlock.length + 2, Math.floor(cap / 3));
+    const innerCap = Math.max(0, cap - reserve);
+    const inner = !selfCheckBlock
+      ? (body + "\n" + footer).slice(0, innerCap)
+      : fitSelfCheckPrompt(body, selfCheckBlock, footer, innerCap);
+    return applyProjectRulesPrompt(inner, rules, cap);
+  }
   let triggersRef = null;
   function setTriggers(t) { triggersRef = t; }
   let missions = null;
@@ -1822,8 +1871,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     ].join("\n");
     const footer = "---\nMission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.";
     const cap = m.adapterMode === "paperclip" && selfCheckBlock ? 8000 : 18000;
-    if (!selfCheckBlock) return (body + "\n" + footer).slice(0, cap);
-    return fitSelfCheckPrompt(body, selfCheckBlock, footer, cap);
+    return finishWorkerPrompt(m, body, selfCheckBlock, footer, cap);
   }
 
   function workerMatchesOwner(w, owner) {
@@ -2521,30 +2569,41 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const title = String(act.title || (m.title + " · " + domain)).trim().slice(0, 100);
     const goal = String(act.goal || ("Complete " + domain + " workstream for: " + m.goal)).trim();
     const remaining = Math.max(0.5, Math.round((Number(m.budgetCapUsd || 15) - Number(m.costUsd || 0)) * 100) / 100);
-    const child = create({
-      title,
-      goal,
-      parentMissionId: m.id,
-      subMission: true,
-      domain,
-      baseRef: m.baseRef || (m.integrationGate?.baseRef && m.integrationGate.baseRef !== "HEAD" ? m.integrationGate.baseRef : undefined),
-      projectIds: Array.isArray(m.projectIds) ? m.projectIds : [],
-      buildCmd: m.buildCmd || undefined,
-      adapterMode: m.adapterMode,
-      topologyId: act.topologyId || m.topologyId || null,
-      projectScopeId: act.projectScopeId || m.projectScopeId || null,
-      supervisorAgentId: act.supervisorAgentId || m.supervisorAgentId || null,
-      workerAgentIds: Array.isArray(act.workerAgentIds) ? act.workerAgentIds : m.workerAgentIds,
-      maxCycles: act.maxCycles || Math.min(4, m.maxCycles || 8),
-      maxWorkers: act.maxWorkers || Math.min(3, m.maxWorkers || 5),
-      budgetCapUsd: act.budgetCapUsd ? Math.min(remaining, Number(act.budgetCapUsd)) : remaining,
-      maxTokens: m.maxTokens || null,
-      supervisorMode: m.supervisorMode || "auto",
-      autonomyPolicy: act.autonomyPolicy || policyOf(m),
-      repoPath: act.repoPath || m.repoPath || null,
-      targetNode: act.targetNode || m.targetNode || "auto",
-      requireIntegrationGate: act.requireIntegrationGate !== undefined ? act.requireIntegrationGate : m.requireIntegrationGate,
-    });
+    let child;
+    try {
+      child = create({
+        title,
+        goal,
+        parentMissionId: m.id,
+        subMission: true,
+        domain,
+        baseRef: m.baseRef || (m.integrationGate?.baseRef && m.integrationGate.baseRef !== "HEAD" ? m.integrationGate.baseRef : undefined),
+        projectIds: Array.isArray(m.projectIds) ? m.projectIds : [],
+        buildCmd: m.buildCmd || undefined,
+        adapterMode: m.adapterMode,
+        topologyId: act.topologyId || m.topologyId || null,
+        projectScopeId: act.projectScopeId || m.projectScopeId || null,
+        supervisorAgentId: act.supervisorAgentId || m.supervisorAgentId || null,
+        workerAgentIds: Array.isArray(act.workerAgentIds) ? act.workerAgentIds : m.workerAgentIds,
+        maxCycles: act.maxCycles || Math.min(4, m.maxCycles || 8),
+        maxWorkers: act.maxWorkers || Math.min(3, m.maxWorkers || 5),
+        budgetCapUsd: act.budgetCapUsd ? Math.min(remaining, Number(act.budgetCapUsd)) : remaining,
+        maxTokens: m.maxTokens || null,
+        supervisorMode: m.supervisorMode || "auto",
+        autonomyPolicy: act.autonomyPolicy || policyOf(m),
+        repoPath: act.repoPath || m.repoPath || null,
+        targetNode: act.targetNode || m.targetNode || "auto",
+        requireIntegrationGate: act.requireIntegrationGate !== undefined ? act.requireIntegrationGate : m.requireIntegrationGate,
+      });
+    } catch (e) {
+      recordDecision(m, {
+        action: "spawn_sub_mission_rejected",
+        summary: "Sub-mission rejected: " + oneLine(e.message || e, 180),
+        reason: e.code || "launch rejected",
+      });
+      m._needsDecision = true;
+      return null;
+    }
     m.rollupParent = true;
     if (!m.integration) m.integration = { status: "waiting_children", branch: integrationBranchFor(m.id), attempts: 0, updatedAt: nowIso() };
     recordDecision(m, {
@@ -2954,6 +3013,23 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       : null;
     const preferredAgentId = explicitAgentId || resolvedNode?.agentId || null;
     const agent = matchAgent(poolAgents.length ? poolAgents : agents, preferredAgentId, role);
+    const launchRules = rulesForMission(m);
+    if (launchRules) {
+      const violation = projectLaunchViolation(launchRules, {
+        targetNode: m.targetNode || "auto",
+        clis: agent?.cli ? [agent.cli] : [],
+      });
+      if (violation) {
+        mergeBlackboard(m, { findings: ["Server rejected " + (action || "spawn_worker") + ": " + violation.message] }, "server");
+        recordDecision(m, {
+          action: violation.code || "project_rules",
+          summary: "Rejected " + (action || "spawn_worker") + ": " + oneLine(violation.message, 160),
+          reason: violation.message,
+        });
+        m._needsDecision = true;
+        return null;
+      }
+    }
     const modelTier = ["fast", "balanced", "reasoning"].includes(normStr(spec.modelTier))
       ? normStr(spec.modelTier)
       : (modelCfg.modelTier || roleDef.modelTier || "balanced");
@@ -3512,6 +3588,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     // Trim order (lowest priority first): worker detail tails inside STATE JSON, then older
     // blackboard/memory lines, then STATE JSON. Goal, ledger, PR and gate state are pinned.
     const inputLines = renderInputsBlock(m, supervisorActor(m)).split("\n").filter((l, i, arr) => !(arr.length === 1 && l === ""));
+    const rules = rulesForMission(m);
+    const rulesBlock = rules ? renderProjectRulesBlock(rules) : "";
+    const reserve = rulesBlock ? Math.min(rulesBlock.length + 2, Math.floor(SUPERVISOR_PROMPT_CAP / 2)) : 0;
     const fitted = fitSections([
       { lines: head, priority: 100, minLines: head.length },
       { lines: ["GOAL:", ...goalLines], priority: 100, minLines: goalLines.length + 1 },
@@ -3520,10 +3599,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       { lines: prLines, priority: 100, minLines: prLines.length },
       { lines: stateLines, priority: 70, keep: "head", minLines: stateLines.length },
       { lines: memoryLines, priority: 60, keep: "head", minLines: Math.min(memoryLines.length, 6) },
-    ], SUPERVISOR_PROMPT_CAP, "\n\n");
+    ], Math.max(1, SUPERVISOR_PROMPT_CAP - reserve), "\n\n");
+    const withRules = rules ? applyProjectRulesPrompt(fitted, rules, SUPERVISOR_PROMPT_CAP) : fitted;
     const audit = isReportOnlyAudit(m) ? auditReportOf(m) : null;
-    if (audit) return fitted + "\n\nFULL AUDIT REPORT (the server stores this full report as the mission result on completion):\n" + audit.report;
-    return fitted;
+    if (audit) return withRules + "\n\nFULL AUDIT REPORT (the server stores this full report as the mission result on completion):\n" + audit.report;
+    return withRules;
   }
 
   function supervisorSystemPrompt() {
@@ -4765,9 +4845,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const projectIds = Array.isArray(payload.projectIds) ? [...new Set(payload.projectIds.filter(Boolean).map((x) => String(x).slice(0, 80)))] : [];
     let projectScopeId = payload.projectScopeId ? String(payload.projectScopeId).slice(0, 80) : null;
     let defaultProjectRepo = null;
+    let proj = null;
     if (projectIds.length && projectsRef) {
       try {
-        const proj = projectsRef.get(projectIds[0]);
+        proj = projectsRef.get(projectIds[0]);
         if (!projectScopeId) projectScopeId = proj?.memoryScopeId || null;
         if (Array.isArray(proj?.repos) && proj.repos.length) {
           defaultProjectRepo = proj.repos.find((r) => r.isDefault) || proj.repos[0] || null;
@@ -4785,6 +4866,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (scope.scopeType !== "project") { const e = new Error("projectScopeId must be a project scope"); e.status = 400; throw e; }
     }
 
+    const launchRules = proj?.rules && projectRulesActive(proj.rules) ? proj.rules : null;
+    const launchClis = [];
+    if (payload.cli != null && String(payload.cli).trim()) launchClis.push(payload.cli);
+    if (supAgent?.cli) launchClis.push(supAgent.cli);
+    const workerIds = new Set(Array.isArray(payload.workerAgentIds) ? payload.workerAgentIds.map(String) : []);
+    for (const agent of agents) {
+      if (workerIds.has(String(agent.id)) && agent.cli) launchClis.push(agent.cli);
+    }
+    throwLaunchViolation(projectLaunchViolation(launchRules, {
+      targetNode: normalizeTargetNode(payload.targetNode),
+      clis: launchClis,
+    }));
+
     const m = {
       id: uid("msn"),
       title,
@@ -4801,7 +4895,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       })(),
       projectScopeId,
       projectIds,
-      budgetCapUsd: clamp(payload.budgetCapUsd, 0.1, 10000, 15),
+      budgetCapUsd: resolveMissionBudget(payload.budgetCapUsd, proj?.rules),
       maxTokens: payload.maxTokens != null && payload.maxTokens !== "" && Number(payload.maxTokens) > 0 ? Math.round(clamp(payload.maxTokens, 1000, 1e9, 0)) : null,
       supervisorMode: normalizeSupervisorMode(payload.supervisorMode),
       supervisorIssueIds: [],
