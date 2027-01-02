@@ -2424,6 +2424,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       w.prUrl = null;
       // Drop the finished run so the observer follows the new run, not the previous result.
       if (w.runId) w.runId = null;
+      // Also drop the finished issue: findRun falls back to issueId and would re-attach the old run.
+      if (w.issueId) { w.issueIds = pushUnique(w.issueIds, w.issueId); w.issueId = null; }
+      w.output = "";
       w.lastActivityAt = nowIso();
       w.integratorPrompt = integratorPrompt({ parent: m, records, baseRef, branch: integ.branch, feedback, openPr: wantsPr }).slice(0, 12000);
       w.prompt = w.integratorPrompt.slice(0, 4000);
@@ -2484,7 +2487,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const st = childrenState(m, rollupMissions());
     if (st.total && !st.allFinished) return "Sub-missions still running: " + st.active.join(", ") + ". Wait for them; the server then spawns the integrator.";
     if (m.integration?.status === "verified") return null;
-    if (st.failed.length && !m.integration?.workerId) return null;
+    if (st.failed.length && !m.integration?.workerId && m._allowPartialRollup) return null;
+    if (st.failed.length && !m.integration?.workerId) return "Sub-mission(s) ended without success: " + st.failed.map((f) => f.id + " (" + f.status + ")").join(", ") + ". Respawn the sub-mission, or nudge to integrate the finished branches anyway.";
     return "The integrator has not produced a verified integration yet (status: " + (m.integration?.status || "not started") + "). The parent completes with the integrator's single draft PR.";
   }
 
@@ -3951,6 +3955,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         summary: "All workers & review verified. Mission complete.",
         reason: "Goal achieved within budget",
       });
+      const rollupBlock = rollupCompletionBlock(m);
+      if (rollupBlock) {
+        recordDecision(m, { action: "complete_blocked", summary: "Completion blocked: " + oneLine(rollupBlock, 220), reason: rollupBlock });
+        maybeStartIntegration(m);
+        return;
+      }
       finishMission(m, "done", { summary: "Completed across " + workers.length + " workers in " + m.cycle + " supervisor cycles." });
       return;
     }
@@ -4935,6 +4945,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     m.pendingNudges.push({ message: text.slice(0, 1000), via, at: nowIso() });
     if (m.rollupParent && m.integration && ["failed", "children_failed"].includes(m.integration.status) && ACTIVE_MISSION.has(m.status)) {
       const feedback = "Owner nudge: " + text.slice(0, 800) + (m.integration.lastError ? "\n\nLast verification error:\n" + String(m.integration.lastError).slice(0, 1500) : "");
+      if (m.integration.status === "children_failed") m._allowPartialRollup = true;
       m.integration = { ...m.integration, status: "retrying", attempts: 0 };
       try {
         if (spawnIntegrator(m, { feedback })) recordDecision(m, { action: "retry_integrator", summary: "Owner nudge restarted the integrator" });
