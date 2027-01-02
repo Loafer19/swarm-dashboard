@@ -575,10 +575,12 @@ function swarmSources(missions, projectId, slug) {
     }
     for (const w of Array.isArray(m.workers) ? m.workers : []) {
       const b = String(w?.branch || "").trim();
-      if (b) branches.add(b);
+      const name = githubBranchName(b);
+      if (name) branches.add(name);
     }
     const ib = String(m.integration?.branch || "").trim();
-    if (ib) branches.add(ib);
+    const integrationName = githubBranchName(ib);
+    if (integrationName) branches.add(integrationName);
   }
   return { branches, prNumbers };
 }
@@ -943,9 +945,8 @@ export async function getProjectAnalytics(id, deps = {}) {
       return { ...clone(hit.value), stale: true, refreshing: false };
     }
   }
-  if (deps.force) {
-    const pendingKey = key + ":" + signature + ":" + analyticsGeneration;
-    if (analyticsPending.has(pendingKey)) return clone(await analyticsPending.get(pendingKey));
-  }
-  return clone(await refreshAnalytics(project, deps, nowMs, key, signature));
+  // refreshAnalytics joins an in-flight build, and a forced call waits for a
+  // background build and then fetches fully. Do not read analyticsPending here:
+  // it stores { force, promise }, not the analytics value.
+  return clone(await refreshAnalytics(project, { ...deps, force: Boolean(deps.force) }, nowMs, key, signature));
 }
