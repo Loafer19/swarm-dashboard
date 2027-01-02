@@ -16,6 +16,20 @@ export function integrationBranchFor(parentId) {
   return "swarm/" + id + "-integration";
 }
 
+function deliveredBranches(c) {
+  if (Array.isArray(c.deliveredBranches) && c.deliveredBranches.length) return [...new Set(c.deliveredBranches.filter(Boolean))];
+  const text = [c.summary || "", ...((c.workers || []).filter((w) => w.status === "succeeded").map((w) => String(w.output || "").slice(-3000)))].join("\n");
+  const found = [];
+  const re = /(?:origin\/)?\b((?:feat|feature|fix|integration)\/[A-Za-z0-9._\/-]+)/g;
+  let mm;
+  while ((mm = re.exec(text))) {
+    const b = mm[1].replace(/[.,;:)\]'"]+$/, "");
+    if (b && !found.includes(b)) found.push(b);
+  }
+  const own = found.filter((b) => c.domain && b.toLowerCase().includes(String(c.domain).toLowerCase()));
+  return own.length ? own : found.slice(0, 3);
+}
+
 function branchesOfMission(c) {
   const out = [];
   const seen = new Set();
@@ -34,8 +48,16 @@ function branchesOfMission(c) {
       deletions: Number(ds?.deletions || 0),
     });
   };
+  // Workers often push finished work to a separate branch (for example feat/project-rules).
+  // Prefer branches the sub-mission reports as its result over the swarm/* worktree branches.
+  const delivered = deliveredBranches(c);
+  if (delivered.length) {
+    for (const b of delivered) add(b, (c.workers || []).find((w) => w.branch === b) || null);
+    return out;
+  }
   for (const w of c.workers || []) {
     if (w.role === "reviewer" || w.role === "researcher") continue;
+    if (w.status === "cancelled" || w.status === "failed") continue;
     add(w.branch || w.diffSummary?.branch || null, w);
   }
   // A nested parent integrates its own children; its integration branch supersedes the raw ones.
