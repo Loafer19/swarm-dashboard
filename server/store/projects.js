@@ -6,6 +6,7 @@ import { openDatabase, readMissionArchive } from "./db.js";
 import { sanitizeAgentEnvMap } from "./agent-env.js";
 import { healthChecksAllowPrivate, probeHealthUrl } from "../runtime/health-url.js";
 import { normalizeCiGate } from "./ci-gate.js";
+import { clearProjectOverviewCache, getProjectOverview } from "./project-overview.js";
 
 // Worker self-check before review: on unless explicitly disabled.
 export function normalizeSelfCheck(value) {
@@ -15,7 +16,7 @@ export function normalizeSelfCheck(value) {
 }
 
 const FILE = "projects.json";
-const HEALTH_TTL_MS = 60_000;
+export const HEALTH_TTL_MS = 60_000;
 const HEALTH_TIMEOUT_MS = 4_000;
 const PALETTE = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
 
@@ -427,6 +428,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     if (body.selfCheck !== undefined) found.selfCheck = normalizeSelfCheck(body.selfCheck);
     found.updatedAt = nowIso();
     save();
+    clearProjectOverviewCache(id);
     return { ...copy(found), ciGate: normalizeCiGate(found.ciGate), selfCheck: found.selfCheck !== false };
   }
 
@@ -449,6 +451,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     }
     all.splice(idx, 1);
     save();
+    clearProjectOverviewCache(id);
     return { deleted: id };
   }
 
@@ -528,6 +531,8 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     // 5. Remove source project and save
     all.splice(srcIdx, 1);
     save();
+    clearProjectOverviewCache(sourceId);
+    clearProjectOverviewCache(targetId);
     return {
       merged: {
         sourceId,
@@ -579,6 +584,15 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     }
   }
 
+  function overview(id) {
+    return getProjectOverview(id, {
+      getProject: (pid) => get(pid),
+      checkHealth: (pid) => checkHealth(pid),
+      listMissions: () => (missionsRef && typeof missionsRef.list === "function" ? missionsRef.list() : []),
+      ttlMs: HEALTH_TTL_MS,
+    });
+  }
+
   async function checkHealth(id, { force = false } = {}) {
     const project = get(id);
     const envs = project.environments || [];
@@ -605,6 +619,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     update,
     remove,
     merge,
+    overview,
     checkHealth,
     inferProjectIdsForMission,
     setMissions,
