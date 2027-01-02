@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Bot, Pause, Play, Plus, Settings } from "lucide-react";
+import { Bot, Pause, Play, Plus, Settings , Radio } from "lucide-react";
 import {
   api, createLocalAgent, deleteLocalAgent, listRoles, localAgents as fetchLocalAgents, localStatus,
   setLocalAdapter, updateLocalAgent,
@@ -560,6 +560,7 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
             const monthlyPct = hasMonthlyCap ? (spentMonth / (budget.monthlyUsd * 100)) * 100 : 0;
             const isSelected = drawer?.mode === "edit" && drawer.id === agent.id;
             const busyAct = actionBusy[agent.id];
+            const activeRunId = agent.activeRunId || agentRuns.find((r) => ["running", "queued", "starting", "stuck"].includes(r.status))?.id || null;
 
             return (
               <div
@@ -628,6 +629,16 @@ export default function AgentsPanel({ subnav = null, state, setSelected, contain
 
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] mt-auto">
                   <div className="flex items-center gap-1.5">
+                    {activeRunId && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-action="open-live-log"
+                        onClick={() => setSelected?.({ kind: "run", id: activeRunId, tab: "console" })}
+                      >
+                        <Radio size={12} /> Live
+                      </Button>
+                    )}
                     {state?.controlEnabled && (
                       <>
                         <Button variant="ghost" size="sm" disabled={Boolean(busyAct)} onClick={() => controlAgent(agent, "wake")}>

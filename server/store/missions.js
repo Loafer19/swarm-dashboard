@@ -10,7 +10,7 @@ import { describeNodeLinks, resolveAgentNode, resolveHeadNode, hasPeerEdge, reso
 import { workerBaseType, defaultRoles, slugifyRole } from "./roles.js";
 import { runIntegrationGate } from "./integration-gate.js";
 import { getActiveAdapter } from "../adapters/registry.js";
-import { diffStatOf } from "./run-preview.js";
+import { diffStatOf, stripToolOutputLines } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
 import {
   workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, selfCheckApplies, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck,
@@ -720,9 +720,9 @@ function decorateMission(m) {
     model: w.model || null,
     branch: w.branch || null,
     worktreePath: w.worktreePath || null,
-    prUrl: isReportOnlyAudit(m) ? null : w.prUrl || (isReportingWorker(w)
+    prUrl: isReportOnlyAudit(m) ? null : unrejectedPr(m, w.prUrl || (isReportingWorker(w)
       ? reportingFallbackPr(m, w)
-      : extractPrUrl(w.output)) || null,
+      : extractPrUrl(stripToolOutputLines(w.output)))),
     diffSummary: w.diffSummary && typeof w.diffSummary === "object" ? {
       changedFiles: Array.isArray(w.diffSummary.changedFiles) ? w.diffSummary.changedFiles.slice(0, 50) : [],
       insertions: Number(w.diffSummary.insertions || 0),
@@ -956,11 +956,18 @@ function workerResultLine(w) {
   return oneLine(lines[lines.length - 1], 140);
 }
 
+function unrejectedPr(m, url) {
+  if (!url) return null;
+  return (m._rejectedPrUrls || []).includes(String(url).toLowerCase()) ? null : url;
+}
+
 function displayedPr(m, workers = m.workers || []) {
   if (isReportOnlyAudit(m)) return null;
-  const known = m.prUrl || workers.map((w) => w.prUrl).filter(Boolean).slice(-1)[0];
+  const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
+  const allowedUrl = (u) => (u && !rejected.has(String(u).toLowerCase()) ? u : null);
+  const known = allowedUrl(m.prUrl) || workers.map((w) => allowedUrl(w.prUrl)).filter(Boolean).slice(-1)[0];
   if (known) return known;
-  const fallback = extractPrUrl(m.summary, m.lastSupervisorOutput);
+  const fallback = allowedUrl(extractPrUrl(stripToolOutputLines(m.summary), stripToolOutputLines(m.lastSupervisorOutput)));
   if (fallback && workers.length && workers.every(isReportingWorker)) {
     const declared = (String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0].match(new RegExp(PR_URL_RE.source, "gi")) || []);
     return declared.some((u) => u.toLowerCase() === fallback.toLowerCase()) ? fallback : null;
@@ -998,11 +1005,55 @@ function viewPr(url, cwd) {
       env: buildAgentEnv({ baseEnv: process.env }),
     };
     if (cwd && fs.existsSync(cwd)) opts.cwd = cwd;
-    execFile("gh", ["pr", "view", url, "--json", "state,headRefName,files,commits"], opts, (err, stdout) => {
+    execFile("gh", ["pr", "view", url, "--json", "state,headRefName,createdAt,mergedAt,files,commits"], opts, (err, stdout) => {
       if (err) return resolve(null);
       try { resolve(JSON.parse(String(stdout))); } catch { resolve(null); }
     });
   });
+}
+
+// Reject PRs that clearly do not belong to this mission: closed PRs, PRs already owned by
+// another mission, PRs merged before this mission started, or pre-existing PRs on a foreign branch.
+export function isForeignOrStalePr(m, check, { otherMissionPrs = null } = {}) {
+  if (!m || !check || !check.url) return false;
+  const lower = String(check.url).toLowerCase();
+  if (m.reviewOnly === true) return false;
+  const goal = String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0];
+  const declared = (goal.match(new RegExp(PR_URL_RE.source, "gi")) || []).map((u) => u.toLowerCase());
+  if (declared.includes(lower)) return false;
+  const ownCreated = Date.parse(check.createdAt || "");
+  const missionStarted = Date.parse(m.createdAt || "");
+  const ownPr = Boolean(check.headRefName)
+    && (m.workers || []).some((w) => w.branch && w.branch === check.headRefName)
+    && Number.isFinite(ownCreated) && Number.isFinite(missionStarted)
+    && ownCreated >= missionStarted - 60_000;
+  if (otherMissionPrs && otherMissionPrs.has(lower) && !ownPr) return true;
+
+  const state = String(check.state || "").toUpperCase();
+  if (state === "CLOSED") return true;
+
+  const workerBranches = new Set((m.workers || []).map((w) => w.branch).filter(Boolean));
+  const head = check.headRefName ? String(check.headRefName) : "";
+  const headMatchesWorker = Boolean(head && workerBranches.has(head));
+  const missionCreatedMs = Date.parse(m.createdAt || "");
+  const prCreatedMs = Date.parse(check.createdAt || "");
+  const prMergedMs = Date.parse(check.mergedAt || "");
+
+  if (state === "MERGED") {
+    if (Number.isFinite(missionCreatedMs) && Number.isFinite(prMergedMs) && prMergedMs < missionCreatedMs) {
+      return true;
+    }
+    if (Number.isFinite(missionCreatedMs) && Number.isFinite(prCreatedMs) && prCreatedMs < missionCreatedMs - 60_000 && !headMatchesWorker) {
+      return true;
+    }
+    if (!Number.isFinite(prCreatedMs) && !Number.isFinite(prMergedMs) && head && workerBranches.size > 0 && !headMatchesWorker) {
+      return true;
+    }
+  }
+  if (Number.isFinite(missionCreatedMs) && Number.isFinite(prCreatedMs) && prCreatedMs < missionCreatedMs - 120_000 && !headMatchesWorker) {
+    return true;
+  }
+  return false;
 }
 
 export const MISSION_PAGE_DEFAULT = 100;
@@ -1097,7 +1148,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return map;
   }
 
-  function overlayPreviews(view, previews) {
+  function overlayPreviews(view, previews, rejectedPrUrls = []) {
     if (!view?.workers) return view;
     view.workers = view.workers.map((w) => {
       const run = w.runId && previews ? previews.get(String(w.runId)) : null;
@@ -1119,7 +1170,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return {
         ...w,
         branch: w.branch || run.branch || null,
-        prUrl: w.prUrl || run.prUrl || null,
+        prUrl: w.prUrl || (run.prUrl && !rejectedPrUrls.includes(String(run.prUrl).toLowerCase()) ? run.prUrl : null),
         stdoutTail: typeof run.stdoutTail === "string" ? run.stdoutTail : "",
         stderrTail: typeof run.stderrTail === "string" ? run.stderrTail : "",
         diffSummary,
@@ -1151,20 +1202,68 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return (goal.match(new RegExp(PR_URL_RE.source, "gi")) || []).map((u) => u.toLowerCase());
   }
 
-  // Only attach PRs that belong to this mission; a link merely mentioned in a report is not enough.
+  function verifiedOwnPr(m, lower) {
+    const c = m.prCheck;
+    if (!c || String(c.url || "").toLowerCase() !== lower) return false;
+    const created = Date.parse(c.createdAt || "");
+    const started = Date.parse(m.createdAt || "");
+    return Boolean(c.headRefName) && (m.workers || []).some((w) => w.branch && w.branch === c.headRefName)
+      && Number.isFinite(created) && Number.isFinite(started) && created >= started - 60_000;
+  }
+
+  function otherMissionPrUrls(m) {
+    const out = new Set();
+    const all = load().concat(loadArchive());
+    const mine = Date.parse(m.createdAt || "");
+    for (const other of all) {
+      if (!other || other.id === m.id || other.reviewOnly === true) continue;
+      // Preserve the original owner's PR even if a later mission stored the same URL.
+      const theirs = Date.parse(other.createdAt || "");
+      if (Number.isFinite(mine) && Number.isFinite(theirs) && theirs > mine) continue;
+      if (other.prUrl) out.add(String(other.prUrl).toLowerCase());
+      for (const w of other.workers || []) {
+        if (w?.prUrl) out.add(String(w.prUrl).toLowerCase());
+      }
+    }
+    return out;
+  }
+
+  function rejectMissionPr(m, url) {
+    if (!m || !url) return;
+    const lower = String(url).toLowerCase();
+    if (!Array.isArray(m._rejectedPrUrls)) m._rejectedPrUrls = [];
+    if (!m._rejectedPrUrls.includes(lower)) m._rejectedPrUrls.push(lower);
+    if (m.prUrl && String(m.prUrl).toLowerCase() === lower) m.prUrl = null;
+    if (m.prCheck?.url && String(m.prCheck.url).toLowerCase() === lower) m.prCheck = null;
+    for (const w of m.workers || []) {
+      if (w?.prUrl && String(w.prUrl).toLowerCase() === lower) w.prUrl = null;
+    }
+  }
+
+  // Only attach PRs that belong to this mission; a link merely mentioned in a report or tool output is not enough.
   function detectedWorkerPr(m, w, ...texts) {
     if (isReportOnlyAudit(m)) return null;
     const repos = missionRepos(m);
     const declared = declaredPrUrls(m);
+    const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
+    const ownedByOther = m.reviewOnly === true ? null : otherMissionPrUrls(m);
     const reporting = w.role === "reviewer" || w.role === "researcher";
     const known = [m.prUrl, ...(m.workers || [])
       .filter((x) => x.role !== "reviewer" && x.role !== "researcher").map((x) => x.prUrl)]
       .filter(Boolean).map((u) => String(u).toLowerCase());
+    let contested = null;
     for (const t of texts) {
       if (!t) continue;
-      for (const url of String(t).match(new RegExp(PR_URL_RE.source, "gi")) || []) {
+      const cleaned = stripToolOutputLines(t);
+      if (!cleaned) continue;
+      for (const url of cleaned.match(new RegExp(PR_URL_RE.source, "gi")) || []) {
         const lower = url.toLowerCase();
+        if (rejected.has(lower)) continue;
         if (repos.length && !repos.includes(prRepo(url)) && !declared.includes(lower)) continue;
+        if (ownedByOther && ownedByOther.has(lower) && !declared.includes(lower) && !verifiedOwnPr(m, lower)) {
+          if (!reporting && !contested) contested = url;
+          continue;
+        }
         if (reporting) {
           if (declared.length) { if (declared.includes(lower)) return url; continue; }
           if (known.includes(lower) || m.reviewOnly === true) return url;
@@ -1173,11 +1272,32 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         return url;
       }
     }
-    return null;
+    // A contested URL is provisional until refreshPrCheck checks its branch and creation time.
+    return !m.prUrl ? contested : null;
   }
 
   function filterDisplayedPrs(m, view, projMap) {
     const audit = isReportOnlyAudit(m);
+    if (!audit && m.reviewOnly !== true && ["running", "queued", "waiting_human", "starting"].includes(m.status)
+        && (view.prUrl || (view.workers || []).some((w) => w.prUrl))) {
+      const declared = declaredPrUrls(m);
+      const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
+      const foreign = otherMissionPrUrls(m);
+      const blocked = (u) => {
+        if (!u) return false;
+        const lower = String(u).toLowerCase();
+        return rejected.has(lower) || (foreign.has(lower) && !declared.includes(lower) && !verifiedOwnPr(m, lower));
+      };
+      let removed = false;
+      for (const w of view.workers || []) {
+        if (blocked(w.prUrl)) { w.prUrl = null; removed = true; }
+      }
+      if (blocked(view.prUrl)) {
+        view.prUrl = (view.workers || []).map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || null;
+        removed = true;
+      }
+      if (removed && view.prCheck && blocked(view.prCheck.url)) view.prCheck = null;
+    }
     const repos = audit ? [] : missionRepos(m, projMap);
     if (!audit && !repos.length) return view;
     const declared = declaredPrUrls(m);
@@ -1232,7 +1352,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       view.memoryBadges = [...badges.values()];
     }
     const ids = (m.workers || []).map((w) => w.runId);
-    return filterDisplayedPrs(m, overlayPreviews(view, previews || liveRunPreviews(ids)), projMap);
+    return filterDisplayedPrs(m, overlayPreviews(view, previews || liveRunPreviews(ids), m._rejectedPrUrls || []), projMap);
   }
 
   function supervisorActor(m) {
@@ -3134,8 +3254,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   async function refreshPrCheck(m, { force = false } = {}) {
     const url = missionPrUrl(m);
     if (!url) return null;
+    const otherPrs = m.reviewOnly === true ? null : otherMissionPrUrls(m);
+    const contested = isForeignOrStalePr(m, { url, ...(m.prCheck?.url === url ? m.prCheck : {}) }, { otherMissionPrs: otherPrs });
     const prev = m.prCheck && m.prCheck.url === url ? m.prCheck : null;
-    if (!force && prev && Date.now() - (prev.checkedAtMs || 0) < PR_CHECK_TTL_MS) return prev;
+    if (!contested && !force && prev && Date.now() - (prev.checkedAtMs || 0) < PR_CHECK_TTL_MS) return prev;
     const repoPath = collectGateContext(m).repoPath || m.repoPath || null;
     const info = await viewPr(url, repoPath);
     const check = {
@@ -3145,10 +3267,16 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       available: Boolean(info),
       state: info?.state ? String(info.state).toUpperCase() : (prev?.state || null),
       headRefName: info?.headRefName || prev?.headRefName || null,
+      createdAt: info?.createdAt || prev?.createdAt || null,
+      mergedAt: info?.mergedAt || prev?.mergedAt || null,
       filesCount: Array.isArray(info?.files) ? info.files.length : (prev?.filesCount ?? null),
       commitsCount: Array.isArray(info?.commits) ? info.commits.length : (prev?.commitsCount ?? null),
       headOid: Array.isArray(info?.commits) && info.commits.length ? (info.commits[info.commits.length - 1]?.oid || null) : (prev?.headOid || null),
     };
+    if (isForeignOrStalePr(m, check, { otherMissionPrs: otherPrs })) {
+      rejectMissionPr(m, url);
+      return null;
+    }
     m.prCheck = check;
     return check;
   }
@@ -3187,7 +3315,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if ((m.pendingNudges || []).length) return false;
     const check = await refreshPrCheck(m);
     if (m.status !== "running") return false;
-    if (check?.state === "CLOSED") return false;
+    if (!check || check.state === "CLOSED") return false;
     const key = prReadyKey(m, check);
     // The owner already saw this PR state and chose to continue (nudge/approve): let the supervisor decide.
     if (m._prReadyHandledKey === key) return false;

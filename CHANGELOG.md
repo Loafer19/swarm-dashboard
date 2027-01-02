@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Unified **LiveLog** viewer across Missions, Run/Agent Inspector, and Playbook step activity, backed by a pure stream-json parser for grok, claude, and codex tool calls, thinking, messages, and errors.
+- Quick access to live logs via a **Live** button on running agent cards and a clickable active-runs popover on the top status strip.
+
+### Fixed
+- Prevented missions and local CLI runs from adopting unrelated, already-merged, or closed PRs mentioned in tool-call file reads (such as `CHANGELOG.md`) or owned by other missions.
+
+### Added
 - Trigger option **Require approval before launch**: cron, webhook and event fires wait as `waiting_approval` in the Attention Inbox and in Telegram with Approve / Reject, expire after a configurable time (default 24 hours), and launch once when approved.
 
 ### Changed

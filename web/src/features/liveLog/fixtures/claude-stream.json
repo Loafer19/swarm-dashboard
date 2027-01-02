@@ -1,0 +1,106 @@
+[
+  {
+    "type": "system",
+    "subtype": "init",
+    "session_id": "claude_sess",
+    "model": "claude",
+    "cwd": "/repo",
+    "tools": ["Read", "Bash", "Grep"]
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "id": "msg_open",
+      "role": "assistant",
+      "content": [
+        { "type": "thinking", "thinking": "Need the handler." },
+        { "type": "text", "text": "Opening the route." },
+        {
+          "type": "tool_use",
+          "id": "toolu_read",
+          "name": "Read",
+          "input": { "file_path": "server/routes/read.js", "offset": 12, "limit": 5 }
+        }
+      ]
+    },
+    "session_id": "claude_sess"
+  },
+  {
+    "type": "user",
+    "message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_read",
+          "is_error": false,
+          "content": "export function mountRead(app) {"
+        }
+      ]
+    },
+    "session_id": "claude_sess"
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "id": "msg_bash",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_bash",
+          "name": "Bash",
+          "input": { "command": "node --check server/routes/read.js" }
+        }
+      ]
+    },
+    "session_id": "claude_sess"
+  },
+  {
+    "type": "user",
+    "message": {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_bash",
+          "is_error": true,
+          "content": "SyntaxError: unexpected token"
+        }
+      ]
+    },
+    "session_id": "claude_sess"
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "id": "msg_search",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "server_tool_use",
+          "id": "srv_1",
+          "name": "web_search",
+          "input": { "query": "mountRead swarm" }
+        },
+        {
+          "type": "web_search_tool_result",
+          "tool_use_id": "srv_1",
+          "content": [
+            { "type": "web_search_result", "title": "Read route", "url": "https://example.com/read" }
+          ]
+        }
+      ]
+    },
+    "session_id": "claude_sess"
+  },
+  {
+    "type": "result",
+    "subtype": "error_during_execution",
+    "is_error": true,
+    "result": "",
+    "errors": ["SyntaxError: unexpected token"],
+    "session_id": "claude_sess",
+    "duration_ms": 900
+  }
+]

@@ -1,0 +1,28 @@
+[
+  { "type": "thought", "data": "Check " },
+  { "type": "thought", "data": "routes." },
+  {
+    "type": "tool_call",
+    "toolCallId": "call_acp_1",
+    "toolName": "read_file",
+    "kind": "read",
+    "status": "in_progress",
+    "rawInput": { "path": "server/routes/read.js", "offset": 12, "limit": 5 },
+    "content": []
+  },
+  {
+    "type": "tool_call_update",
+    "toolCallId": "call_acp_1",
+    "status": "completed",
+    "rawOutput": { "content": "export function mountRead" },
+    "content": []
+  },
+  { "type": "text", "data": "Found the mount." },
+  {
+    "type": "usage",
+    "messageId": "resp_1",
+    "stopReason": "end_turn",
+    "usage": { "input_tokens": 8, "output_tokens": 4 }
+  },
+  { "type": "end", "stopReason": "end_turn", "sessionId": "sess_demo" }
+]

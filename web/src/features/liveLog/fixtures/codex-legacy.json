@@ -1,0 +1,24 @@
+[
+  { "id": "0", "msg": { "type": "task_started" } },
+  { "id": "1", "msg": { "type": "agent_reasoning", "text": "Look first." } },
+  {
+    "id": "2",
+    "msg": {
+      "type": "exec_command_begin",
+      "call_id": "call_legacy",
+      "command": ["npm", "test", "--", "--run", "live-log"]
+    }
+  },
+  {
+    "id": "3",
+    "msg": {
+      "type": "exec_command_end",
+      "call_id": "call_legacy",
+      "stdout": "pass\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  { "id": "4", "msg": { "type": "agent_message", "message": "Tests passed." } },
+  { "id": "5", "msg": { "type": "task_complete", "last_agent_message": "Tests passed." } }
+]

@@ -4,7 +4,7 @@ import { api, fetchRunPreview } from "../api.js";
 import { pushToast } from "../toast.js";
 import { isWsLive, onWsMessage } from "../wsBus.js";
 import { Button, CopyButton, Input } from "../ui/index.js";
-import { parseLogStream } from "../logParse.js";
+import LiveLog from "./liveLog/LiveLog.jsx";
 
 const ACTIVE = new Set(["running", "queued", "starting", "stuck", "in_progress", "pending"]);
 const TERMINAL = new Set(["succeeded", "completed", "done", "failed", "error", "cancelled", "stopped"]);
@@ -30,9 +30,6 @@ function pickStr(...values) {
   return "";
 }
 
-// diffSummary is a structured object on the backend branch, with git diff --stat
-// text on diffStat (top-level or inside the object). A string diffSummary is
-// accepted when that is the stat text itself.
 export function readDiffStat(source) {
   if (source == null) return "";
   if (typeof source === "string") return source.trim() ? source : "";
@@ -88,141 +85,73 @@ function tailsFromLogs(logs) {
   return { stdoutTail: out.slice(-200).join("\n"), stderrTail: err.slice(-200).join("\n") };
 }
 
-const LOG_KIND_LABEL = {
-  message: "message",
-  thinking: "thinking",
-  tool: "tool",
-  result: "tool result",
-  done: "result",
-  error: "error",
-  system: "system",
-  prompt: "prompt",
-  text: "",
-};
-
-function ParsedLog({ items }) {
-  return (
-    <ol className="live-run-parsed" data-parsed-log="1">
-      {items.map((it, i) => (
-        <li key={i} className={"live-run-ev live-run-ev-" + it.kind}>
-          {it.kind !== "text" && (
-            <span className="live-run-ev-kind mono">{it.kind === "tool" ? (it.name || "tool") : LOG_KIND_LABEL[it.kind] || it.kind}</span>
-          )}
-          <span className="live-run-ev-text">{it.text}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function LogView({ stdout, stderr }) {
-  const ref = useRef(null);
-  const follow = useRef(true);
-  const [raw, setRaw] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [stdout, stderr, raw]);
-  const hasOut = nonEmpty(stdout);
-  const hasErr = nonEmpty(stderr);
-  const parsedOut = useMemo(() => parseLogStream(stdout), [stdout]);
-  const parsedErr = useMemo(() => parseLogStream(stderr), [stderr]);
-  const hasJson = parsedOut.jsonLines + parsedErr.jsonLines > 0;
-  if (!hasOut && !hasErr) {
-    return <p className="live-run-empty" role="status">No log yet</p>;
+export function diffAbsentReason(summaryOrOpts, statusArg) {
+  let summary = summaryOrOpts;
+  let status = statusArg;
+  if (statusArg === undefined && summaryOrOpts && typeof summaryOrOpts === "object" && ("summary" in summaryOrOpts || "status" in summaryOrOpts)) {
+    summary = summaryOrOpts.summary;
+    status = summaryOrOpts.status;
   }
-  const showRaw = raw || !hasJson;
-  return (
-    <div className="live-run-logwrap">
-      {hasJson && (
-        <div className="live-run-logbar">
-          <span className="mono live-run-empty">{showRaw ? "Raw event stream" : "Parsed messages and tool calls"}</span>
-          <button type="button" className="live-run-rawtoggle mono" aria-pressed={raw} onClick={() => setRaw((v) => !v)} data-action="toggle-raw-log">
-            {raw ? "Parsed" : "Raw"}
-          </button>
-        </div>
-      )}
-      <div
-        ref={ref}
-        className="live-run-log scroll-thin"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
-        }}
-      >
-        <div className="live-run-stream">
-          <div className="live-run-k">stdout</div>
-          {hasOut ? (showRaw ? <pre className="live-run-pre">{stdout}</pre> : <ParsedLog items={parsedOut.items} />) : <p className="live-run-empty">No stdout yet</p>}
-        </div>
-        {(hasErr || showRaw) && (
-          <div className="live-run-stream">
-            <div className="live-run-k">stderr</div>
-            {hasErr ? (showRaw ? <pre className="live-run-pre live-run-pre-err">{stderr}</pre> : <ParsedLog items={parsedErr.items} />) : <p className="live-run-empty">No stderr</p>}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function diffAbsentReason({ status = "", branch = "", summary = null } = {}) {
-  const st = String(status || "").toLowerCase();
-  const note = summary && typeof summary === "object" && typeof summary.note === "string" ? summary.note : "";
-  if (/worktree removed/.test(note)) return "No diff saved: the run's worktree was removed before the diff was captured.";
-  if (/diff failed/.test(note)) return "Diff could not be computed: " + note;
-  if (ACTIVE.has(st)) return "No diff yet — changes appear here while the run edits files.";
-  if (!branch && !(summary && typeof summary === "object" && summary.worktreePath)) return "No diff: this run had no git worktree (for example a supervisor turn or a non-git folder).";
-  if (TERMINAL.has(st)) return "No file changes recorded for this run: the branch has no commits or edits beyond its base.";
+  if (summary && typeof summary === "object") {
+    if (summary.cleanedUp || summary.worktreeRemoved || summary.removed) return "Worktree cleaned up";
+    if (nonEmpty(summary.note)) return summary.note.trim();
+  }
+  const s = String(status || "").toLowerCase();
+  if (ACTIVE.has(s)) return "No changes yet";
+  if (TERMINAL.has(s)) return "No diff recorded";
   return "No diff yet";
 }
 
-function DiffView({ branch, prUrl, summary, stat, status = "" }) {
+function DiffView({ branch, prUrl, summary, stat, status }) {
   const files = summary && typeof summary === "object" && Array.isArray(summary.changedFiles) ? summary.changedFiles : [];
-  const insertions = summary && typeof summary === "object" ? Number(summary.insertions || 0) : 0;
-  const deletions = summary && typeof summary === "object" ? Number(summary.deletions || 0) : 0;
-  const shown = files.slice(0, 12);
-  const extra = files.length - shown.length;
+  const ins = summary && typeof summary === "object" ? Number(summary.insertions) : 0;
+  const del = summary && typeof summary === "object" ? Number(summary.deletions) : 0;
+  const hasCounts = Number.isFinite(ins) && Number.isFinite(del) && (ins > 0 || del > 0);
+  const hasDiff = nonEmpty(stat) || files.length > 0 || hasCounts;
+  const hasAnything = nonEmpty(branch) || nonEmpty(prUrl) || hasDiff;
+  if (!hasAnything) {
+    return <p className="live-run-empty" role="status">{diffAbsentReason(summary, status)}</p>;
+  }
   return (
-    <div className="live-run-diff" data-diff-pr="1">
+    <div className="live-run-diff">
       <dl>
-        <div>
-          <dt>Branch</dt>
-          <dd>
-            {branch ? (
-              <span className="copy-host live-run-branch">
-                <span className="truncate" title={branch}>{branch}</span>
-                <CopyButton value={branch} label="Copy branch name" />
-              </span>
-            ) : <span className="live-run-empty">No branch yet</span>}
-          </dd>
-        </div>
-        <div>
-          <dt>Pull request</dt>
-          <dd>
-            {prUrl ? (
-              <a href={prUrl} target="_blank" rel="noopener noreferrer" className="live-run-pr" data-pr-link="1">
-                <GitPullRequest size={12} strokeWidth={1.75} className="shrink-0" />
-                {prLabel(prUrl)}
+        {nonEmpty(branch) && (
+          <div>
+            <dt>Branch</dt>
+            <dd className="live-run-branch">
+              <code className="mono">{branch}</code>
+              <CopyButton value={branch} label="Copy" />
+            </dd>
+          </div>
+        )}
+        {nonEmpty(prUrl) && (
+          <div>
+            <dt>Pull request</dt>
+            <dd>
+              <a className="live-run-pr" href={prUrl} target="_blank" rel="noreferrer">
+                <GitPullRequest size={14} strokeWidth={1.75} className="shrink-0" />
+                <span>{prLabel(prUrl)}</span>
               </a>
-            ) : <span className="live-run-empty">No pull request yet</span>}
-          </dd>
-        </div>
+            </dd>
+          </div>
+        )}
+        {hasCounts && (
+          <div>
+            <dt>Changes</dt>
+            <dd className="live-run-counts mono">
+              <span className="live-run-add">+{ins}</span>
+              <span className="live-run-sep">/</span>
+              <span className="live-run-del">-{del}</span>
+              {files.length > 0 && <span className="live-run-files"> · {files.length} {files.length === 1 ? "file" : "files"}</span>}
+            </dd>
+          </div>
+        )}
       </dl>
-      {(files.length > 0 || insertions > 0 || deletions > 0) && (
-        <p className="live-run-counts">
-          <span className="live-run-add">+{insertions}</span>
-          <span className="live-run-sep"> / </span>
-          <span className="live-run-del">-{deletions}</span>
-          <span className="live-run-sep"> · {files.length} {files.length === 1 ? "file" : "files"}</span>
-        </p>
-      )}
-      {shown.length > 0 && (
-        <ul className="live-run-files">
-          {shown.map((file) => <li key={file} className="truncate" title={file}>{file}</li>)}
-          {extra > 0 && <li className="live-run-empty">+{extra} more</li>}
-        </ul>
-      )}
-      {stat ? <pre className="live-run-pre">{stat}</pre> : files.length === 0 ? <p className="live-run-empty" role="status" data-diff-absent="1">{diffAbsentReason({ status, branch, summary })}</p> : null}
+      {nonEmpty(stat)
+        ? <pre className="live-run-pre mono scroll-thin">{stat}</pre>
+        : files.length > 0
+          ? <ul className="live-run-files mono">{files.map((f) => <li key={f}>{f}</li>)}</ul>
+          : <p className="live-run-empty" role="status">{diffAbsentReason(summary, status)}</p>}
     </div>
   );
 }
@@ -246,111 +175,154 @@ export default function LiveRunPanel({
   stuck = false,
   stdoutTail = "",
   stderrTail = "",
+  logs = null,
   branch = null,
   prUrl = null,
   diffSummary = null,
   diffStat = "",
-  logs = null,
   steerIssueId = null,
   steerAgentId = null,
-  onPreview = null,
-  onSteered = null,
-  onSteerReady = null,
   workerOutput = null,
+  defaultOpen,
+  tall = false,
+  onPreview = null,
+  onSteerReady = null,
 }) {
-  const uid = useId();
-  const logTabId = uid + "-log";
-  const diffTabId = uid + "-diff";
-  const panelId = uid + "-panel";
-  const steerId = uid + "-steer";
+  const active = runIsActive({ status, stuck });
+  const [open, setOpen] = useState(defaultOpen ?? active);
   const [pane, setPane] = useState("log");
+  const [live, setLive] = useState(null);
+  const [fetchedLogs, setFetchedLogs] = useState([]);
   const [steer, setSteer] = useState("");
   const [sending, setSending] = useState(false);
-  const [live, setLive] = useState(null);
-  const [open, setOpen] = useState(true);
+  const tabBase = useId();
+  const steerId = useId();
+  const onPreviewRef = useRef(onPreview);
+  onPreviewRef.current = onPreview;
+
+  const hasExternalLogs = Array.isArray(logs);
 
   useEffect(() => {
     setLive(null);
-    setSteer("");
-    if (!runId) return undefined;
-    let cancelled = false;
-    const load = () => {
-      fetchRunPreview(runId).then((row) => {
-        if (!cancelled && row) setLive(row);
-      });
+    setFetchedLogs([]);
+  }, [runId]);
+
+  useEffect(() => {
+    if (defaultOpen === true) setOpen(true);
+  }, [defaultOpen, runId]);
+
+  useEffect(() => {
+    if (!runId || !open) return undefined;
+    let alive = true;
+    const pull = async () => {
+      try {
+        const res = await fetchRunPreview(runId);
+        if (!alive || !res) return;
+        setLive(res);
+        if (onPreviewRef.current) onPreviewRef.current(res);
+      } catch { /* preview polling is best-effort */ }
     };
-    load();
-    if (!runIsActive({ status, stuck })) return () => { cancelled = true; };
-    // While the socket is live, log lines push a refresh (debounced); poll only as a fallback.
-    const timer = window.setInterval(() => { if (!isWsLive()) load(); }, 4000);
-    let deb = null;
-    const off = onWsMessage((m) => {
-      const hit = m?.type === "sync_reset" || (m?.type === "logs" && Array.isArray(m.logs) && m.logs.some((l) => l.runId === runId));
-      if (!hit || deb) return;
-      deb = window.setTimeout(() => { deb = null; load(); }, 700);
+    pull();
+    const timer = active ? setInterval(pull, isWsLive() ? 10000 : 3500) : null;
+    const offWs = onWsMessage((msg) => {
+      if (!alive || !msg) return;
+      if (msg.type === "run_preview" && msg.runId === runId && msg.preview) {
+        setLive(msg.preview);
+        if (onPreviewRef.current) onPreviewRef.current(msg.preview);
+      }
+      if (!hasExternalLogs && msg.type === "logs" && Array.isArray(msg.logs)) {
+        const incoming = msg.logs.filter((l) => l && l.runId === runId);
+        if (incoming.length) {
+          setFetchedLogs((prev) => {
+            const keyOf = (x) => x?.id != null ? "id:" + x.id : Number.isFinite(x?.seq) ? "seq:" + (x.runId || "") + ":" + x.seq : null;
+            const seen = new Set(prev.map(keyOf).filter((k) => k !== null));
+            const added = [];
+            for (const x of incoming) {
+              const k = keyOf(x);
+              if (k !== null && seen.has(k)) continue;
+              if (k !== null) seen.add(k);
+              added.push(x);
+            }
+            if (!added.length) return prev;
+            const next = [...prev, ...added];
+            return next.length > 800 ? next.slice(-800) : next;
+          });
+        }
+      }
     });
     return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      off();
-      if (deb) window.clearTimeout(deb);
+      alive = false;
+      if (timer) clearInterval(timer);
+      offWs();
     };
-  }, [runId, status, stuck]);
+  }, [runId, open, active, hasExternalLogs]);
 
+  // Fetch full structured log envelopes for this run when caller did not supply them,
+  // and poll while active as a fallback if WS frames are missed.
   useEffect(() => {
-    if (live) onPreview?.(live);
-  }, [live, onPreview]);
+    if (!runId || !open || hasExternalLogs) return undefined;
+    let alive = true;
+    const load = () => api("/api/logs?runs=" + encodeURIComponent(runId))
+      .then((d) => {
+        if (!alive) return;
+        if (Array.isArray(d?.logs)) setFetchedLogs(d.logs);
+      })
+      .catch(() => {});
+    load();
+    const timer = active ? setInterval(load, isWsLive() ? 10000 : 3500) : null;
+    return () => { alive = false; if (timer) clearInterval(timer); };
+  }, [runId, open, active, hasExternalLogs]);
 
-  const active = runIsActive({ status: live?.status || status, stuck: live?.status ? false : stuck });
-  const canSteer = Boolean(steerIssueId);
-
-  useEffect(() => {
-    onSteerReady?.(Boolean(open && active && canSteer));
-    return () => onSteerReady?.(false);
-  }, [open, active, canSteer, onSteerReady]);
-
-  const fallback = tailsFromLogs(logs);
-  const stderr = pickStr(live?.stderrTail, stderrTail, fallback.stderrTail);
-  const recordedStdout = pickStr(live?.stdoutTail, stdoutTail, fallback.stdoutTail);
-  const stdout = !nonEmpty(recordedStdout) && !nonEmpty(stderr) && nonEmpty(workerOutput) ? workerOutput : recordedStdout;
+  const effectiveLogs = hasExternalLogs ? logs : fetchedLogs;
+  const logTails = useMemo(() => tailsFromLogs(effectiveLogs), [effectiveLogs]);
+  const stdout = pickStr(live?.stdoutTail, stdoutTail, logTails.stdoutTail);
+  const stderr = pickStr(live?.stderrTail, stderrTail, logTails.stderrTail);
   const summary = pickSummary(live?.diffSummary, diffSummary);
-  const stat = readDiffStat({ diffStat: pickStr(live?.diffStat, diffStat), diffSummary: summary });
-  const branchName = readBranch(pickStr(live?.branch, branch), summary);
-  const pull = readPr(pickStr(live?.prUrl, prUrl));
+  const stat = pickStr(readDiffStat(live), diffStat, readDiffStat(diffSummary));
+  const branchName = readBranch(live?.branch || branch, summary);
+  const pull = readPr(live?.prUrl) || readPr(prUrl);
+  const canSteer = Boolean(active && steerIssueId);
+
+  const panelSteerVisible = Boolean(canSteer && open);
+  useEffect(() => {
+    if (onSteerReady) onSteerReady(panelSteerVisible);
+    return () => { if (onSteerReady) onSteerReady(false); };
+  }, [panelSteerVisible, onSteerReady]);
 
   const submitSteer = async (e) => {
     e.preventDefault();
-    const text = steer.trim();
-    if (!text || !canSteer || sending) return;
+    const body = steer.trim();
+    if (!body || !canSteer || sending) return;
     setSending(true);
     try {
       await api("/api/control/issues/" + encodeURIComponent(steerIssueId) + "/steer", {
         method: "POST",
-        body: JSON.stringify({ body: text, agentId: steerAgentId || undefined }),
+        body: JSON.stringify({ body, agentId: steerAgentId || undefined }),
       });
       setSteer("");
-      pushToast({ ok: true, text: "Steered" });
-      onSteered?.();
+      pushToast({ ok: true, text: "Steer sent" });
     } catch (err) {
-      pushToast({ ok: false, text: err?.message || "Steer failed" });
+      pushToast({ ok: false, text: err?.message || "Failed to send steer" });
     } finally {
       setSending(false);
     }
   };
 
+  const logTabId = tabBase + "-log";
+  const diffTabId = tabBase + "-diff";
+  const panelId = tabBase + "-panel";
+
   const panel = (
-    <section className="live-run" data-live-run="1" aria-label="Live log, diff, and steer">
-      <details
-        className="live-run-details"
-        open={open}
-        onToggle={(e) => setOpen(e.currentTarget.open)}
-      >
+    <section className="live-run" aria-label="Live run details" data-live-run={runId || ""}>
+      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary className="live-run-summary">
           <ScrollText size={14} strokeWidth={1.75} className="shrink-0" />
-          Live log &amp; diff
+          <span className="mono">Live log &amp; diff</span>
+          {branchName && <span className="live-run-chip mono">{branchName}</span>}
+          {pull && <span className="live-run-chip mono">{prLabel(pull)}</span>}
         </summary>
         <div className="live-run-body">
-          <div className="live-run-tabs" role="tablist" aria-label="Run preview">
+          <div className="live-run-tabs" role="tablist" aria-label="Run details">
             <button
               type="button"
               role="tab"
@@ -381,7 +353,7 @@ export default function LiveRunPanel({
             data-live-pane={pane}
           >
             {pane === "log"
-              ? <LogView stdout={stdout} stderr={stderr} />
+              ? <LiveLog logs={effectiveLogs} stdout={stdout} stderr={stderr} tall={tall} />
               : <DiffView branch={branchName} prUrl={pull} summary={summary} stat={stat} status={live?.status || status} />}
           </div>
           {active && (

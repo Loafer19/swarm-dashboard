@@ -1,0 +1,38 @@
+[
+  {
+    "type": "thinking",
+    "subtype": "delta",
+    "text": "Look at ",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000005000
+  },
+  {
+    "type": "thinking",
+    "subtype": "delta",
+    "text": "the route.",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000005100
+  },
+  {
+    "type": "thinking",
+    "subtype": "completed",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000005200
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "id": "msg_1",
+      "role": "assistant",
+      "content": [{ "type": "text", "text": "The logs route is already there." }]
+    },
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000005300
+  },
+  {
+    "type": "error",
+    "message": "provider timed out",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000005400
+  }
+]

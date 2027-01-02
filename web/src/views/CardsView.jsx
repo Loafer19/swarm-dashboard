@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Pause, Users } from "lucide-react";
+import { AlertTriangle, Check, Pause, Radio, Users } from "lucide-react";
 import { api, statusColor, fmtNum, fmtCost, fmtDur, ago } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import { Badge, Button, CopyButton, Hint } from "../ui/index.js";
@@ -59,8 +59,8 @@ export function useAction() {
 
 const TONE = { accent: "primary", danger: "danger", default: "secondary" };
 
-export function Btn({ children, onClick, tone = "default", disabled, title }) {
-  const btn = <Button variant={TONE[tone] || "secondary"} size="sm" disabled={disabled} onClick={onClick}>{children}</Button>;
+export function Btn({ children, onClick, tone = "default", disabled, title, "data-action": dataAction }) {
+  const btn = <Button variant={TONE[tone] || "secondary"} size="sm" disabled={disabled} onClick={onClick} data-action={dataAction}>{children}</Button>;
   return title ? <Hint content={title} side="top">{btn}</Hint> : btn;
 }
 
@@ -157,6 +157,7 @@ function AgentCard({ a, state, setSelected }) {
 
       <div className="agent-card-actions mt-auto flex flex-wrap items-center gap-1.5 pt-1">
         <Btn tone="accent" disabled={busy || a.status === "running"} onClick={() => run("wake", "/api/control/agents/" + a.id + "/wake")}>{busy === "wake" ? "…" : "Wake"}</Btn>
+        {a.activeRunId && <Btn tone="accent" data-action="open-live-log" onClick={() => setSelected({ kind: "run", id: a.activeRunId, tab: "console" })}><Radio size={12} strokeWidth={2} /> Live</Btn>}
         {a.activeRunId && <Btn tone="danger" disabled={!!busy} onClick={() => run("stop", "/api/tasks/" + encodeURIComponent(a.activeRunId) + "/stop")}>{busy === "stop" ? "…" : "Stop"}</Btn>}
         {(a.stuck || a.lastRunStatus === "failed") && (a.stuckRunId || a.lastRunId) && <Btn tone="accent" disabled={!!busy} onClick={() => run("retry", "/api/tasks/" + encodeURIComponent(a.stuckRunId || a.lastRunId) + "/retry")}>{busy === "retry" ? "…" : "Retry"}</Btn>}
         <div className="hover-reveal-actions flex flex-wrap items-center gap-1.5">

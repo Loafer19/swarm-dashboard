@@ -286,6 +286,37 @@ export default function App() {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [activePopoverOpen, setActivePopoverOpen] = useState(false);
+  const [activePopoverPos, setActivePopoverPos] = useState({ top: 112, left: 16 });
+  const activePillRef = useRef(null);
+  useEffect(() => {
+    if (!activePopoverOpen) return undefined;
+    const place = () => {
+      const el = activePillRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - Math.min(360, window.innerWidth - 16) - 8);
+      setActivePopoverPos({
+        top: Math.round(rect.bottom + 6),
+        left: Math.round(Math.max(8, Math.min(rect.left, maxLeft))),
+      });
+    };
+    place();
+    const onKey = (e) => { if (e.key === "Escape") setActivePopoverOpen(false); };
+    const onClick = (e) => {
+      if (activePillRef.current && !activePillRef.current.contains(e.target)) setActivePopoverOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onClick);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onClick);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [activePopoverOpen]);
   const [inboxFilter, setInboxFilter] = useState("all");
   const [sceneMode, setSceneMode] = useState(initialScene);
   const [showLabels, setShowLabels] = useState(() => localStorage.getItem("swarm.labels") !== "0");
@@ -695,6 +726,7 @@ export default function App() {
   const failedN = (attention.failedRuns || []).length;
   const stuckN = (attention.stuckRuns || []).length;
   const workingN = k ? (view?.agents || []).filter((a) => a.status === "running").length : 0;
+  const activeRunsList = (view?.runs || []).filter((r) => ["running", "queued", "starting", "stuck"].includes(r.status));
   const todayCents = Number(state?.analytics?.todayCostCents ?? 0);
   const tokens24h = Number(state?.analytics?.tokens24h || 0);
   const dailyBudget = state?.analytics?.dailyBudgetUsd ?? state?.dailyBudgetUsd;
@@ -938,12 +970,58 @@ export default function App() {
           )}
         </div>
         <div className="status-strip mt-1.5 flex items-center gap-1.5 min-w-0 overflow-x-auto scroll-thin" aria-label="System status">
-          <Hint content={k ? k.activeRuns + " active runs · " + workingN + " agents working — open Missions" : "Active runs — open Missions"} side="bottom">
-            <button type="button" onClick={() => setMode("missions")} className={"status-pill mono" + (k && k.activeRuns > 0 ? " is-active" : "")} data-status-pill="active">
-              <span className={"w-1.5 h-1.5 rounded-full shrink-0 " + (k && k.activeRuns > 0 ? "bg-accent pulse" : "bg-white/30")} />
-              <span>{k && k.activeRuns > 0 ? k.activeRuns + " active" + (workingN ? " · " + workingN + " working" : "") : "Idle"}</span>
-            </button>
-          </Hint>
+          <div className="active-runs-anchor" ref={activePillRef}>
+            <Hint content={k ? k.activeRuns + " active runs · " + workingN + " agents working — view active runs" : "View active runs"} side="bottom">
+              <button
+                type="button"
+                onClick={() => setActivePopoverOpen((v) => !v)}
+                aria-expanded={activePopoverOpen}
+                aria-haspopup="dialog"
+                className={"status-pill mono" + (k && k.activeRuns > 0 ? " is-active" : "")}
+                data-status-pill="active"
+              >
+                <span className={"w-1.5 h-1.5 rounded-full shrink-0 " + (k && k.activeRuns > 0 ? "bg-accent pulse" : "bg-white/30")} />
+                <span>{k && k.activeRuns > 0 ? k.activeRuns + " active" + (workingN ? " · " + workingN + " working" : "") : "Idle"}</span>
+              </button>
+            </Hint>
+            {activePopoverOpen && (
+              <div className="active-runs-popover glass" role="dialog" aria-label="Active runs" data-active-runs-popover="1" style={{ top: activePopoverPos.top, left: activePopoverPos.left }}>
+                <div className="active-runs-head mono">
+                  <span>Active runs ({activeRunsList.length})</span>
+                  <button type="button" className="active-runs-link" onClick={() => { setActivePopoverOpen(false); setMode("missions"); }}>Missions</button>
+                </div>
+                {activeRunsList.length === 0 ? (
+                  <div className="active-runs-empty mono" role="status">No active runs right now.</div>
+                ) : (
+                  <ul className="active-runs-list scroll-thin">
+                    {activeRunsList.map((r) => {
+                      const ag = (view?.agents || []).find((a) => a.id === r.agentId);
+                      return (
+                        <li key={r.id}>
+                          <button
+                            type="button"
+                            className="active-runs-row"
+                            data-active-run-item={r.id}
+                            onClick={() => {
+                              setActivePopoverOpen(false);
+                              setSelected({ kind: "run", id: r.id, tab: "console" });
+                            }}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-accent pulse" />
+                            <span className="min-w-0 flex-1">
+                              <span className="active-runs-title truncate">{ag?.name || r.agentId || "Agent"}</span>
+                              <span className="active-runs-sub mono truncate">{r.issueIdentifier ? r.issueIdentifier + " · " : ""}{r.issueTitle || r.id}</span>
+                            </span>
+                            <span className="active-runs-dur mono shrink-0">{fmtDur(r.startedAt || r.createdAt)}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
           {attentionN > 0 && (
             <Hint content={approvalsN + " approvals · " + gatesN + " playbook gates — open Inbox"} side="bottom">
               <button type="button" onClick={() => openInbox("attention")} className="status-pill is-warn mono" data-status-pill="attention">

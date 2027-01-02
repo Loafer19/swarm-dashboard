@@ -1,0 +1,34 @@
+[
+  {
+    "type": "tool_call",
+    "subtype": "completed",
+    "call_id": "call_edit_1",
+    "tool_call": {
+      "function": {
+        "name": "StrReplace",
+        "arguments": "{\"path\":\"server/routes/read.js\",\"old_string\":\"SECRET_OLD\",\"new_string\":\"SECRET_NEW\"}",
+        "result": { "success": "updated" }
+      },
+      "startedAtMs": "1700000003000",
+      "completedAtMs": "1700000003100"
+    },
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000003000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "completed",
+    "call_id": "call_write_1",
+    "tool_call": {
+      "function": {
+        "name": "Write",
+        "arguments": "{\"path\":\"web/src/features/liveLog/parseLiveLog.js\",\"fileText\":\"export const nope = true\\n\"}",
+        "result": { "success": "wrote 1 file" }
+      },
+      "startedAtMs": "1700000003200",
+      "completedAtMs": "1700000003300"
+    },
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000003200
+  }
+]
