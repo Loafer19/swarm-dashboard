@@ -234,6 +234,14 @@ export function createLocalCliAdapter({ memory, projects } = {}) {
   const mem = memory || { sendAll() {}, logCursors: new Map() };
   let projectsRef = projects || null;
   function setProjects(ref) { projectsRef = ref || null; }
+  function projectAllowedNodes(projectId) {
+    if (!projectId || !projectsRef?.get) return null;
+    try {
+      const allowed = projectsRef.get(projectId)?.rules?.allowedNodes;
+      return Array.isArray(allowed) && allowed.length ? allowed : null;
+    } catch { return null; }
+  }
+
   function resolveProjectEnv(projectId, explicitEnv) {
     let fromProject = null;
     if (projectId && projectsRef?.get) {
@@ -1223,7 +1231,7 @@ async function prepareWorkspace(agent, runId) {
       : (opts.targetNode == null || String(opts.targetNode).trim() === "" ? "auto" : String(opts.targetNode).trim());
     run.requestedTargetNode = requestedTarget;
     run.targetNode = requestedTarget;
-    const decision = selectTarget(requestedTarget);
+    const decision = selectTarget(requestedTarget, projectAllowedNodes(run.projectId));
     if (decision.error) rejectTarget(run, decision);
     run.targetNode = decision.nodeId;
     run._nodeId = decision.nodeId;

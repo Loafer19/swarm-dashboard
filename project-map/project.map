@@ -2,11 +2,31 @@
 
 object project
   does: a repository project with environment health
-  via: server/store/projects.js
+  via: server/store/projects.js server/store/project-overview.js
   action: create | POST /api/projects -> project saved | /api/projects
   action: update | PUT /api/projects/:id -> project changed | /api/projects/:id
   action: delete | DELETE /api/projects/:id -> project removed | /api/projects/:id
   action: merge | POST /api/projects/:id/merge -> projects merged | /api/projects/:id/merge
+  action: overview | GET /api/projects/:id/overview -> project health overview returned | /api/projects/:id/overview
+  action: rules | PUT /api/projects/:id -> project rules saved | web/src/views/ProjectRulesSettings.jsx
+
+part web/src/views/ProjectRulesSettings.jsx
+  does: Settings controls for a project's budget, machines, CLIs, branch rules, author, draft pull requests and conventions
+
+part web/src/views/projectRules.js
+  does: client shape for project rules sent with the project save
+
+part web/src/views/project-rules.css
+  does: layout, touch height and theme colours for project rules settings
+
+flow project-rules
+  given: a project is open on Settings
+  when: the user sets a budget, CLIs, machines, branch rules, author, draft pull requests and conventions, then saves
+  then: those rules are stored on the project and an empty rules form stays unrestricted
+  steps: project.rules
+  via: web/src/views/ProjectRulesSettings.jsx web/src/views/projectRules.js web/src/views/project-rules.css web/src/views/ProjectsView.jsx web/src/ui/Segmented.jsx
+  effects: writes projects.json
+  check: node --test web/src/views/projectRules.test.js # "empty project rules stay unrestricted"
 
 flow project-manage
   when: GET /api/projects, POST /api/projects, GET /api/projects/:id, PUT /api/projects/:id, DELETE /api/projects/:id, POST /api/projects/:id/merge, GET /api/projects/:id/health or GET /api/github/pulls
@@ -15,3 +35,33 @@ flow project-manage
   via: server/routes/projects.js server/store/projects.js server/store/github-prs.js
   effects: writes projects.json
   check: unchecked no dedicated smoke covers the project CRUD routes
+
+rule project-overview-degrade
+  rule: GitHub and Dokploy failures stay inside a 200 project overview and do not reveal secrets
+  where: server/store/project-overview.js flow:project-overview
+
+flow project-overview
+  when: GET /api/projects/:id/overview
+  then: a project health overview is returned with environment health, CI, deploy status and mission success and spend
+  never: tokens, external ids, authorization headers or gh error text are returned
+  steps: project.overview
+  via: server/routes/projects.js server/store/project-overview.js server/store/projects.js
+  check: node scripts/smoke/project-overview.mjs # "project overview aggregation"
+
+object automation
+  does: a project automation template backed by one trigger
+  states: enabled disabled
+  via: server/store/automationTemplates.js
+  rel: scopes project
+  action: list | GET /api/projects/:projectId/automations -> automations listed | /api/projects/:projectId/automations
+  action: enable | POST /api/projects/:projectId/automations/:templateKey/enable -> automation saved or reported | /api/projects/:projectId/automations/:templateKey/enable
+  action: disable | POST /api/projects/:projectId/automations/:templateKey/disable -> automation turned off or refused | /api/projects/:projectId/automations/:templateKey/disable
+
+flow project-automations
+  given: a project with a default repository slug and base branch
+  when: GET /api/projects/:projectId/automations, POST /api/projects/:projectId/automations/:templateKey/enable or POST /api/projects/:projectId/automations/:templateKey/disable
+  then: PR review and weekly audit templates are listed, a new trigger is scoped to that repo and branch, an existing covering trigger is left unchanged, and only a template-created trigger can be turned off
+  steps: automation.list automation.enable automation.disable
+  via: server/routes/projectAutomations.js server/store/automationTemplates.js server/store/triggers.js
+  effects: writes table:triggers
+  check: node scripts/smoke/automation-templates.mjs

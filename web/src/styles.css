@@ -4020,6 +4020,8 @@ button.kpi-tile:hover {
 }
 .proj-tabs {
   padding-bottom: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 .proj-tab {
   display: inline-flex;
@@ -4043,9 +4045,186 @@ button.kpi-tile:hover {
   border-bottom-color: var(--accent);
   font-weight: 400;
 }
+.automation-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+}
+.automation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent);
+  text-decoration: none;
+}
+.automation-link:hover { color: var(--text); }
+.automation-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-project-automations] .ui-switch:disabled { pointer-events: none; opacity: 0.55; }
+@media (max-width: 720px), (pointer: coarse) {
+  [data-project-automations] .ui-switch-row,
+  [data-project-automations] .automation-link {
+    min-height: var(--touch-min);
+  }
+  [data-project-automations] .ui-switch-row {
+    min-width: var(--touch-min);
+    justify-content: flex-end;
+  }
+}
 .proj-tab-count {
   font-size: 10px;
   opacity: 0.6;
+}
+
+.proj-health {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+}
+.proj-health-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.proj-health-kicker {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.proj-health-refresh.ui-btn {
+  color: var(--text-muted);
+  background: transparent;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .proj-health-refresh.ui-btn { min-height: var(--touch-min); min-width: var(--touch-min); }
+}
+.proj-health-refresh.ui-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.proj-health-error {
+  color: var(--status-error);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.proj-health-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  width: 100%;
+}
+@media (max-width: 1024px) {
+  .proj-health-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .proj-health-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.proj-health-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-3);
+}
+.proj-health-card.glass:hover {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
+}
+.proj-health-card-hit {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+.proj-health-card-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.proj-health-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.proj-health-card-head svg { color: var(--accent); flex-shrink: 0; }
+.proj-health-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--control-h);
+}
+.proj-health-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+}
+.proj-health-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.proj-health-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+.proj-health-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-lg);
+  line-height: 1.2;
+}
+.proj-health-value .proj-health-status {
+  font-size: var(--font-size-lg);
+}
+.proj-health-sub,
+.proj-health-latency,
+.proj-health-spend {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+.proj-health-latency,
+.proj-health-spend { flex-shrink: 0; }
+.health-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.health-good { color: var(--status-idle); }
+.health-bad { color: var(--status-error); }
+.health-active { color: var(--status-running); }
+.health-neutral { color: var(--text-muted); }
+.health-plain { color: var(--text); }
+.proj-health-tip {
+  display: block;
+  white-space: pre-line;
 }
 
 /* Mission context row */

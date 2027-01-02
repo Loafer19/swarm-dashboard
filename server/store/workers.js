@@ -390,14 +390,19 @@ export function sweepHeartbeats(now = Date.now()) {
 // full, local still accepts the run unless local itself is draining. A specific
 // unknown or offline id returns { error: "node_offline" }. A specific draining
 // id, or auto with nowhere left to run, returns { error: "worker_draining" }.
-export function selectTarget(targetNode) {
+export function selectTarget(targetNode, allowedNodes = null) {
   const raw = String(targetNode == null ? "" : targetNode).trim();
   const requested = raw === "" ? "auto" : sanitizeNodeId(raw);
+  const allowed = Array.isArray(allowedNodes) && allowedNodes.length
+    ? new Set(allowedNodes.map((id) => String(id).trim().toLowerCase()).filter(Boolean))
+    : null;
+  const permitted = (id) => !allowed || allowed.has(String(id).toLowerCase());
   if (requested === "auto") {
     const local = hubNode();
-    if (!skipDraining("local") && local.activeRuns < local.maxSlots) return { mode: "local", nodeId: "local" };
+    if (permitted("local") && !skipDraining("local") && local.activeRuns < local.maxSlots) return { mode: "local", nodeId: "local" };
     const ranked = [];
     for (const node of nodes.values()) {
+      if (!permitted(node.id)) continue;
       if (skipDraining(node.id)) continue;
       if (node.status !== "online" || !node.socket || node.socket.readyState !== 1) continue;
       const view = publicRemote(node);
@@ -406,13 +411,17 @@ export function selectTarget(targetNode) {
     }
     ranked.sort((a, b) => b.free - a.free || a.id.localeCompare(b.id));
     if (ranked.length) return { mode: "remote", nodeId: ranked[0].id };
-    if (!skipDraining("local")) return { mode: "local", nodeId: "local" };
+    if (permitted("local") && !skipDraining("local")) return { mode: "local", nodeId: "local" };
+    // With an allow-list, never leave it: report that no allowed machine can take the run.
+    if (allowed) return { error: "node_offline" };
     return { error: "worker_draining" };
   }
   if (requested === "local") {
+    if (!permitted("local")) return selectTarget("auto", allowedNodes);
     if (skipDraining("local")) return { error: "worker_draining" };
     return { mode: "local", nodeId: "local" };
   }
+  if (!permitted(requested)) return selectTarget("auto", allowedNodes);
   const node = nodes.get(requested);
   if (!node || node.status !== "online" || !node.socket || node.socket.readyState !== 1) {
     return { error: "node_offline" };

@@ -28,7 +28,7 @@ area playbook
   code: server/store/playbooks.js server/store/playbook-dag.js server/store/playbook-activity.js server/routes/playbooks.js
 area project
   file: project-map/project.map
-  code: server/store/projects.js server/routes/projects.js server/store/github-prs.js
+  code: server/store/projects.js server/routes/projects.js server/store/github-prs.js server/store/project-overview.js server/store/automationTemplates.js server/routes/projectAutomations.js
 area telegram
   file: project-map/telegram.map
   code: server/adapters/telegram.js server/adapters/telegram-panel.js server/adapters/telegram-ui.js server/routes/telegram.js server/runtime/telegram-webhook.js

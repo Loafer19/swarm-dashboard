@@ -25,4 +25,5 @@ export function mountProjects(app, projects) {
   app.delete("/api/projects/:id", wrap((req) => ({ ok: true, ...projects.remove(req.params.id) })));
   app.post("/api/projects/:id/merge", wrap((req) => ({ ok: true, ...projects.merge(req.params.id, req.body?.targetId) })));
   app.get("/api/projects/:id/health", wrap((req) => projects.checkHealth(req.params.id, { force: req.query?.force === "1" || req.query?.force === "true" })));
+  app.get("/api/projects/:id/overview", wrap((req) => projects.overview(req.params.id, { force: req.query?.force === "1" || req.query?.force === "true" })));
 }

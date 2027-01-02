@@ -45,3 +45,17 @@ flow theme-switch
   via: web/src/theme.js web/src/features/ThemeSwitcher.jsx
   rules: ui-five-themes
   check: npx playwright test e2e/smoke.spec.js # "theme switch changes the document theme"
+
+part web/src/views/ProjectAutomations.jsx
+  does: project automations section with on/off switches, last run and a link to the trigger
+
+part web/src/views/projectAutomations.js
+  does: decides which automation switch may call enable or disable, and which links are safe to open
+
+flow project-automation-section
+  given: a project page is open on Automations
+  when: the user turns PR review or weekly audit on or off
+  then: the section calls the project automations API, shows last run and the trigger link, and does not turn off a pre-existing trigger
+  steps: automation.enable automation.disable
+  via: web/src/views/ProjectAutomations.jsx web/src/views/projectAutomations.js
+  check: node --test web/src/views/projectAutomations.test.js # "pre-existing trigger is not toggled"
