@@ -1799,6 +1799,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       : isReviewWorker(w) ? reviewerSelfCheckBlock(reviewClaims(m, w), checksForReviewer(m, w))
       : selfCheckApplies(w, m) ? workerSelfCheckBlock(checksForCoder(m, w)) : "";
     const body = [
+      ...(w.integrator ? [w.integratorPrompt || w.prompt || "", ""] : []),
       "Mission: " + m.title,
       "Goal: " + m.goal,
       ...(m.repoPath ? ["Repository: " + m.repoPath + (m.integrationGate?.baseRef ? " (baseRef: " + m.integrationGate.baseRef + ")" : "")] : []),
@@ -1816,7 +1817,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         "",
         ...(isSubMission(m) ? ["Git workflow (local worktree): commit all your changes on your current branch before finishing, and push your branch to origin (`git push -u origin HEAD`). Do NOT open a pull request: this mission is a sub-mission, and its parent mission integrates all sub-mission branches into ONE draft PR. Finish with your branch name and a short summary of the changes."] : ["Git workflow (local worktree): commit all your changes on your current branch before finishing. When the task or goal asks for a PR, push your branch and open it as a draft pull request with `gh pr create --draft`, unless the task explicitly asks for a ready PR. A draft does not start the automatic Swarm review; a human marks it ready for review."]),
       ] : []),
-      ...(w.integrator ? ["", w.integratorPrompt || w.prompt || ""] : []),
+      ...(w.integrator ? ["", "Reminder: follow the INTEGRATOR instructions at the top of this prompt."] : []),
       ...(isSubMission(m) && !w.integrator && !(m.adapterMode === "local" && isCodeWorker(w)) ? ["", CHILD_NO_PR_RULE] : []),
     ].join("\n");
     const footer = "---\nMission ID: " + m.id + " · Worker ID: " + w.id + ". Report concise results and any blockers when finished.";
@@ -2220,8 +2221,22 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return { ok: true, denied: false, entry };
   }
 
+  const integrationVerifying = new Set();
   function settleIntegrators(m) {
     if (!m.integration?.workerId) return;
+    if (m.integration.status === "verifying" && !integrationVerifying.has(m.id) && m.status === "running") {
+      const vw = integratorOf(m);
+      if (vw && !isActiveWorker(vw)) {
+        integrationVerifying.add(m.id);
+        verifyIntegration(m, vw).catch((e) => {
+          m.integration = { ...(m.integration || {}), status: "failed", lastError: "Verification error: " + String(e.message || e).slice(0, 300), updatedAt: nowIso() };
+          m._needsDecision = true;
+          save();
+          broadcast(m);
+        }).finally(() => { integrationVerifying.delete(m.id); });
+      }
+      return;
+    }
     if (!["running", "retrying"].includes(m.integration.status)) return;
     const w = integratorOf(m);
     if (!w || isActiveWorker(w)) return;
@@ -2360,17 +2375,19 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const baseRef = parentBaseRef(m);
     let problems = [];
     let branch = integ.branch;
+    let gateRef = null;
     if (m.adapterMode === "demo") {
       branch = integ.branch;
     } else {
       const v = await verifyIntegrationBranch({ repoPath, baseRef, branch: integ.branch, integratorBranch: w.branch || null, childBranches });
       problems = v.problems;
       if (v.name) branch = v.name;
+      gateRef = v.ref || v.branch || null;
       if (v.ok && m.requireIntegrationGate !== false) {
         const gate = await runIntegrationGate({
           repoPath,
           baseRef,
-          branches: [branch],
+          branches: [gateRef || branch],
           buildCmd: m.buildCmd || null,
           adapterMode: m.adapterMode,
         });
@@ -2459,6 +2476,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (m.integration.status === "verified") return;
     if (DONE_WORKER.has(w.status)) {
       m.integration = { ...m.integration, status: "verifying", updatedAt: nowIso() };
+      integrationVerifying.add(m.id);
       verifyIntegration(m, w).catch((e) => {
         recordDecision(m, { action: "integration_failed", summary: "Integration verification error: " + String(e.message || e).slice(0, 200) });
         m.integration = { ...(m.integration || {}), status: "failed", lastError: "Verification error: " + String(e.message || e).slice(0, 300), updatedAt: nowIso() };
@@ -2466,7 +2484,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         save();
         broadcast(m);
         if (m.status === "running") escalateToHuman(m, "Integration verification errored: " + String(e.message || e).slice(0, 300) + ". Nudge to retry the integrator.", "Sub-mission integration verification error");
-      });
+      }).finally(() => { integrationVerifying.delete(m.id); });
     } else if (FAIL_WORKER.has(w.status) || w.status === "cancelled" || w.status === "failed") {
       const attempts = Number(m.integration.attempts || 1);
       if (attempts < MAX_INTEGRATOR_ATTEMPTS && m.status === "running") {
@@ -4943,7 +4961,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!ACTIVE_MISSION.has(m.status)) { const e = new Error("mission is not active"); e.status = 409; throw e; }
     m.pendingNudges = m.pendingNudges || [];
     m.pendingNudges.push({ message: text.slice(0, 1000), via, at: nowIso() });
-    if (m.rollupParent && m.integration && ["failed", "children_failed"].includes(m.integration.status) && ACTIVE_MISSION.has(m.status)) {
+    if (m.rollupParent && m.integration && ["failed", "children_failed", "verifying"].includes(m.integration.status) && ACTIVE_MISSION.has(m.status)) {
       const feedback = "Owner nudge: " + text.slice(0, 800) + (m.integration.lastError ? "\n\nLast verification error:\n" + String(m.integration.lastError).slice(0, 1500) : "");
       if (m.integration.status === "children_failed") m._allowPartialRollup = true;
       m.integration = { ...m.integration, status: "retrying", attempts: 0 };
