@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowLeft, ArrowRight, CheckCircle2, Database, ExternalLink, Folder, FolderGit2,
-  GitBranch, GitPullRequest, Globe, LayoutGrid, Plus, RefreshCw, Server, Settings,
+  ArrowLeft, ArrowRight, CheckCircle2, Database, ExternalLink, Folder, FolderGit2,
+  GitBranch, GitPullRequest, Globe, LayoutGrid, Plus, Server, Settings,
   Pencil, Sparkles, Trash2, Workflow, X, XCircle, AlertCircle,
 } from "lucide-react";
 import {
-  api, createProject, deleteProject, getProjectHealth, listProjects, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,
+  api, createProject, deleteProject, getProjectHealth, getProjectOverview, listProjects, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,
 } from "../api.js";
-import { ago, fmtCost, fmtNum, timeKyiv } from "../App.jsx";
+import { ago, fmtCost, fmtNum } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, EmptyState, Input, Modal, PageHeader, DetailHeader, DetailBack, Select, Textarea } from "../ui/index.js";
 import WorkGrid from "../features/WorkGrid.jsx";
@@ -16,6 +16,8 @@ import { ArtifactList } from "../ui/ArtifactList.jsx";
 import { onWsMessage } from "../wsBus.js";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
+import { ProjectHealthCards } from "./ProjectHealthCards.jsx";
+import { overviewErrorText } from "./projectHealth.js";
 
 const COLORS = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
 
@@ -716,8 +718,10 @@ export default function ProjectsView({
   useEffect(() => {
     if (createRequest?.nonce) setNewOpen(true);
   }, [createRequest?.nonce]);
-  const [health, setHealth] = useState(null);
-  const [healthBusy, setHealthBusy] = useState(false);
+  const [overview, setOverview] = useState(null);
+  const [overviewError, setOverviewError] = useState("");
+  const [overviewBusy, setOverviewBusy] = useState(false);
+  const overviewSeq = useRef(0);
   const [listHealth, setListHealth] = useState({});
   const envProjectKey = projects.filter((p) => (p.environments || []).length).map((p) => p.id).join(",");
   useEffect(() => {
@@ -781,25 +785,42 @@ export default function ProjectsView({
     return projects[0] || null;
   }, [subView, selectedProjectId, projects]);
 
-  const fetchHealth = useCallback(async (projectId, force = false) => {
+  const fetchOverview = useCallback(async (projectId, force = false) => {
     if (!projectId) return;
-    setHealthBusy(true);
+    const token = ++overviewSeq.current;
+    setOverviewBusy(true);
     try {
-      const res = await getProjectHealth(projectId, force);
-      setHealth(res);
-    } catch {
-      setHealth(null);
+      const res = await getProjectOverview(projectId, force);
+      if (token !== overviewSeq.current) return;
+      if (!res || typeof res !== "object" || Array.isArray(res) || (res.error && res.environments == null && res.ci == null && res.missions == null)) {
+        setOverview(null);
+        setOverviewError(overviewErrorText(res?.error ? new Error(String(res.error)) : new Error("Overview unavailable")));
+        return;
+      }
+      setOverview(res);
+      setOverviewError("");
+    } catch (err) {
+      if (token !== overviewSeq.current) return;
+      setOverviewError(overviewErrorText(err));
     } finally {
-      setHealthBusy(false);
+      if (token === overviewSeq.current) setOverviewBusy(false);
     }
   }, []);
 
   useEffect(() => {
-    if (activeProject?.id) {
-      setHealth(null);
-      if ((activeProject.environments || []).length > 0) fetchHealth(activeProject.id, false);
+    const projectId = activeProject?.id;
+    if (!projectId || subView === "all" || tab !== "overview") {
+      overviewSeq.current += 1;
+      setOverview(null);
+      setOverviewError("");
+      setOverviewBusy(false);
+      return undefined;
     }
-  }, [activeProject?.id, activeProject?.environments?.length, fetchHealth]);
+    setOverview(null);
+    setOverviewError("");
+    fetchOverview(projectId, false);
+    return undefined;
+  }, [activeProject?.id, subView, tab, fetchOverview]);
 
   const missionsByProject = useMemo(() => {
     const map = new Map();
@@ -966,14 +987,11 @@ export default function ProjectsView({
 
   // === PROJECT DETAIL ===
   const pMissions = missionsByProject.get(activeProject.id) || [];
-  const activeMissions = pMissions.filter((m) => m.status === "running" || m.status === "waiting_human");
   const { prs, branches } = collectArtifacts(pMissions);
   const topo = topologies.find((t) => t.id === activeProject.defaultTopologyId) || null;
   const linkedScope = scopes.find((s) => s.id === activeProject.memoryScopeId) || null;
   const globalScope = scopes.find((s) => s.scopeType === "global") || null;
   const domainScopes = scopes.filter((s) => s.scopeType === "domain");
-  const envChecks = health?.environments || [];
-  const envsOk = envChecks.filter((e) => e.status === "ok").length;
 
   const addMemoryNote = async (e) => {
     e.preventDefault();
@@ -1050,28 +1068,12 @@ export default function ProjectsView({
       {/* === OVERVIEW TAB === */}
       {tab === "overview" && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <div className="glass px-3.5 py-3">
-              <div className="mono text-[10px] uppercase tracking-widest text-white/40">Active Missions</div>
-              <div className="mono text-xl font-bold mt-1">{activeMissions.length}</div>
-            </div>
-            <div className="glass px-3.5 py-3">
-              <div className="mono text-[10px] uppercase tracking-widest text-white/40">Linked PRs</div>
-              <div className="mono text-xl font-bold mt-1">{prs.length}</div>
-            </div>
-            <div className="glass px-3.5 py-3">
-              <div className="mono text-[10px] uppercase tracking-widest text-white/40">Environments</div>
-              <div className="mono text-xl font-bold mt-1 flex items-center gap-2">
-                {(activeProject.environments || []).length === 0 ? "—" : (
-                  health ? (envsOk + "/" + envChecks.length + " OK") : ((activeProject.environments || []).length + " cfg")
-                )}
-              </div>
-            </div>
-            <div className="glass px-3.5 py-3">
-              <div className="mono text-[10px] uppercase tracking-widest text-white/40">Missions Total</div>
-              <div className="mono text-xl font-bold mt-1">{pMissions.length}</div>
-            </div>
-          </div>
+          <ProjectHealthCards
+            overview={overview}
+            error={overviewError}
+            busy={overviewBusy}
+            onRefresh={() => fetchOverview(activeProject.id, true)}
+          />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Left column */}
@@ -1158,43 +1160,29 @@ export default function ProjectsView({
               <section className="glass p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Environments</div>
-                  <div className="flex items-center gap-1.5">
-                    {(activeProject.environments || []).length > 0 && (
-                      <Button variant="ghost" size="sm" onClick={() => fetchHealth(activeProject.id, true)} disabled={healthBusy}>
-                        <RefreshCw size={11} className={healthBusy ? "animate-spin" : ""} /> Check
-                      </Button>
-                    )}
-                    <button type="button" onClick={() => setTab("settings")} className="mono text-[11px] text-accent hover:underline">+ Edit</button>
-                  </div>
+                  <button type="button" onClick={() => setTab("settings")} className="mono text-[11px] text-accent hover:underline">+ Edit</button>
                 </div>
                 {(activeProject.environments || []).length === 0 ? (
                   <div className="text-xs text-white/40">No environments configured. Add production/staging URLs in Settings.</div>
                 ) : (
                   <div className="space-y-2">
-                    {(activeProject.environments || []).map((env) => {
-                      const chk = envChecks.find((c) => c.envId === env.id);
-                      return (
-                        <div key={env.id} className="p-2.5 rounded border border-white/[0.07] bg-white/[0.02] space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Globe size={13} className="text-accent shrink-0" />
-                              <span className="text-xs font-semibold text-white/90 truncate">{env.name}</span>
-                              {env.provider && <span className="mono text-[10px] text-white/45 border border-white/10 rounded px-1">{env.provider}</span>}
-                            </div>
-                            <HealthPill check={chk} />
-                          </div>
-                          <div className="flex items-center justify-between gap-2 mono text-[10px] text-white/50">
-                            {env.url ? (
-                              <a href={env.url} target="_blank" rel="noopener noreferrer" className="hover:text-accent truncate inline-flex items-center gap-1">
-                                <span className="truncate">{env.url}</span>
-                                <ExternalLink size={10} className="shrink-0" />
-                              </a>
-                            ) : <span>No URL</span>}
-                            {chk?.checkedAt && <span className="shrink-0 text-white/35">{timeKyiv(chk.checkedAt)}</span>}
-                          </div>
+                    {(activeProject.environments || []).map((env) => (
+                      <div key={env.id} className="p-2.5 rounded border border-white/[0.07] bg-white/[0.02] space-y-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Globe size={13} className="text-accent shrink-0" />
+                          <span className="text-xs font-semibold text-white/90 truncate">{env.name}</span>
+                          {env.provider && <span className="mono text-[10px] text-white/45 border border-white/10 rounded px-1">{env.provider}</span>}
                         </div>
-                      );
-                    })}
+                        <div className="mono text-[10px] text-white/50">
+                          {env.url ? (
+                            <a href={env.url} target="_blank" rel="noopener noreferrer" className="hover:text-accent truncate inline-flex items-center gap-1">
+                              <span className="truncate">{env.url}</span>
+                              <ExternalLink size={10} className="shrink-0" />
+                            </a>
+                          ) : <span>No URL</span>}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </section>
