@@ -2580,6 +2580,32 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (ACTIVE_MISSION.has(parent.status)) parent._needsDecision = true;
     save();
     broadcast(parent);
+    if (parent.rollupParent && isSubMission(child)) {
+      // Start integration as soon as the last sub-mission finishes.
+      setTimeout(() => {
+        try {
+          const current = load().find((x) => x.id === parent.id);
+          if (!current) return;
+          if (current.status === "waiting_human" && current.escalation?.kind === "no_progress" && !current.escalation.resolvedAt) {
+            const st = childrenState(current, rollupMissions());
+            if (st.total && st.allFinished) {
+              current.escalation.resolvedAt = nowIso();
+              current.escalation.decision = "superseded";
+              current._pendingCompleteSummary = null;
+              current._repetition = null;
+              current.status = "running";
+            }
+          }
+          maybeStartIntegration(current);
+          save();
+          broadcast(current);
+          ensureTimer();
+        } catch (e) {
+          const current = load().find((x) => x.id === parent.id);
+          if (current) recordDecision(current, { action: "error", summary: "Integrator spawn failed: " + String(e.message || e).slice(0, 200) });
+        }
+      }, 0);
+    }
   }
 
   async function cancelAdapterRun(mode, runId) {
@@ -3735,6 +3761,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return true;
   }
 
+  // A rollup parent waiting on sub-missions or on its integration is not stalled.
+  function rollupWaitingOnWork(m) {
+    if (!m.rollupParent) return false;
+    const st = childrenState(m, rollupMissions());
+    if (st.total && !st.allFinished) return true;
+    const status = m.integration?.status;
+    return ["running", "retrying", "verifying"].includes(status);
+  }
+
   // Count consecutive supervisor cycles without new workers, status changes, commits or PR changes.
   function updateRepetition(m) {
     const sig = progressSignature(m);
@@ -3748,6 +3783,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   function maybeEscalateRepetition(m) {
     const rep = m._repetition;
+    if (rollupWaitingOnWork(m)) {
+      if (rep) rep.stagnantCycles = 0;
+      return false;
+    }
     if (!rep || rep.stagnantCycles < REPETITION_CYCLE_LIMIT) return false;
     if ((m.workers || []).some(isActiveWorker)) return false;
     if ((m.pendingNudges || []).length) return false;
@@ -4914,6 +4953,31 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         summary: "Extended max cycles to " + m.maxCycles + " (+10) after human approval",
         reason: "Approved via " + via,
       });
+    }
+    const rollupBlock = m.rollupParent ? rollupCompletionBlock(m) : null;
+    if (rollupBlock && (m._pendingCompleteSummary || ["no_progress", "supervisor_output"].includes(m.escalation?.kind))) {
+      m._pendingCompleteSummary = null;
+      m._repetition = null;
+      m._repetitionEscalatedSig = null;
+      m.status = "running";
+      recordDecision(m, {
+        action: "complete_blocked",
+        summary: "Approval kept the parent running: " + oneLine(rollupBlock, 220),
+        reason: rollupBlock,
+      });
+      if (note) m.pendingNudges.push({ message: "Human approved with note: " + String(note), via, at: nowIso() });
+      m._needsDecision = Boolean(note);
+      try {
+        maybeStartIntegration(m);
+        settleIntegrators(m);
+      } catch (e) {
+        recordDecision(m, { action: "error", summary: "Integrator spawn failed: " + String(e.message || e).slice(0, 200) });
+      }
+      save();
+      broadcast(m);
+      ensureTimer();
+      setTimeout(() => refresh?.(true), 60);
+      return present(m);
     }
     if (!wasMaxCycles && m.escalation?.kind === "supervisor_output" && !hasPendingWork) {
       finishMission(m, "done", { summary: m.lastSupervisorOutput || m.summary || "Human approved supervisor output." });
