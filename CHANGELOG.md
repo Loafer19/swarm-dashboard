@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Project Overview loads faster: stale analytics and overview are returned immediately and refreshed in the background, analytics is kept across restarts, GitHub CI runs and pull requests are cached and updated incrementally, and analytics and overview requests start right after the session check. Duplicate project, worker and onboarding requests are removed, and GitHub pull request states, memory scopes and machines load only on the tabs that show them.
+- Project Overview CI analytics counts only CI runs on branches and pull requests created by Swarm missions. The card is labelled Swarm CI, and the default-branch CI status stays in its footer.
+
+
 ### Added
 - **Project overview analytics**: a Mission → PR → CI → Deploy pipeline, an activity heatmap, token usage and duration charts, controlled by one Hour / Day / Week switch in Kyiv time.
 - **Project health**: a project's Overview shows environment status and latency, default-branch CI, the latest deploy, and mission success with spend for the last 7 and 30 days.

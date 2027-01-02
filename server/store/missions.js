@@ -4775,6 +4775,33 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return missions;
   }
 
+  // Raw mission fields for project overview and analytics. No decoration, live
+  // previews or memory badges. projectIds are inferred the same way as in list().
+  function listProjectStats() {
+    const projMap = projectMap();
+    return [...load(), ...loadArchive()].map((m) => {
+      const view = {
+        id: m.id,
+        title: m.title,
+        status: m.status,
+        reviewOnly: m.reviewOnly === true,
+        projectIds: Array.isArray(m.projectIds) ? m.projectIds.map(String) : [],
+        createdAt: m.createdAt || null,
+        startedAt: m.startedAt || null,
+        finishedAt: m.finishedAt || null,
+        updatedAt: m.updatedAt || null,
+        tokens: m.tokens,
+        costUsd: m.costUsd,
+        cycleMetrics: Array.isArray(m.cycleMetrics) ? m.cycleMetrics : [],
+        prUrl: m.prUrl || null,
+        workers: (m.workers || []).map((w) => ({ branch: w.branch || null, prUrl: w.prUrl || null, role: w.role || null })),
+        integration: m.integration?.branch ? { branch: m.integration.branch, prUrl: m.integration.prUrl || null } : null,
+      };
+      attachProjects(view, m, projMap);
+      return view;
+    });
+  }
+
   // Summary of an already presented (full) mission, e.g. for WS broadcasts.
   function toSummary(view) {
     return view ? summarize(view) : view;
@@ -5646,6 +5673,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     setTriggers,
     list,
     listSummary,
+    listProjectStats,
     toSummary,
     archivedCount,
     pruneOldOutputs,
