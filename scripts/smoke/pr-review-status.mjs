@@ -35,6 +35,7 @@ const payload = (number, sha) => ({ action: "ready_for_review", number, reposito
 let statuses = [];
 let comments = [];
 let failStatus = false;
+let onStatus = null;
 const gh = async (args, input) => {
   if (args[1] === "user") return "hub-user";
   const method = args[2];
@@ -44,6 +45,11 @@ const gh = async (args, input) => {
     if (failStatus) { const e = new Error("HTTP 502"); e.status = 502; throw e; }
     const body = JSON.parse(input);
     statuses.push({ sha: m[1], ...body });
+    if (onStatus) {
+      const hook = onStatus;
+      onStatus = null;
+      hook(m[1], body);
+    }
     return JSON.stringify({ id: statuses.length });
   }
   if ((m = ep.match(/^repos\/owner\/repo\/commits\/([0-9a-f]{40})\/statuses/))) {
@@ -117,6 +123,7 @@ try {
     assert.equal(latest(SHA_A).description, "Changes requested: 2");
     assert.equal(comments.length, 1);
     assert.match(comments[0].body, /Вердикт/);
+    assert.match(comments[0].body, /Потрібні зміни/);
   });
 
   // New commit SHA_B: a new review. Old approval/result on SHA_A is not transferred.
@@ -222,6 +229,34 @@ try {
   svc.record(trigger, { id: "run11", status: "fired", missionId: "m11" }, { number: 11, repository: { full_name: "owner/repo" }, pull_request: { number: 11 } });
   await settle();
   check("missing head sha publishes no status", () => assert.equal(statuses.length, before));
+
+  const SHA_K = "5".repeat(40);
+  const SHA_L = "6".repeat(40);
+  svc.recordApproval(trigger, { id: "run12", status: "waiting_approval" }, payload(12, SHA_K));
+  await settle();
+  mission("m12", "running");
+  svc.record(trigger, { id: "run12", status: "fired", missionId: "m12", approvedAt: "now" }, payload(12, SHA_K));
+  await settle();
+  const beforeRestart = comments.map((c) => c.body);
+  svc = make();
+  await settle();
+  check("restart reconciliation does not rewrite an existing comment to review started", () => {
+    assert.deepEqual(comments.map((c) => c.body), beforeRestart);
+    assert.ok(!comments.some((c) => /Рев'ю почалось/.test(c.body)));
+  });
+
+  const SHA_M = "7".repeat(40);
+  mission("m13", "running");
+  mission("m14", "running");
+  onStatus = () => svc.record(trigger, { id: "run14", status: "fired", missionId: "m14" }, payload(13, SHA_M));
+  svc.record(trigger, { id: "run13", status: "fired", missionId: "m13" }, payload(13, SHA_L));
+  await settle();
+  await settle();
+  check("pending status is closed when another commit replaces the review during publishing", () => {
+    assert.equal(latest(SHA_L).state, "error");
+    assert.match(latest(SHA_L).description, /superseded/);
+    assert.equal(latest(SHA_M).state, "pending");
+  });
 
   check("Swarm review status is excluded from CI rollups", () => {
     const review = { context: "Swarm / review", state: "FAILURE" };

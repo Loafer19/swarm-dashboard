@@ -12,7 +12,7 @@ export const REVIEW_STATUS_CONTEXT = "Swarm / review";
 const KEY = "pr_review_comments";
 const MAX_LEN = 6000;
 const HIDDEN = "[приховано]";
-const ACTIVE = new Set(["running", "waiting_human"]);
+const ACTIVE = new Set(["running", "waiting_human", "queued", "starting", "pending"]);
 
 const escRe = (s) => String(s).replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
 const clip = (s, n) => {
@@ -220,6 +220,11 @@ export function renderComment(rec, mission, state, ctx = {}) {
       verdict = mission.review.verdict;
       blockers = (mission.review.blockers || []).map((b) => red(b));
     }
+    const actual = reviewerVerdict(mission);
+    if (actual.verdict && actual.verdict !== verdict) {
+      verdict = actual.verdict;
+      blockers = (actual.blockerTexts || []).map((b) => red(b));
+    }
     const label = verdict === "Approve" ? "✅ Схвалено (Approve)"
       : verdict === "Request changes" ? "🔁 Потрібні зміни (Request changes)"
       : "⚠️ Вердикт не визначено";
@@ -280,7 +285,11 @@ export function reviewerVerdict(mission) {
   let review = null;
   try { review = extractReview(w.output); } catch { review = null; }
   const verdict = review?.verdict === "Approve" || review?.verdict === "Request changes" ? review.verdict : null;
-  return { verdict, blockers: verdict === "Request changes" ? (review.blockers || []).length : 0 };
+  return {
+    verdict,
+    blockers: verdict === "Request changes" ? (review.blockers || []).length : 0,
+    blockerTexts: verdict === "Request changes" ? (review.blockers || []) : [],
+  };
 }
 
 export function reviewStatusFor(rec, d) {
@@ -400,15 +409,17 @@ export function createPrReviewComments({
     return chain;
   }
 
-function carryStatus(prev, headSha) {
+  function carryStatus(prev, headSha) {
     const close = [...(prev?.statusClose || [])];
+    const mayBePending = Boolean(prev?.statusMayBePending || String(prev?.statusPublished || "").startsWith("pending|"));
     // A replaced review that was still pending on another commit must not stay pending forever.
-    if (prev?.headSha && prev.statusPublished && prev.headSha !== headSha && String(prev.statusPublished).startsWith("pending|")) {
+    if (prev?.headSha && mayBePending && prev.headSha !== headSha) {
       close.push({ sha: prev.headSha, missionId: prev.missionId || null });
     }
     const same = prev?.headSha && prev.headSha === headSha;
     return {
       headSha,
+      statusMayBePending: same ? mayBePending : false,
       statusPublished: same ? prev.statusPublished || null : null,
       statusClose: close.filter((c, i, a) => c.sha !== headSha && a.findIndex((x) => x.sha === c.sha) === i).slice(-10),
       statusRounds: 0,
@@ -736,6 +747,26 @@ function carryStatus(prev, headSha) {
     save(cur);
   }
 
+  // Persist the intended write before calling GitHub, so a replacement or restart
+  // still knows that this commit may have a pending status.
+  function trackStatusWrite(key, rec, wanted, after = false) {
+    const cur = load();
+    const now = cur.records[key];
+    if (!now) return;
+    if (now.headSha === rec.headSha) {
+      // A failed final write may leave the earlier pending status on GitHub.
+      now.statusMayBePending = wanted.state === "pending" || (!after && Boolean(now.statusMayBePending)) || (!after && String(now.statusPublished || "").startsWith("pending|"));
+      if (after && now.revision !== rec.revision) now.statusPublished = null;
+    } else if (wanted.state === "pending") {
+      const close = [...(now.statusClose || [])];
+      if (!close.some((c) => c.sha === rec.headSha)) close.push({ sha: rec.headSha, missionId: rec.missionId || null });
+      now.statusClose = close.slice(-10);
+    } else {
+      return;
+    }
+    save(cur);
+  }
+
   async function syncStatus(key, { verify = false } = {}) {
     const rec = load().records[key];
     if (!rec || rec.blocked) return;
@@ -763,12 +794,18 @@ function carryStatus(prev, headSha) {
           const remote = await latestStatus(rec, rec.headSha);
           same = Boolean(remote) && remote.state === wanted.state && String(remote.description || "") === wanted.description;
         }
-        if (!same) await postStatus(rec, rec.headSha, wanted, rec.missionId);
+        if (!same) {
+          trackStatusWrite(key, rec, wanted);
+          await postStatus(rec, rec.headSha, wanted, rec.missionId);
+          const current = load().records[key];
+          if (current && current.revision !== rec.revision) trackStatusWrite(key, rec, wanted, true);
+        }
         published = wantedKey;
       }
       patchStatus(key, rec.revision, {
         statusClose: left,
         statusPublished: published,
+        statusMayBePending: Boolean(wanted && wanted.state === "pending"),
         statusRounds: left.length ? rec.statusRounds || 0 : 0,
         statusRetryAt: left.length ? Date.now() + 30000 : 0,
         statusAbandoned: false,
@@ -794,6 +831,8 @@ function carryStatus(prev, headSha) {
     const keep = marked.find((c) => c.id === rec.commentId) || marked[marked.length - 1];
     if (!keep) return;
     const d = desired(rec);
+    // Progress is shown by the commit status. Leave any existing comment unchanged while the review runs.
+    if (d.state === "started") return;
     const body = renderComment(rec, d.mission, d.state, context(rec.projectId));
     if (keep.body !== body) {
       await gh(["api", "--method", "PATCH", "repos/" + rec.repo + "/issues/comments/" + keep.id, "--input", "-"], JSON.stringify({ body }));
