@@ -119,8 +119,15 @@ function firstInt(obj, keys) {
   return null;
 }
 
+function isByteArray(v) {
+  return Array.isArray(v) && v.length > 0 && v.every((b) => Number.isInteger(b) && b >= 0 && b <= 255);
+}
+
 function textOf(value, depth = 0) {
   if (value == null || depth > 6) return "";
+  if (record(value) && (isByteArray(value.stdout) || isByteArray(value.stderr))) {
+    return [value.stdout, value.stderr].map((v) => isByteArray(v) ? new TextDecoder().decode(Uint8Array.from(v)) : typeof v === "string" ? v : "").filter(Boolean).join(String.fromCharCode(10));
+  }
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return "";
   if (Array.isArray(value)) {
@@ -332,11 +339,73 @@ function isStream(obj) {
   return Boolean(obj && typeof obj === "object" && (obj.type || obj.subtype || obj.tool_call || obj.toolCall || obj.item));
 }
 
+// The server stores only the first 8000 characters of a large event. Close a
+// truncated JSON prefix after the last complete value so the event still renders.
+function recoverTruncatedStream(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text.startsWith("{") || text.length < 1000) return null;
+  const Q = String.fromCharCode(34);
+  const BS = String.fromCharCode(92);
+  const stack = [];
+  const cuts = [];
+  let inString = false;
+  let escaped = false;
+  let stringStart = -1;
+  const remember = (end) => {
+    cuts.push({ end, closers: stack.slice().reverse().map((c) => (c === "{" ? "}" : "]")).join("") });
+    if (cuts.length > 200) cuts.shift();
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === BS) escaped = true;
+      else if (c === Q) {
+        inString = false;
+        remember(i + 1);
+      }
+      continue;
+    }
+    if (c === Q) {
+      inString = true;
+      stringStart = i;
+    } else if (c === "{" || c === "[") {
+      stack.push(c);
+      remember(i + 1);
+    } else if (c === "}" || c === "]") {
+      stack.pop();
+      remember(i + 1);
+    } else if (c === ",") {
+      remember(i);
+    }
+  }
+  // Include a partial final string, unless it is an object key.
+  if (inString && text.length - stringStart > 1) {
+    let end = text.length;
+    if (escaped) end -= 1;
+    let before = stringStart - 1;
+    while (before >= 0 && text[before] === " ") before -= 1;
+    if (text[before] === ":" || text[before] === "[" || text[before] === ",") {
+      cuts.push({ end, closers: Q + stack.slice().reverse().map((c) => (c === "{" ? "}" : "]")).join("") });
+    }
+  }
+  for (let i = cuts.length - 1, tries = 0; i >= 0 && tries < 40; i--, tries++) {
+    let prefix = text.slice(0, cuts[i].end).trimEnd();
+    if (prefix.endsWith(",")) prefix = prefix.slice(0, -1);
+    try {
+      const parsed = JSON.parse(prefix + cuts[i].closers);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && isStream(parsed)) return parsed;
+    } catch { /* try an earlier cut */ }
+  }
+  return null;
+}
+
 function unpack(event) {
   if (typeof event === "string") {
     const trimmed = event.trim();
     if (!trimmed || isMarkerText(trimmed)) return null;
-    const parsed = parseJsonObject(trimmed);
+    const parsed = parseJsonObject(trimmed) || recoverTruncatedStream(trimmed);
     if (parsed && isStream(parsed)) return { stream: parsed, envelope: null };
     if (looksLikeJson(trimmed)) return null;
     return { stream: { type: "text", data: event }, envelope: null };
@@ -347,7 +416,7 @@ function unpack(event) {
   if (envelopeLike) {
     const payload = record(event.payload);
     if (payload && isStream(payload)) return { stream: payload, envelope: event };
-    const parsed = parseJsonObject(event.message);
+    const parsed = parseJsonObject(event.message) || (payload ? null : recoverTruncatedStream(event.message));
     if (parsed && isStream(parsed)) return { stream: parsed, envelope: event };
     if (typeof event.message === "string" && looksLikeJson(event.message) && !payload) return null;
     return { stream: null, envelope: event };

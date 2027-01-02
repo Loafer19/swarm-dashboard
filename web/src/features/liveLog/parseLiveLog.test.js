@@ -278,3 +278,23 @@ test("corrupt or missing input does not throw", () => {
   assert.equal(reduceLiveLogEvent(rows, null), rows);
   assert.equal(reduceLiveLogEvent(rows, { type: "tool_call", subtype: "completed" }), rows);
 });
+
+test("truncated large tool completions finish the started row and decode byte output", () => {
+  const start = { type: "tool_call", subtype: "started", call_id: "large", tool_call: { function: { name: "grep", arguments: JSON.stringify({ pattern: "needle", path: "web/src" }) } } };
+  const output = "needle ".repeat(2000);
+  const done = { type: "tool_call", subtype: "completed", call_id: "large", tool_call: { function: { name: "grep", arguments: JSON.stringify({ pattern: "needle", path: "web/src" }), result: { success: { stdout: [...Buffer.from(output)] } } } } };
+  const envelope = { runId: "r", seq: 2, stream: "stdout", message: JSON.stringify(done).slice(0, 8000) };
+  const rows = parseLiveLogEvents([start, envelope]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "ok");
+  assert.ok(rows[0].output.startsWith("needle needle"));
+  assert.ok(rows[0].argsSummary.includes("web/src"));
+  assertRow(rows[0]);
+
+  const read = { type: "tool_call", subtype: "completed", call_id: "read-large", tool_call: { readToolCall: { args: { path: "big.txt" }, result: { success: { content: 'line with "quotes"' + String.fromCharCode(10) + "x".repeat(9000) } } } } };
+  const recovered = parseLiveLogEvents([JSON.stringify(read).slice(0, 8000)]);
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].argsSummary, "big.txt");
+  assert.ok(recovered[0].output.startsWith('line with "quotes"'));
+  assertRow(recovered[0]);
+});

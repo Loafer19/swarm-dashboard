@@ -6396,6 +6396,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   box-shadow: 0 12px 32px color-mix(in srgb, var(--bg, black) 40%, transparent);
+  background: var(--panel, var(--surface-1));
 }
 .active-runs-head {
   display: flex;

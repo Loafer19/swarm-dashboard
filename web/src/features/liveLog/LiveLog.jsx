@@ -335,10 +335,10 @@ export default function LiveLog({
             onClick={togglePause}
             aria-pressed={paused}
             data-action="toggle-pause"
-            title={paused ? "Resume live stream" : "Pause live stream"}
+            title={paused ? "Resume live stream" : !follow ? "Follow latest" : "Pause live stream"}
           >
-            {paused ? <Play size={12} strokeWidth={1.75} /> : <Pause size={12} strokeWidth={1.75} />}
-            <span>{paused ? "Resume" : "Follow"}</span>
+            {paused ? <Play size={12} strokeWidth={1.75} /> : !follow ? <ArrowDown size={12} strokeWidth={1.75} /> : <Pause size={12} strokeWidth={1.75} />}
+            <span>{paused ? "Resume" : !follow ? "Follow" : "Pause"}</span>
           </button>
           <button
             type="button"
