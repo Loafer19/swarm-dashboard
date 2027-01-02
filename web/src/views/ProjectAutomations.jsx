@@ -5,6 +5,7 @@ import { LoadError } from "../ui/LoadError.jsx";
 import { pushToast } from "../toast.js";
 import { onWsMessage } from "../wsBus.js";
 import {
+  automationsWhenListFails,
   friendlyAutomationError,
   listProjectAutomations,
   mergeAutomation,
@@ -28,6 +29,7 @@ export default function ProjectAutomations({ projectId }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busyKey, setBusyKey] = useState("");
   const writeGen = useRef(0);
   const loadGen = useRef(0);
@@ -43,17 +45,25 @@ export default function ProjectAutomations({ projectId }) {
       setLoading(true);
       setItems([]);
       setError("");
+      setNotice("");
     }
     try {
       const res = await listProjectAutomations(project);
       if (ticket !== loadGen.current || writeAtStart !== writeGen.current || project !== projectRef.current) return;
       setItems(Array.isArray(res?.automations) ? res.automations : []);
       setError("");
+      setNotice("");
     } catch (ex) {
       if (ticket !== loadGen.current || project !== projectRef.current) return;
       const message = ex?.message || "Request failed";
-      if (reset) setError(message);
-      else pushToast({ ok: false, text: friendlyAutomationError(message) });
+      const fallback = automationsWhenListFails(message);
+      if (fallback) {
+        setItems(fallback.automations);
+        setNotice(fallback.notice);
+        setError("");
+      } else if (reset) {
+        setError(message);
+      } else pushToast({ ok: false, text: friendlyAutomationError(message) });
     } finally {
       if (ticket === loadGen.current && project === projectRef.current) setLoading(false);
     }
@@ -120,6 +130,7 @@ export default function ProjectAutomations({ projectId }) {
       {!loading && error && (
         <LoadError compact title="automations" message={friendlyAutomationError(error)} onRetry={() => load({ reset: true })} />
       )}
+      {!loading && !error && notice && <p className="automation-note" role="status">{notice}</p>}
       {!loading && !error && items.length === 0 && (
         <div className="ui-state" role="status">No automations</div>
       )}

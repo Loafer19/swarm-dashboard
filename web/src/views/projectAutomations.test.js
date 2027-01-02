@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  automationsWhenListFails,
   friendlyAutomationError,
   mergeAutomation,
   presentAutomation,
@@ -106,6 +107,16 @@ test("merge keeps the other template when one automation updates", () => {
   const untouched = mergeAutomation([pr, weekly], { templateKey: "missing", enabled: true });
   assert.equal(untouched[0], pr);
   assert.equal(untouched[1], weekly);
+});
+
+test("a project without a repository still offers both switches", () => {
+  const missing = automationsWhenListFails("project has no default repository slug");
+  assert.equal(missing.notice, "Add a repository slug first.");
+  assert.deepEqual(missing.automations.map((row) => row.templateKey), ["pr-review", "weekly-audit"]);
+  assert.equal(missing.automations.every((row) => row.enabled === false && row.managed === true), true);
+  const branch = automationsWhenListFails("project base branch is not usable");
+  assert.equal(branch.notice, "Set a base branch on the default repository.");
+  assert.equal(automationsWhenListFails("socket hang up"), null);
 });
 
 test("repository and pre-existing errors stay short", () => {

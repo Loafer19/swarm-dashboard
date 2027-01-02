@@ -60,6 +60,22 @@ export function formatRunTime(iso) {
   return "";
 }
 
+const UNSCOPED = [
+  { templateKey: "pr-review", label: "PR review", enabled: false, managed: true, triggerId: null, editPath: null, lastRun: null },
+  { templateKey: "weekly-audit", label: "Weekly audit", enabled: false, managed: true, triggerId: null, editPath: null, lastRun: null },
+];
+
+// Listing asks the server for repo scope. A project that is not ready yet is not
+// a failed load: the two switches stay on screen and the note says what to add.
+export function automationsWhenListFails(message) {
+  const text = String(message || "");
+  if (!/repository slug|base branch/i.test(text)) return null;
+  return {
+    notice: friendlyAutomationError(text),
+    automations: UNSCOPED.map((row) => ({ ...row })),
+  };
+}
+
 export function friendlyAutomationError(message) {
   const text = String(message || "");
   if (/pre-existing trigger/i.test(text)) return "This uses an existing trigger. Open it to change it.";

@@ -4020,6 +4020,8 @@ button.kpi-tile:hover {
 }
 .proj-tabs {
   padding-bottom: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 .proj-tab {
   display: inline-flex;
@@ -4043,6 +4045,12 @@ button.kpi-tile:hover {
   border-bottom-color: var(--accent);
   font-weight: 400;
 }
+.automation-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+}
 .automation-link {
   display: inline-flex;
   align-items: center;
@@ -4052,11 +4060,15 @@ button.kpi-tile:hover {
 }
 .automation-link:hover { color: var(--text); }
 .automation-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-[data-project-automations] .ui-switch:disabled { pointer-events: none; }
+[data-project-automations] .ui-switch:disabled { pointer-events: none; opacity: 0.55; }
 @media (max-width: 720px), (pointer: coarse) {
   [data-project-automations] .ui-switch-row,
   [data-project-automations] .automation-link {
     min-height: var(--touch-min);
+  }
+  [data-project-automations] .ui-switch-row {
+    min-width: var(--touch-min);
+    justify-content: flex-end;
   }
 }
 .proj-tab-count {

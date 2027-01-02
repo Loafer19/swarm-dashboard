@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Quick access to live logs via a **Live** button on running agent cards and a clickable active-runs popover on the top status strip.
 
 ### Fixed
+- Project automations stay on screen when a project has no repository slug or base branch: both switches remain off, with a note, instead of a load error.
 - Prevented missions and local CLI runs from adopting unrelated, already-merged, or closed PRs mentioned in tool-call file reads (such as `CHANGELOG.md`) or owned by other missions.
 
 ### Added
