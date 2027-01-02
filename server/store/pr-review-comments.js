@@ -5,6 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { dataDir } from "./data-dir.js";
+import { extractReview } from "./review-report.js";
+
+export const REVIEW_STATUS_CONTEXT = "Swarm / review";
 
 const KEY = "pr_review_comments";
 const MAX_LEN = 6000;
@@ -257,6 +260,68 @@ export function renderComment(rec, mission, state, ctx = {}) {
   return clip(body, MAX_LEN - tail.length) + tail;
 }
 
+
+// GitHub commit status for the review, bound to the head SHA the review was requested for.
+export function headShaOf(payload) {
+  const sha = String(payload?.pull_request?.head?.sha || "").trim().toLowerCase();
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
+const REVIEW_DONE = new Set(["succeeded", "completed", "done"]);
+const isReviewer = (w) => w && (w.baseType === "review" || /review/i.test(String(w.role || "")));
+
+// The status follows the reviewer's own text, not the recorded mission.review verdict,
+// which has differed from it before. No reviewer text or no explicit verdict -> unclear.
+export function reviewerVerdict(mission) {
+  const reviewers = (mission?.workers || []).filter(isReviewer);
+  const w = [...reviewers].reverse().find((x) => REVIEW_DONE.has(String(x.status || "")) && String(x.output || "").trim())
+    || [...reviewers].reverse().find((x) => String(x.output || "").trim());
+  if (!w) return { verdict: null, blockers: 0 };
+  let review = null;
+  try { review = extractReview(w.output); } catch { review = null; }
+  const verdict = review?.verdict === "Approve" || review?.verdict === "Request changes" ? review.verdict : null;
+  return { verdict, blockers: verdict === "Request changes" ? (review.blockers || []).length : 0 };
+}
+
+export function reviewStatusFor(rec, d) {
+  const state = d?.state;
+  if (state === "waiting_approval") return { state: "pending", description: "Waiting for approval" };
+  if (state === "started" || state === "queued" || state === "starting" || state === "pending") return { state: "pending", description: "Reviewing" };
+  if (state === "waiting") return { state: "pending", description: "Waiting for a decision in Swarm" };
+  if (state === "done") {
+    const v = reviewerVerdict(d.mission);
+    if (v.verdict === "Approve") return { state: "success", description: "Approved" };
+    if (v.verdict === "Request changes") {
+      return { state: "failure", description: "Changes requested" + (v.blockers > 0 ? ": " + v.blockers : "") };
+    }
+    return { state: "error", description: "Review finished without a clear verdict" };
+  }
+  const errors = {
+    rejected: "Review launch rejected",
+    expired: "Review approval expired",
+    skipped: "Review skipped",
+    deleted: "Review mission deleted",
+    stopped: "Review stopped",
+    cancelled: "Review cancelled",
+    budget_stopped: "Review stopped: budget exhausted",
+    failed: "Review failed",
+  };
+  if (state === "failed" && d?.mission?.review && d.mission.review.verdict === null && reviewerVerdict(d.mission).verdict === null) {
+    return { state: "error", description: "Review finished without a clear verdict" };
+  }
+  return { state: "error", description: errors[state] || "Review ended with an error" };
+}
+
+function missionLink(missionId, env = process.env) {
+  if (!missionId) return null;
+  const base = String(env.SWARM_PUBLIC_URL || "").replace(/\/+$/, "");
+  try {
+    const u = new URL(base);
+    if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || !isPublicHost(u.hostname)) return null;
+  } catch { return null; }
+  return base + "/?view=missions&mission=" + encodeURIComponent(missionId);
+}
+
 export function runGh(args, input = undefined) {
   return new Promise((resolve, reject) => {
     const child = spawn("gh", args, {
@@ -335,6 +400,23 @@ export function createPrReviewComments({
     return chain;
   }
 
+function carryStatus(prev, headSha) {
+    const close = [...(prev?.statusClose || [])];
+    // A replaced review that was still pending on another commit must not stay pending forever.
+    if (prev?.headSha && prev.statusPublished && prev.headSha !== headSha && String(prev.statusPublished).startsWith("pending|")) {
+      close.push({ sha: prev.headSha, missionId: prev.missionId || null });
+    }
+    const same = prev?.headSha && prev.headSha === headSha;
+    return {
+      headSha,
+      statusPublished: same ? prev.statusPublished || null : null,
+      statusClose: close.filter((c, i, a) => c.sha !== headSha && a.findIndex((x) => x.sha === c.sha) === i).slice(-10),
+      statusRounds: 0,
+      statusRetryAt: 0,
+      statusAbandoned: false,
+    };
+  }
+
   // Approval-gated triggers: the single PR comment says the review waits for approval,
   // then rejected/expired. A repeated pending request for the same PR keeps the comment as is.
   function recordApproval(trigger, run, payload) {
@@ -347,8 +429,10 @@ export function createPrReviewComments({
       const key = pr.repo.toLowerCase() + "#" + pr.number;
       const prev = data.records[key];
       if (run.status === "waiting_approval" && prev?.fixedState === "waiting_approval" && prev.triggerRunId === run.id) return;
+      const headSha = headShaOf(payload) || (prev?.triggerRunId === run.id ? prev?.headSha || null : null);
       data.records[key] = {
         ...pr,
+        ...carryStatus(prev, headSha),
         missionId: null,
         triggerRunId: run.id,
         commentId: prev?.commentId || null,
@@ -365,6 +449,7 @@ export function createPrReviewComments({
       };
       save(data);
       serial(() => syncOne(key));
+      serial(() => syncStatus(key));
     } catch (e) {
       logError("could not track approval", e);
     }
@@ -395,6 +480,7 @@ export function createPrReviewComments({
           Object.assign(prev, { skippedNotice: true, pending: true, rounds: 0, retryAt: 0, updatedAt: Date.now() });
           save(data);
           serial(() => syncOne(key));
+      serial(() => syncStatus(key));
         } else {
           save(data);
         }
@@ -402,8 +488,10 @@ export function createPrReviewComments({
       }
 
       const fixedState = run.status === "skipped" ? "skipped" : run.status === "error" ? "error" : null;
+      const headSha = headShaOf(payload) || (run.approvedAt && prev?.triggerRunId === run.id ? prev?.headSha || null : null);
       data.records[key] = {
         ...pr,
+        ...carryStatus(prev, headSha),
         missionId: run.missionId || null,
         commentId: prev?.commentId || null,
         previous: prev && run.approvedAt && prev.triggerRunId === run.id ? Boolean(prev.previous) : Boolean(prev),
@@ -419,6 +507,7 @@ export function createPrReviewComments({
       };
       save(data);
       serial(() => syncOne(key));
+      serial(() => syncStatus(key));
     } catch (e) {
       logError("could not track run", e);
     }
@@ -540,7 +629,7 @@ export function createPrReviewComments({
       if (e?.status !== 404 && !/not found/i.test(String(e?.message || ""))) throw e;
     }
     if (!m) return { state: "deleted", mission: null, final: true };
-    if (m.status === "running") return { state: "started", mission: m, final: false };
+    if (["running", "queued", "starting", "pending"].includes(m.status)) return { state: "started", mission: m, final: false };
     if (m.status === "waiting_human") return { state: "waiting", mission: m, final: false };
     return { state: m.status || "error", mission: m, final: true };
   }
@@ -584,6 +673,12 @@ export function createPrReviewComments({
     }
 
     let d = desired(rec);
+    // Progress is shown by the "Swarm / review" commit status; no "review started" comment.
+    // An existing comment (for example the previous verdict) stays until the next state.
+    if (d.state === "started") {
+      persist({ published: stateKey(d), pending: false, final: false });
+      return;
+    }
     if (rec.published === stateKey(d)) {
       persist({ pending: false, final: d.final });
       return;
@@ -613,6 +708,83 @@ export function createPrReviewComments({
       retryAt: rounds < 3 ? Date.now() + 30000 * rounds : 0,
       abandoned: rounds >= 3,
     });
+  }
+
+  // ---- GitHub commit status "Swarm / review" -------------------------------
+  // Independent from the comment: its own published marker, retries and failures.
+  const statusKey = (st) => st.state + "|" + st.description;
+
+  async function postStatus(rec, sha, st, missionId) {
+    const body = { state: st.state, context: REVIEW_STATUS_CONTEXT, description: String(st.description).slice(0, 140) };
+    const link = missionLink(missionId);
+    if (link) body.target_url = link;
+    await gh(["api", "--method", "POST", "repos/" + rec.repo + "/statuses/" + sha, "--input", "-"], JSON.stringify(body));
+  }
+
+  async function latestStatus(rec, sha) {
+    const list = JSON.parse(await gh(["api", "--method", "GET", "repos/" + rec.repo + "/commits/" + sha + "/statuses?per_page=100"]));
+    if (!Array.isArray(list)) return null;
+    // GitHub returns newest first.
+    return list.find((x) => x && x.context === REVIEW_STATUS_CONTEXT) || null;
+  }
+
+  function patchStatus(key, revision, patch) {
+    const cur = load();
+    const now = cur.records[key];
+    if (!now || now.revision !== revision) return;
+    Object.assign(now, patch);
+    save(cur);
+  }
+
+  async function syncStatus(key, { verify = false } = {}) {
+    const rec = load().records[key];
+    if (!rec || rec.blocked) return;
+    if (rec.statusRetryAt && Date.now() < rec.statusRetryAt && !verify) return;
+    const close = [...(rec.statusClose || [])];
+    const wanted = rec.headSha ? reviewStatusFor(rec, desired(rec)) : null;
+    const wantedKey = wanted ? statusKey(wanted) : null;
+    if (!close.length && (!wanted || (!verify && rec.statusPublished === wantedKey))) return;
+    if (!close.length && rec.statusAbandoned && rec.statusFailedKey === wantedKey && !verify) return;
+    try {
+      const left = [];
+      for (const c of close) {
+        if (!c?.sha || c.sha === rec.headSha) continue;
+        try {
+          await postStatus(rec, c.sha, { state: "error", description: "Review superseded by a newer review" }, c.missionId);
+        } catch (e) {
+          if (e.status === 404 || e.status === 422) continue;
+          left.push(c);
+        }
+      }
+      let published = rec.statusPublished || null;
+      if (wanted) {
+        let same = published === wantedKey;
+        if (verify) {
+          const remote = await latestStatus(rec, rec.headSha);
+          same = Boolean(remote) && remote.state === wanted.state && String(remote.description || "") === wanted.description;
+        }
+        if (!same) await postStatus(rec, rec.headSha, wanted, rec.missionId);
+        published = wantedKey;
+      }
+      patchStatus(key, rec.revision, {
+        statusClose: left,
+        statusPublished: published,
+        statusRounds: left.length ? rec.statusRounds || 0 : 0,
+        statusRetryAt: left.length ? Date.now() + 30000 : 0,
+        statusAbandoned: false,
+        statusFailedKey: null,
+      });
+    } catch (e) {
+      // Never let a status failure affect the review or the comment.
+      logError("review status publish failed", e);
+      const rounds = (rec.statusRounds || 0) + 1;
+      patchStatus(key, rec.revision, {
+        statusRounds: rounds,
+        statusRetryAt: rounds < 5 ? Date.now() + 30000 * rounds : Date.now() + 10 * 60 * 1000,
+        statusAbandoned: false,
+        statusFailedKey: wantedKey,
+      });
+    }
   }
 
   async function reconcilePublished(key) {
@@ -648,7 +820,14 @@ export function createPrReviewComments({
           try {
             const rec = load().records[key];
             if (!rec || rec.blocked) continue;
-            if (rec.final && !rec.pending && Date.now() - rec.updatedAt > 24 * 3600 * 1000) continue;
+            const statusSettled = !(rec.statusClose || []).length
+              && (!rec.headSha || rec.statusPublished === statusKey(reviewStatusFor(rec, desired(rec))));
+            if (rec.final && !rec.pending && statusSettled && Date.now() - rec.updatedAt > 24 * 3600 * 1000) continue;
+            try {
+              await syncStatus(key, { verify: bootReconcile });
+            } catch (e) {
+              logError("review status sync failed", e);
+            }
             const d = desired(rec);
             const wanted = d.state + (rec.skippedNotice ? "|skipped" : "");
             if (!rec.pending && rec.published === wanted) {

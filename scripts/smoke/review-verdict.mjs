@@ -215,10 +215,11 @@ async function run() {
     assert.equal(escalations, 0);
   });
   check("GitHub comment is edited to the final verdict and blockers", () => {
-    assert.equal(ghWrites.length, 2);
-    assert.equal(ghWrites[1].method, "PATCH");
-    assert.match(ghWrites[1].body, /Request changes/);
-    for (const loc of ["server/a.js:10", "server/b.js:20", "server/c.js:30"]) assert.ok(ghWrites[1].body.includes(loc), loc);
+    // No "review started" comment any more: the final verdict is the first comment write.
+    assert.equal(ghWrites.length, 1);
+    assert.equal(ghWrites[0].method, "POST");
+    assert.match(ghWrites[0].body, /Request changes/);
+    for (const loc of ["server/a.js:10", "server/b.js:20", "server/c.js:30"]) assert.ok(ghWrites[0].body.includes(loc), loc);
   });
   await until(() => triggers.listRuns(t.id, 20).some((r) => r.status === "fired" && r.missionId !== id), "next queued review");
   const nextId = triggers.listRuns(t.id, 20).find((r) => r.status === "fired" && r.missionId !== id).missionId;

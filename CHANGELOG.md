@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Swarm review status on GitHub**: a PR review trigger with GitHub comments also publishes a `Swarm / review` commit status on the commit the review was requested for: pending while it waits for approval, runs, or waits for a decision; success when the reviewer approved; failure when the reviewer requested changes; error when the review was rejected, expired, skipped, stopped, deleted, failed, or ended without a clear verdict. The status follows the reviewer's own text and links to the mission. A new commit never inherits an earlier result. The "review started" comment is no longer posted; the final review comment stays. Swarm's CI indicators ignore this status.
 - **Project overview analytics**: a Mission → PR → CI → Deploy pipeline, an activity heatmap, token usage and duration charts, controlled by one Hour / Day / Week switch in Kyiv time.
 - **Project health**: a project's Overview shows environment status and latency, default-branch CI, the latest deploy, and mission success with spend for the last 7 and 30 days.
 - **Project automations**: on a project, turn on PR review or a weekly audit for that project's default repository. A trigger that already covers the repository stays as it is, and only a template-created trigger can be turned off.

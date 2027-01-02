@@ -176,7 +176,7 @@ function summarizeMissions(missions, projectId, nowMs) {
 }
 
 export function rollupPrCi(rollup) {
-  const list = Array.isArray(rollup) ? rollup : [];
+  const list = (Array.isArray(rollup) ? rollup : []).filter((c) => String(c?.context || c?.name || "").trim().toLowerCase() !== "swarm / review");
   if (!list.length) return { status: null, conclusion: null };
   let pending = null;
   for (const check of list) {

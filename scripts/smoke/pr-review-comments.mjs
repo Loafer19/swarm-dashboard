@@ -93,9 +93,9 @@ try {
   send(t, 3, { repo: "attacker/repo" });
 
   const first = send(t, 2, { id: "same-delivery" });
-  await until(() => comments(2).length === 1, "start comment");
-  assert.match(comments(2)[0].body, /^🔍 Рев'ю почалось/);
-  assert.ok(comments(2)[0].body.includes("https://swarm.example.test/?view=missions&mission=" + first.run.missionId));
+  await sleep(400);
+  assert.equal(comments(2).length, 0, "no redundant review-started comment");
+  assert.ok(first.run.missionId);
   assert.equal(engine.update(t.id, { webhook: { filter: t.webhook.filter } }).webhook.githubComments, true);
   await sleep(200);
 
@@ -110,7 +110,7 @@ try {
     ].join("\n") }],
   });
   restart();
-  await until(() => /Вердикт/.test(comments(2)[0].body), "final comment");
+  await until(() => /Вердикт/.test(comments(2)[0]?.body || ""), "final comment");
   const final = comments(2)[0].body;
   assert.match(final, /Request changes/);
   assert.match(final, /server\/app\.js:12/);
@@ -128,8 +128,8 @@ try {
   stored.records["owner/repo#2"].commentId = null;
   db.prepare("UPDATE meta SET value=? WHERE key='pr_review_comments'").run(JSON.stringify(stored));
   const again = send(t, 2, { action: "reopened" });
-  await until(() => /повторно/.test(comments(2)[0].body), "re-review start");
-  await sleep(100);
+  await sleep(400);
+  assert.match(comments(2)[0].body, /Потрібні зміни/, "re-review keeps the previous comment until it finishes");
   finish(again, "done", { summary: "Completed automatically: PR https://github.com/owner/repo/pull/2 is ready", workers: [{ role: "reviewer", status: "succeeded", output: "Approve\n\nLooks good." }] });
   restart();
   await until(() => /Схвалено/.test(comments(2)[0].body), "re-review final");
@@ -139,11 +139,10 @@ try {
   for (const [status, re] of [["failed", /помилкою/], ["stopped", /зупинено/], ["budget_stopped", /бюджету/]]) {
     const pr = n++;
     const r = send(t, pr);
-    await until(() => comments(pr).length === 1, status + " start");
-    await sleep(100);
+    await sleep(300);
     finish(r, status, { error: "failed fake-secret-value-123456" });
     restart();
-    await until(() => re.test(comments(pr)[0].body), status);
+    await until(() => re.test(comments(pr)[0]?.body || ""), status);
     assert.ok(!comments(pr)[0].body.includes("fake-secret-value-123456"));
     assert.equal(comments(pr).length, 1);
   }
@@ -151,24 +150,25 @@ try {
   const q = make({ githubComments: true, rateLimitPerMin: 600 }, "queue");
   const q1 = send(q, 20);
   assert.equal(send(q, 21).status, "queued");
-  await until(() => comments(20).length === 1, "queue first");
+  await sleep(300);
   assert.equal(comments(21).length, 0);
   finish(q1, "stopped");
   engine.onInternalEvent("mission.completed", { mission: missions.get(q1.run.missionId) });
-  await until(() => comments(21).length === 1, "queued start");
+  await sleep(300);
+  assert.equal(comments(21).length, 0, "queued review posts no started comment");
 
   const sk = make({ githubComments: true, rateLimitPerMin: 600 }, "skip");
   send(sk, 30);
-  await until(() => comments(30).length === 1, "skip first");
+  await sleep(300);
   assert.equal(send(sk, 31).status, "skipped");
   await until(() => /пропущено/.test(comments(31)[0]?.body || ""), "skipped comment");
 
   // A later skipped delivery for a PR whose review already finished must keep the verdict.
   const sk2 = make({ githubComments: true, rateLimitPerMin: 600 }, "skip");
   const done7 = send(sk2, 70);
-  await until(() => comments(70).length === 1, "skip-keep start");
+  await sleep(100);
   finish(done7, "done", { summary: "PR #70: Request changes.", workers: [{ role: "reviewer", status: "succeeded", output: "Request changes\n\nBlockers:\n- a.js:1" }] });
-  await until(() => /Потрібні зміни/.test(comments(70)[0].body), "skip-keep verdict");
+  await until(() => /Потрібні зміни/.test(comments(70)[0]?.body || ""), "skip-keep verdict");
   const verdict70 = comments(70)[0].body;
   const busy = send(sk2, 71);
   assert.equal(busy.status, "fired");
@@ -185,7 +185,9 @@ try {
   // An ambiguous POST must not create a duplicate on retry.
   await sleep(200);
   mutate((s) => { s.loseResponse = true; });
-  send(t, 40);
+  const amb = send(t, 40);
+  await sleep(200);
+  finish(amb, "done", { workers: [{ role: "reviewer", status: "succeeded", output: "Approve\n\nOK" }] });
   await until(() => comments(40).length === 1, "ambiguous post");
   await sleep(1500);
   assert.equal(comments(40).length, 1);
@@ -193,8 +195,9 @@ try {
   mutate((s) => { s.failures = 100; });
   const bad = send(t, 41);
   assert.equal(bad.status, "fired");
+  finish(bad, "waiting_human");
   await until(() => logs.filter((l) => l.includes("GitHub request failed")).length >= 4, "github failures");
-  assert.equal(missions.get(bad.run.missionId).status, "running");
+  assert.equal(missions.get(bad.run.missionId).status, "waiting_human");
 
   assert.equal(comments(1).length, 0);
   assert.equal(comments(3).length, 0);
