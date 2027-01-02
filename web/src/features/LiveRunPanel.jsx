@@ -229,8 +229,15 @@ export default function LiveRunPanel({
         const incoming = msg.logs.filter((l) => l && l.runId === runId);
         if (incoming.length) {
           setFetchedLogs((prev) => {
-            const seen = new Set(prev.map((x) => x.id));
-            const added = incoming.filter((x) => !seen.has(x.id));
+            const keyOf = (x) => x?.id != null ? "id:" + x.id : Number.isFinite(x?.seq) ? "seq:" + (x.runId || "") + ":" + x.seq : null;
+            const seen = new Set(prev.map(keyOf).filter((k) => k !== null));
+            const added = [];
+            for (const x of incoming) {
+              const k = keyOf(x);
+              if (k !== null && seen.has(k)) continue;
+              if (k !== null) seen.add(k);
+              added.push(x);
+            }
             if (!added.length) return prev;
             const next = [...prev, ...added];
             return next.length > 800 ? next.slice(-800) : next;

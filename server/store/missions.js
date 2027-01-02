@@ -720,9 +720,9 @@ function decorateMission(m) {
     model: w.model || null,
     branch: w.branch || null,
     worktreePath: w.worktreePath || null,
-    prUrl: isReportOnlyAudit(m) ? null : w.prUrl || (isReportingWorker(w)
+    prUrl: isReportOnlyAudit(m) ? null : unrejectedPr(m, w.prUrl || (isReportingWorker(w)
       ? reportingFallbackPr(m, w)
-      : extractPrUrl(w.output)) || null,
+      : extractPrUrl(stripToolOutputLines(w.output)))),
     diffSummary: w.diffSummary && typeof w.diffSummary === "object" ? {
       changedFiles: Array.isArray(w.diffSummary.changedFiles) ? w.diffSummary.changedFiles.slice(0, 50) : [],
       insertions: Number(w.diffSummary.insertions || 0),
@@ -956,6 +956,11 @@ function workerResultLine(w) {
   return oneLine(lines[lines.length - 1], 140);
 }
 
+function unrejectedPr(m, url) {
+  if (!url) return null;
+  return (m._rejectedPrUrls || []).includes(String(url).toLowerCase()) ? null : url;
+}
+
 function displayedPr(m, workers = m.workers || []) {
   if (isReportOnlyAudit(m)) return null;
   const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
@@ -1029,7 +1034,7 @@ export function isForeignOrStalePr(m, check, { otherMissionPrs = null } = {}) {
   const prMergedMs = Date.parse(check.mergedAt || "");
 
   if (state === "MERGED") {
-    if (Number.isFinite(missionCreatedMs) && Number.isFinite(prMergedMs) && prMergedMs < missionCreatedMs + 60_000) {
+    if (Number.isFinite(missionCreatedMs) && Number.isFinite(prMergedMs) && prMergedMs < missionCreatedMs) {
       return true;
     }
     if (Number.isFinite(missionCreatedMs) && Number.isFinite(prCreatedMs) && prCreatedMs < missionCreatedMs - 60_000 && !headMatchesWorker) {
@@ -1194,8 +1199,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function otherMissionPrUrls(m) {
     const out = new Set();
     const all = load().concat(loadArchive());
+    const mine = Date.parse(m.createdAt || "");
     for (const other of all) {
       if (!other || other.id === m.id || other.reviewOnly === true) continue;
+      // Preserve the original owner's PR even if a later mission stored the same URL.
+      const theirs = Date.parse(other.createdAt || "");
+      if (Number.isFinite(mine) && Number.isFinite(theirs) && theirs > mine) continue;
       if (other.prUrl) out.add(String(other.prUrl).toLowerCase());
       for (const w of other.workers || []) {
         if (w?.prUrl) out.add(String(w.prUrl).toLowerCase());
@@ -1249,6 +1258,26 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   function filterDisplayedPrs(m, view, projMap) {
     const audit = isReportOnlyAudit(m);
+    if (!audit && m.reviewOnly !== true && ["running", "queued", "waiting_human", "starting"].includes(m.status)
+        && (view.prUrl || (view.workers || []).some((w) => w.prUrl))) {
+      const declared = declaredPrUrls(m);
+      const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
+      const foreign = otherMissionPrUrls(m);
+      const blocked = (u) => {
+        if (!u) return false;
+        const lower = String(u).toLowerCase();
+        return rejected.has(lower) || (foreign.has(lower) && !declared.includes(lower));
+      };
+      let removed = false;
+      for (const w of view.workers || []) {
+        if (blocked(w.prUrl)) { w.prUrl = null; removed = true; }
+      }
+      if (blocked(view.prUrl)) {
+        view.prUrl = (view.workers || []).map((w) => w.prUrl).filter(Boolean).slice(-1)[0] || null;
+        removed = true;
+      }
+      if (removed && view.prCheck && blocked(view.prCheck.url)) view.prCheck = null;
+    }
     const repos = audit ? [] : missionRepos(m, projMap);
     if (!audit && !repos.length) return view;
     const declared = declaredPrUrls(m);
@@ -1303,7 +1332,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       view.memoryBadges = [...badges.values()];
     }
     const ids = (m.workers || []).map((w) => w.runId);
-    return filterDisplayedPrs(m, overlayPreviews(view, previews || liveRunPreviews(ids)), projMap);
+    return filterDisplayedPrs(m, overlayPreviews(view, previews || liveRunPreviews(ids), m._rejectedPrUrls || []), projMap);
   }
 
   function supervisorActor(m) {

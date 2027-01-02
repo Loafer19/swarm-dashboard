@@ -68,8 +68,15 @@ export default function StepActivity({ run, stepIndex, stepId }) {
       setData((prev) => {
         if (!prev) return prev;
         const prevLogs = prev.logs || [];
-        const seen = new Set(prevLogs.map((l) => l.id));
-        const added = incoming.filter((l) => !seen.has(l.id));
+        const keyOf = (l) => l?.id != null ? "id:" + l.id : Number.isFinite(l?.seq) ? "seq:" + (l.runId || "") + ":" + l.seq : null;
+        const seen = new Set(prevLogs.map(keyOf).filter((k) => k !== null));
+        const added = [];
+        for (const l of incoming) {
+          const k = keyOf(l);
+          if (k !== null && seen.has(k)) continue;
+          if (k !== null) seen.add(k);
+          added.push(l);
+        }
         if (!added.length) return prev;
         return { ...prev, logs: [...prevLogs, ...added].slice(-800) };
       });
