@@ -44,14 +44,16 @@ function median(values) {
   const i = Math.floor(v.length / 2);
   return v.length % 2 ? v[i] : (v[i - 1] + v[i]) / 2;
 }
+const MISSION_FAILED = new Set(["failed", "error"]);
+const MISSION_STOPPED = new Set(["stopped", "budget_stopped", "cancelled", "canceled", "rejected"]);
 function missionSummary(list) {
   const done = list.filter((m) => m.status === "done").length;
-  const failed = list.filter((m) => m.status === "failed").length;
-  const stopped = list.filter((m) => m.status === "stopped").length;
+  const failed = list.filter((m) => MISSION_FAILED.has(m.status)).length;
+  const stopped = list.filter((m) => MISSION_STOPPED.has(m.status)).length;
   const finished = done + failed + stopped;
   return {
     total: list.length,
-    done, failed, stopped,
+    done, failed, stopped, finished,
     active: Math.max(0, list.length - finished),
     successRate: finished ? done / finished : null,
     avgDuration: avg(list.map((m) => m.durationSec)),
@@ -100,6 +102,12 @@ export function aggregateAnalytics(data, mode = "hour", now = Date.now()) {
   });
   const buckets = new Map(bucketKeys.map((k) => [k, empty(k, formatDay(k))]));
   const hours = new Map(days.map((d) => [d, Array(24).fill(0)]));
+  const timeline = new Map(mode === "hour" ? days.flatMap((d) => Array.from({ length: 24 }, (_, h) => [d + "T" + h, empty(d + "T" + h, formatDay(d))])) : []);
+  function addTrend(item, field) {
+    if (mode !== "hour") return;
+    const p = parts(item.at);
+    timeline.get(p.day + "T" + p.hour)[field] += 1;
+  }
   const hourTokens = Array.from({ length: 24 }, (_, h) => empty(String(h), String(h).padStart(2, "0")));
 
   for (const m of missions) {
@@ -113,13 +121,17 @@ export function aggregateAnalytics(data, mode = "hour", now = Date.now()) {
       else { target.code += 1; target.codeTokens += tokens; }
     }
     hours.get(p.day)[p.hour] += 1;
+    addTrend(m, "missions");
   }
   for (const p of pulls) buckets.get(keyOf(p)).pulls += 1;
   for (const r of runs) buckets.get(keyOf(r)).runs += 1;
   for (const d of deploys) buckets.get(keyOf(d)).deploys += 1;
   if (mode === "hour") {
     for (const [items, field] of [[pulls, "pulls"], [runs, "runs"], [deploys, "deploys"]]) {
-      for (const item of items) hourTokens[parts(item.at).hour][field] += 1;
+      for (const item of items) {
+        hourTokens[parts(item.at).hour][field] += 1;
+        addTrend(item, field);
+      }
     }
   }
 
@@ -129,8 +141,10 @@ export function aggregateAnalytics(data, mode = "hour", now = Date.now()) {
   return {
     mode, start, end: today, days,
     series,
-    // Spark lines and tokens use the selected grouping. Hourly charts collect
-    // each hour of the day across the seven days.
+    // The hourly token chart collects each hour of the day across the seven days.
+    // Pipeline sparklines remain chronological.
+    trend: mode === "hour" ? [...timeline.values()].slice(0, Math.max(days.indexOf(today) * 24 + kyivParts(now).hour + 1,
+      ...[...timeline.values()].map((d, i) => d.missions || d.pulls || d.runs || d.deploys ? i + 1 : 0))) : series,
     chart: mode === "hour" ? hourTokens : series,
     hours,
     missions: missionSummary(missions),

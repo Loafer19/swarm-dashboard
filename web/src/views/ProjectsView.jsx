@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, CheckCircle2, Database, ExternalLink, Folder, FolderGit2,
+  ArrowLeft, ArrowRight, Database, ExternalLink, Folder, FolderGit2,
   GitBranch, GitPullRequest, Globe, LayoutGrid, Plus, Server, Settings,
-  Pencil, Sparkles, Trash2, Workflow, X, XCircle, AlertCircle,
+  Pencil, Sparkles, Trash2, Workflow, X,
 } from "lucide-react";
 import {
   api, createProject, deleteProject, getProjectOverview, listProjects, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,

@@ -46,3 +46,19 @@ test("empty projects produce zeroed analytics", () => {
     assert.equal(m.ci.rate, null);
   }
 });
+
+test("success rate counts all terminal mission states and excludes active missions", () => {
+  const statuses = ["done", "failed", "stopped", "budget_stopped", "cancelled", "error", "rejected", "running", "queued"];
+  const m = aggregateAnalytics({ missions: statuses.map((status) => ({ at: "2027-01-02T10:00:00Z", type: "code", status })) }, "hour", now);
+  assert.equal(m.missions.finished, 7);
+  assert.equal(m.missions.active, 2);
+  assert.equal(m.missions.successRate, 1 / 7);
+});
+
+test("hourly pipeline trends follow chronological time", () => {
+  const m = aggregateAnalytics(data, "hour", now);
+  assert.equal(m.trend[0].key, "2026-12-27T0");
+  assert.equal(m.trend[m.trend.length - 1].key, "2027-01-02T14");
+  assert.equal(m.trend.reduce((n, d) => n + d.missions, 0), m.missions.total);
+  assert.equal(m.trend.reduce((n, d) => n + d.pulls, 0), m.pulls.total);
+});

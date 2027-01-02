@@ -11,8 +11,8 @@ const SNAPSHOT_PATH = /^\/api\/(?:state|issues|missions|playbooks|playbook-runs|
 function isSnapshotRequest(path, opts) {
   if (typeof path !== "string" || String(opts.method || "GET").toUpperCase() !== "GET") return false;
   const p = path.split("?")[0];
-  // Health and overview are live probes, not snapshot documents.
-  return SNAPSHOT_PATH.test(p) && !/^\/api\/projects\/[^/]+\/(?:health|overview)$/.test(p) && !p.endsWith("/download");
+  // Health, overview and analytics are live probes, not snapshot documents.
+  return SNAPSHOT_PATH.test(p) && !/^\/api\/projects\/[^/]+\/(?:health|overview|analytics)$/.test(p) && !p.endsWith("/download");
 }
 
 export async function api(path, opts = {}) {

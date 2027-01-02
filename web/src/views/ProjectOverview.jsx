@@ -1,6 +1,5 @@
-
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Activity, CalendarDays, ChevronRight, Clock3, GitBranch, GitPullRequest, RefreshCw, Rocket, Zap } from "lucide-react";
+import { Activity, CalendarDays, CalendarRange, ChevronRight, Clock3, GitBranch, GitPullRequest, RefreshCw, Rocket, Zap } from "lucide-react";
 import { Button, Hint, PageToolbar, Segmented } from "../ui/index.js";
 import { getProjectAnalytics } from "../api.js";
 import { environmentsTooltip, healthTone, latestDeploy, ciSummary } from "./projectHealth.js";
@@ -199,7 +198,7 @@ function TokenChart({ model }) {
     <section className="glass po-card po-tokens" data-overview-chart="tokens">
       <Head icon={Zap} right={model.mode === "hour" ? "By hour of day" : model.mode === "day" ? "By day" : "By week"}>Tokens</Head>
       <div className="po-row po-token-total">
-        <Value unit="excl. cache">{formatTokens(model.missions.tokens)}</Value>
+        <div title="Excluding cached tokens"><Value unit="tokens">{formatTokens(model.missions.tokens)}</Value></div>
         <div className="po-legend">
           <span className="po-code"><i />Code {formatTokens(model.code.tokens)}</span>
           <span className="po-review"><i />PR reviews {formatTokens(model.review.tokens)}</span>
@@ -247,7 +246,7 @@ function Duration({ model }) {
             <Value unit={m.avgDuration == null ? "" : "avg"}>{formatDuration(m.avgDuration)}</Value>
             <div className="po-row po-meta">
               <span>Success</span>
-              <span>{m.total ? percent(m.successRate) + " · " + m.done + "/" + m.total : "—"}</span>
+              <span>{m.finished ? percent(m.successRate) + " · " + m.done + "/" + m.finished + " finished" : "—"}</span>
             </div>
             <div className="po-progress"><i style={{ width: ((m.successRate || 0) * 100) + "%" }} /></div>
           </div>
@@ -313,7 +312,7 @@ export default function ProjectOverview({ projectId, overview, error, busy, onRe
               chips
               row
               ariaLabel="Overview period"
-              options={PERIODS.map((p) => ({ ...p, selected: mode === p.value, onSelect: () => setMode(p.value), tooltip: p.description }))}
+              options={PERIODS.map((p) => ({ ...p, icon: { hour: Clock3, day: CalendarDays, week: CalendarRange }[p.value], selected: mode === p.value, onSelect: () => setMode(p.value), tooltip: p.description }))}
             />
           </div>
           <Button
@@ -337,7 +336,7 @@ export default function ProjectOverview({ projectId, overview, error, busy, onRe
           health={{ "data-health-card": "missions", "data-health-tone": healthTone(model.missions.failed ? "failed" : model.missions.total ? "success" : "unknown") }}
           footer={<><span>{data ? model.missions.done + " completed" : dash}</span><span>{data && model.missions.total ? percent(model.missions.successRate) + " success" : dash}</span></>}>
           <Value unit="missions" ><span data-success-rate={model.missions.successRate ?? ""}>{data ? model.missions.total : dash}</span></Value>
-          <Spark values={model.chart.map((d) => d.missions)} color="var(--accent)" label="Mission activity" />
+          <Spark values={model.trend.map((d) => d.missions)} color="var(--accent)" label="Mission activity" />
         </Stage>
 
         <Stage id="pull" icon={GitPullRequest} title="Pull request"
@@ -345,21 +344,21 @@ export default function ProjectOverview({ projectId, overview, error, busy, onRe
             ? <><span>{model.pulls.merged} merged · {model.pulls.open} open</span><span>{model.pulls.medianMerge == null ? "" : formatDuration(model.pulls.medianMerge) + " to merge"}</span></>
             : <span>{unavailableText(data?.pulls, loading && !data)}</span>}>
           <Value unit="opened">{prOk ? model.pulls.total : dash}</Value>
-          <Spark values={model.chart.map((d) => d.pulls)} color="var(--log-agent-3)" label="Pull requests opened" />
+          <Spark values={model.trend.map((d) => d.pulls)} color="var(--log-agent-3)" label="Pull requests opened" />
         </Stage>
 
         <Stage id="ci" icon={GitBranch} title="CI"
           health={{ "data-health-card": "ci", "data-health-tone": ci.baseTone }}
           footer={<><span>{overview ? (ci.unavailable ? "CI unavailable" : (ci.baseBranch || "Base") + " · " + ci.baseLabel) : dash}</span><span>{ciOk ? model.ci.total + " runs" + (model.ci.avgDuration != null ? " · " + formatDuration(model.ci.avgDuration) + " avg" : "") : unavailableText(data?.runs, loading && !data)}</span></>}>
           <Value unit="passed">{ciOk ? percent(model.ci.rate) : dash}</Value>
-          <Spark values={model.chart.map((d) => d.runs)} color="var(--log-agent-1)" label="CI workflow runs" />
+          <Spark values={model.trend.map((d) => d.runs)} color="var(--log-agent-1)" label="CI workflow runs" />
         </Stage>
 
         <Stage id="deploy" icon={Rocket} title="Deploy" last
           health={{ "data-health-card": "deploy", "data-health-tone": deploy.tone }}
           tooltip={overview ? environmentsTooltip(envs.map((e) => ({ name: e.name, status: e.health?.status || "unknown", latencyMs: e.health?.latencyMs }))) : ""}
           footer={<>
-            <span>{deployOk ? model.deploys.total + (model.deploys.total === 1 ? " deployment" : " deployments") : deploy.kind === "not_configured" ? "No deployment history" : "History unavailable"}</span>
+            <span>{deployOk ? model.deploys.total + (model.deploys.total === 1 ? " deployment" : " deployments") : deploy.kind === "not_configured" ? "Dokploy not linked" : "History unavailable"}</span>
             {deploy.kind === "not_configured" ? <button type="button" className="po-link" onClick={onOpenSettings}>Settings</button> : <span>{deploy.timeLabel}</span>}
           </>}>
           {deployOk
@@ -377,7 +376,7 @@ export default function ProjectOverview({ projectId, overview, error, busy, onRe
                 </span>
               </div>
             ) : <div className="po-meta">{overview ? "No environments" : busy ? "Loading…" : "Environment status unavailable"}</div>}
-            {deployOk && model.deploys.total > 0 ? <Spark values={model.chart.map((d) => d.deploys)} color="var(--log-agent-2)" label="Deployments" /> : null}
+            {deployOk && model.deploys.total > 0 ? <Spark values={model.trend.map((d) => d.deploys)} color="var(--log-agent-2)" label="Deployments" /> : null}
           </div>
         </Stage>
       </div>

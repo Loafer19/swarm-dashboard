@@ -98,6 +98,7 @@
   .po-card { padding: var(--space-3); }
   .po-bottom { grid-template-columns: minmax(0, 1fr); }
   .po-toolbar { align-items: stretch; flex-direction: column; }
+  .po-overview .po-period { align-self: stretch; justify-content: flex-start; }
   .po-toolbar-end { width: 100%; justify-content: space-between; margin-left: 0; }
   .po-toolbar-end > [data-overview-switch] { flex: 1; min-width: 0; }
   .po-overview .topo-seg.sw-chips { width: 100%; }
