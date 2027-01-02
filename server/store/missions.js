@@ -2535,7 +2535,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function spawnSubMission(m, act = {}) {
     const domain = String(act.domain || "sub").trim().slice(0, 60) || "sub";
     const title = String(act.title || (m.title + " · " + domain)).trim().slice(0, 100);
-    const goal = String(act.goal || ("Complete " + domain + " workstream for: " + m.goal)).trim();
+    let goal = String(act.goal || ("Complete " + domain + " workstream for: " + m.goal)).trim();
+    if (!act.goal && goal.length > MISSION_GOAL_LIMIT) goal = goal.slice(0, MISSION_GOAL_LIMIT);
     const parentCap = m.budgetCapUsd == null || m.budgetCapUsd === "" ? 15 : Number(m.budgetCapUsd);
     const kids = rollupChildren(m).map((k) => k.mission || k);
     const childSpend = kids.reduce((sum, k) => sum + Number(k.costUsd || 0), 0);
@@ -2574,7 +2575,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       if (live.length > 1) {
         const even = Math.round((remaining / live.length) * 100) / 100;
         for (const k of live) {
-          if (Number(k.budgetCapUsd || 0) > even) k.budgetCapUsd = Math.max(even, Number(k.costUsd || 0));
+          if (Number(k.budgetCapUsd || 0) > even) {
+            // Never write 0: checkBudget treats a 0 cap as unlimited.
+            const floor = Math.max(0.01, Number(k.costUsd || 0));
+            k.budgetCapUsd = Math.max(even, floor);
+          }
         }
       }
     }
@@ -5008,14 +5013,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         reason: rollupBlock,
       });
       if (note) m.pendingNudges.push({ message: "Human approved with note: " + String(note), via, at: nowIso() });
-      // The Approve button sends no note; still wake the supervisor unless the integrator just started.
-      m._needsDecision = Boolean(note) || !["running", "retrying", "verifying", "verified"].includes(m.integration?.status);
       try {
         maybeStartIntegration(m);
         settleIntegrators(m);
       } catch (e) {
         recordDecision(m, { action: "error", summary: "Integrator spawn failed: " + String(e.message || e).slice(0, 200) });
       }
+      // The Approve button sends no note; still wake the supervisor unless the integrator just started.
+      m._needsDecision = Boolean(note) || !["running", "retrying", "verifying", "verified"].includes(m.integration?.status);
       save();
       broadcast(m);
       ensureTimer();
