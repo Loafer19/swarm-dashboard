@@ -5,7 +5,8 @@ export const TAIL_LINES = 200;
 export const TAIL_BYTES = 32 * 1024;
 
 const PR_URL_RE = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/gi;
-const GH_PR_CMD_RE = /\bgh\s+pr\s+(create|view)\b/i;
+const GH_PR_CMD_RE = /\bgh\s+pr\s+create\b/i;
+const TRUNCATED_JSON_RE = /"(?:type|tool_call|tool_result|readToolCall|shellToolCall|grepToolCall|editToolCall|writeToolCall|content|stdout|aggregated_output)"\s*:/;
 
 export function capTail(lines) {
   const list = Array.isArray(lines) ? lines.filter((line) => line != null) : [];
@@ -135,8 +136,12 @@ export function stripToolOutputLines(text) {
           continue;
         }
       } catch {
-        // Not valid JSON; treat as plain line below.
+        // Truncated or malformed JSON object; drop it rather than scanning raw payload text.
+        continue;
       }
+    } else if (trimmed.startsWith("{") || trimmed.endsWith("}") || TRUNCATED_JSON_RE.test(trimmed)) {
+      // Mid-JSON fragment produced when capTail slices an oversized (>32KB) stream-json line.
+      continue;
     }
     kept.push(line);
   }

@@ -6087,6 +6087,10 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   gap: 8px;
   min-height: 0;
 }
+.live-log-runmeta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
 .live-log-runhead {
   display: flex;
   align-items: center;
@@ -6117,7 +6121,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   gap: 5px;
   min-height: 28px;
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--surface-1);
   color: var(--text-muted);
@@ -6134,8 +6138,8 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .live-log-btn.is-warn {
-  color: var(--status-warning);
-  border-color: color-mix(in srgb, var(--status-warning) 45%, transparent);
+  color: var(--status-warn);
+  border-color: color-mix(in srgb, var(--status-warn) 45%, transparent);
 }
 .live-log-viewport-wrap {
   position: relative;
@@ -6145,7 +6149,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   max-height: 300px;
   overflow: auto;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--surface-1) 88%, transparent);
 }
@@ -6162,7 +6166,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   gap: 4px;
 }
 .live-log-item {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
 }
 .live-log-tool {
@@ -6366,7 +6370,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   gap: 5px;
   min-height: 30px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   background: var(--surface-1);
   color: var(--accent);
@@ -6389,7 +6393,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   width: min(360px, calc(100vw - 32px));
   z-index: 60;
   padding: 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
   box-shadow: 0 12px 32px color-mix(in srgb, var(--bg, black) 40%, transparent);
 }
@@ -6437,7 +6441,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
   gap: 8px;
   min-height: 40px;
   padding: 6px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-primary);

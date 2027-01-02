@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { detectPrUrl, stripToolOutputLines } from "../../server/store/run-preview.js";
+import { capTail, detectPrUrl, stripToolOutputLines } from "../../server/store/run-preview.js";
 import { isForeignOrStalePr } from "../../server/store/missions.js";
 
 // 1. Reading CHANGELOG.md via grok readToolCall must NOT stamp PR #73 onto the run.
@@ -177,5 +177,23 @@ assert.equal(
   false,
   "mission's own PR merged during mission on custom branch must be allowed",
 );
+
+
+// 1b. Oversized (>32KB) readToolCall sliced by capTail must STILL not trigger detectPrUrl.
+const oversizedReadLine = JSON.stringify({
+  type: "tool_call",
+  subtype: "completed",
+  tool_call: {
+    readToolCall: {
+      args: { path: "CHANGELOG.md" },
+      result: {
+        success: {
+          content: "x".repeat(40000) + "\n- Security ([#73](https://github.com/Loafer19/swarm-dashboard/pull/73))\n" + "y".repeat(500),
+        },
+      },
+    },
+  },
+});
+assert.equal(detectPrUrl(capTail([oversizedReadLine])), null, "oversized capTail-sliced readToolCall must not trigger detectPrUrl");
 
 console.log("pr-reuse smoke: ok");

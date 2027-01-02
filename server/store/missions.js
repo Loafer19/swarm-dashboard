@@ -958,9 +958,11 @@ function workerResultLine(w) {
 
 function displayedPr(m, workers = m.workers || []) {
   if (isReportOnlyAudit(m)) return null;
-  const known = m.prUrl || workers.map((w) => w.prUrl).filter(Boolean).slice(-1)[0];
+  const rejected = new Set((m._rejectedPrUrls || []).map((u) => String(u).toLowerCase()));
+  const allowedUrl = (u) => (u && !rejected.has(String(u).toLowerCase()) ? u : null);
+  const known = allowedUrl(m.prUrl) || workers.map((w) => allowedUrl(w.prUrl)).filter(Boolean).slice(-1)[0];
   if (known) return known;
-  const fallback = extractPrUrl(m.summary, m.lastSupervisorOutput);
+  const fallback = allowedUrl(extractPrUrl(stripToolOutputLines(m.summary), stripToolOutputLines(m.lastSupervisorOutput)));
   if (fallback && workers.length && workers.every(isReportingWorker)) {
     const declared = (String(m.goal || "").split("BEGIN UNTRUSTED PR TITLE")[0].match(new RegExp(PR_URL_RE.source, "gi")) || []);
     return declared.some((u) => u.toLowerCase() === fallback.toLowerCase()) ? fallback : null;
@@ -1157,7 +1159,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return {
         ...w,
         branch: w.branch || run.branch || null,
-        prUrl: w.prUrl || run.prUrl || null,
+        prUrl: w.prUrl || (run.prUrl && !(m._rejectedPrUrls || []).includes(String(run.prUrl).toLowerCase()) ? run.prUrl : null),
         stdoutTail: typeof run.stdoutTail === "string" ? run.stdoutTail : "",
         stderrTail: typeof run.stderrTail === "string" ? run.stderrTail : "",
         diffSummary,
@@ -3267,7 +3269,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if ((m.pendingNudges || []).length) return false;
     const check = await refreshPrCheck(m);
     if (m.status !== "running") return false;
-    if (check?.state === "CLOSED") return false;
+    if (!check || check.state === "CLOSED") return false;
     const key = prReadyKey(m, check);
     // The owner already saw this PR state and chose to continue (nudge/approve): let the supervisor decide.
     if (m._prReadyHandledKey === key) return false;

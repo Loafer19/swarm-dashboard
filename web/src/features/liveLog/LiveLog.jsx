@@ -276,7 +276,7 @@ export default function LiveLog({
         <div className="live-log-runhead">
           {run ? <StatusPill status={run.status} /> : <span className="ui-field-hint">No run</span>}
           {run?.stuck && <StuckBadge minutes={run.stuckMinutes} />}
-          {runMeta && <span className="mono text-[10px] text-white/45 truncate min-w-0" title={runMeta}>{runMeta}</span>}
+          {runMeta && <span className="mono live-log-runmeta truncate min-w-0" title={runMeta}>{runMeta}</span>}
         </div>
       )}
 
