@@ -3148,7 +3148,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       model: w.model || null,
       reuseWorktreePath: w.worktreePath || null,
       reuseBranch: w.branch || null,
-      targetNode: m.targetNode || "auto",
+      targetNode: projectLaunchNode(rulesForMission(m), m.targetNode || "auto"),
       repoPath: m.repoPath || null,
       baseBranch: m.baseRef || null,
       projectId: (Array.isArray(m.projectIds) && m.projectIds[0]) || null,
