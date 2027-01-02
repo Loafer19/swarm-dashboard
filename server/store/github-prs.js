@@ -20,8 +20,18 @@ function ghView(url) {
   });
 }
 
+// Swarm publishes its own "Swarm / review" commit status; it is a review result, not CI.
+export function isSwarmReviewStatus(check) {
+  const label = String(check?.context || check?.name || "").trim().toLowerCase();
+  return label === "swarm / review";
+}
+
+export function ciChecksOnly(rollup) {
+  return (Array.isArray(rollup) ? rollup : []).filter((c) => !isSwarmReviewStatus(c));
+}
+
 export function ciState(rollup) {
-  const list = Array.isArray(rollup) ? rollup : [];
+  const list = ciChecksOnly(rollup);
   if (!list.length) return "none";
   let pending = false;
   for (const c of list) {
@@ -53,7 +63,7 @@ export async function pullStates(urls) {
         branch: r.headRefName || null,
         mergedAt: r.mergedAt || null,
         ci: ciState(r.statusCheckRollup),
-        checks: Array.isArray(r.statusCheckRollup) ? r.statusCheckRollup.length : 0,
+        checks: ciChecksOnly(r.statusCheckRollup).length,
       };
     }
     if (!r.error) cache.set(url, { at: Date.now(), value });
