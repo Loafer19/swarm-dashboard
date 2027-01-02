@@ -866,7 +866,7 @@ export default function ProjectsView({
     setOverview(null);
     setOverviewError("");
     fetchOverview(projectId, false);
-    return undefined;
+    return () => { overviewSeq.current += 1; clearTimeout(overviewPollRef.current); };
   }, [activeProject?.id, subView, tab, fetchOverview]);
 
   const missionsByProject = useMemo(() => {
@@ -988,7 +988,7 @@ export default function ProjectsView({
             scopes={scopes}
             topologies={topologies}
             onClose={() => setNewOpen(false)}
-            onCreated={(created) => { loadAll(); if (created) openProject(created); }}
+            onCreated={(created) => { invalidateProjectsShared(); loadAll(); if (created) openProject(created); }}
           />
         )}
       </div>
@@ -1028,7 +1028,7 @@ export default function ProjectsView({
     { id: "overview", label: "Overview", icon: LayoutGrid },
     { id: "missions", label: "Missions", icon: Sparkles, count: pMissions.length },
     { id: "repos", label: "Repos", icon: FolderGit2, count: (activeProject.repos || []).length },
-    { id: "memory", label: "Memory", icon: Database, count: linkedScope?.items?.length || 0 },
+    { id: "memory", label: "Memory", icon: Database, count: scopesLoaded ? (linkedScope?.items?.length || 0) : undefined },
     { id: "artifacts", label: "Artifacts", icon: GitPullRequest, count: prs.length + branches.length },
     { id: "automations", label: "Automations", icon: Workflow },
     { id: "settings", label: "Settings", icon: Settings },
@@ -1279,8 +1279,9 @@ export default function ProjectsView({
           topologies={topologies}
           nodes={workers}
           onSaved={() => { invalidateProjectsShared(); loadAll(); }}
-          onDeleted={() => { loadAll(); onSubView?.("all"); }}
+          onDeleted={() => { invalidateProjectsShared(); loadAll(); onSubView?.("all"); }}
           onMerged={(targetProj) => {
+            invalidateProjectsShared();
             loadAll();
             if (targetProj?.id) {
               onSelectProject?.(targetProj.id);
@@ -1298,7 +1299,7 @@ export default function ProjectsView({
           scopes={scopes}
           topologies={topologies}
           onClose={() => setNewOpen(false)}
-          onCreated={(created) => { loadAll(); if (created) openProject(created); }}
+          onCreated={(created) => { invalidateProjectsShared(); loadAll(); if (created) openProject(created); }}
         />
       )}
     </div>

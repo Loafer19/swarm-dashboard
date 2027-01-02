@@ -1,5 +1,10 @@
 
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.SWARM_DATA_DIR = mkdtempSync(join(tmpdir(), "swarm-analytics-smoke-"));
 import express from "express";
 import { getProjectAnalytics, clearProjectOverviewCache } from "../../server/store/project-overview.js";
 import { mountProjects } from "../../server/routes/projects.js";

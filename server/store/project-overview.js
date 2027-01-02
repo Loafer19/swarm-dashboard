@@ -29,6 +29,9 @@ function clone(value) {
 }
 
 export function clearProjectOverviewCache(id) {
+  // Load persisted analytics before clearing, otherwise persistAnalyticsCache
+  // would reload the entries this call just removed.
+  loadAnalyticsCache();
   if (id == null) { overviewCache.clear(); analyticsCache.clear(); }
   else { overviewCache.delete(String(id)); analyticsCache.delete(String(id)); }
   analyticsGeneration += 1;
@@ -662,7 +665,15 @@ async function syncRepo(execGh, slug, since, nowMs, force) {
   const store = loadGithubStore();
   const prev = store.repos[slug] && typeof store.repos[slug] === "object" ? store.repos[slug] : null;
   const cutoff = Date.parse(since + "T00:00:00Z");
-  const full = force || !prev || !Array.isArray(prev.runs) || !prev.since || prev.since > since || prev.schema !== 2;
+  const schemaOk = Boolean(prev) && prev.schema === 2;
+  // Older cache entries stored one shared since. Trust it only when that
+  // section actually finished a sync, so a failed full fetch is retried.
+  const legacyRunsSince = schemaOk && prev.runsSince == null && prev.runsSyncedAt != null ? prev.since : null;
+  const legacyPullsSince = schemaOk && prev.pullsSince == null && prev.pullsSyncedAt != null ? prev.since : null;
+  const runsSinceCovered = prev && (prev.runsSince || legacyRunsSince);
+  const pullsSinceCovered = prev && (prev.pullsSince || legacyPullsSince);
+  const fullRuns = force || !prev || !Array.isArray(prev.runs) || !schemaOk || !runsSinceCovered || runsSinceCovered > since;
+  const fullPulls = force || !prev || !Array.isArray(prev.pulls) || !schemaOk || !pullsSinceCovered || pullsSinceCovered > since;
   const result = { pr: { ok: true, rows: [] }, ci: { ok: true, rows: [], truncated: false } };
   let runs = Array.isArray(prev?.runs) ? prev.runs : [];
   let pulls = Array.isArray(prev?.pulls) ? prev.pulls : [];
@@ -671,54 +682,56 @@ async function syncRepo(execGh, slug, since, nowMs, force) {
   let truncated = Boolean(prev?.truncated);
   const next = { ...(prev || {}) };
 
-  if (full) {
-    const [ci, pr] = await Promise.all([
-      fetchRunsFull(execGh, slug, since).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
-      fetchPulls(execGh, slug, "created:>=" + since).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
-    ]);
-    if (ci.ok) { runs = ci.v.rows; truncated = ci.v.truncated; next.runsSyncedAt = nowMs; next.since = since; }
-    else runsOk = runs.length > 0 && !force ? true : false;
-    if (pr.ok) { pulls = pr.v; next.pullsSyncedAt = nowMs; next.since = since; }
-    else pullsOk = pulls.length > 0 && !force ? true : false;
-    if (!ci.ok && runs.length) result.ci.stale = true;
-    if (!pr.ok && pulls.length) result.pr.stale = true;
+  const runsSinceDate = new Date(Math.max(cutoff, (Number(prev && prev.runsSyncedAt) || nowMs) - RECENT_OVERLAP_MS)).toISOString().slice(0, 10);
+  const pullsSinceDate = new Date(Math.max(cutoff, (Number(prev && prev.pullsSyncedAt) || nowMs) - RECENT_OVERLAP_MS)).toISOString().slice(0, 10);
+  const [ci, pr] = await Promise.all([
+    (fullRuns
+      ? fetchRunsFull(execGh, slug, since)
+      : fetchRunsSince(execGh, slug, runsSinceDate).then((rows) => ({ rows, truncated: Boolean(prev && prev.truncated) }))
+    ).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
+    (fullPulls
+      ? fetchPulls(execGh, slug, "created:>=" + since)
+      : fetchPulls(execGh, slug, "updated:>=" + pullsSinceDate)
+    ).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
+  ]);
+  if (ci.ok && fullRuns) {
+    runs = ci.v.rows;
+    truncated = ci.v.truncated;
+    next.runsSyncedAt = nowMs;
+    next.runsSince = since;
+    next.schema = 2;
+  } else if (ci.ok) {
+    const merged = new Map(runs.map((r) => [runKey(r), r]));
+    for (const r of ci.v.rows) merged.set(runKey(r), r);
+    const unfinished = [...merged.values()].filter((r) => r.id != null && r.status !== "completed" && !ci.v.rows.some((n) => n.id === r.id)).slice(0, 20);
+    const refreshed = await Promise.all(unfinished.map((r) => fetchRunById(execGh, slug, r.id).catch(() => null)));
+    for (const r of refreshed) if (r) merged.set(runKey(r), r);
+    runs = [...merged.values()];
+    next.runsSyncedAt = nowMs;
   } else {
-    const runsSince = new Date(Math.max(cutoff, (Number(prev.runsSyncedAt) || nowMs) - RECENT_OVERLAP_MS)).toISOString().slice(0, 10);
-    const pullsSince = new Date(Math.max(cutoff, (Number(prev.pullsSyncedAt) || nowMs) - RECENT_OVERLAP_MS)).toISOString().slice(0, 10);
-    const [ci, pr] = await Promise.all([
-      fetchRunsSince(execGh, slug, runsSince).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
-      fetchPulls(execGh, slug, "updated:>=" + pullsSince).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
-    ]);
-    if (ci.ok) {
-      const merged = new Map(runs.map((r) => [runKey(r), r]));
-      for (const r of ci.v) merged.set(runKey(r), r);
-      const unfinished = [...merged.values()].filter((r) => r.id != null && r.status !== "completed" && !ci.v.some((n) => n.id === r.id)).slice(0, 20);
-      const refreshed = await Promise.all(unfinished.map((r) => fetchRunById(execGh, slug, r.id).catch(() => null)));
-      for (const r of refreshed) if (r) merged.set(runKey(r), r);
-      runs = [...merged.values()];
-      next.runsSyncedAt = nowMs;
-    } else {
-      runsOk = runs.length > 0;
-      result.ci.stale = runs.length > 0;
-    }
-    if (pr.ok) {
-      const merged = new Map(pulls.map((p) => [p.number, p]));
-      for (const p of pr.v) merged.set(p.number, p);
-      pulls = [...merged.values()];
-      next.pullsSyncedAt = nowMs;
-    } else {
-      pullsOk = pulls.length > 0;
-      result.pr.stale = pulls.length > 0;
-    }
+    // Keep previously loaded runs, but do not mark the window as fully synced.
+    runsOk = runs.length > 0;
+    if (runs.length) result.ci.stale = true;
+  }
+  if (pr.ok && fullPulls) {
+    pulls = pr.v;
+    next.pullsSyncedAt = nowMs;
+    next.pullsSince = since;
+  } else if (pr.ok) {
+    const merged = new Map(pulls.map((p) => [p.number, p]));
+    for (const p of pr.v) merged.set(p.number, p);
+    pulls = [...merged.values()];
+    next.pullsSyncedAt = nowMs;
+  } else {
+    pullsOk = pulls.length > 0;
+    if (pulls.length) result.pr.stale = true;
   }
 
   runs = runs.filter((r) => r && Date.parse(r.createdAt) >= cutoff);
   pulls = pulls.filter((p) => p && p.createdAt && Date.parse(p.createdAt) >= cutoff);
   next.runs = runs;
   next.pulls = pulls;
-  next.schema = 2;
   next.truncated = truncated;
-  if (next.since == null || next.since > since) next.since = since;
   store.repos[slug] = next;
   saveGithubStore();
   result.ci = { ...result.ci, ok: runsOk, rows: runs, truncated };
@@ -795,6 +808,17 @@ async function buildAnalytics(project, deps, nowMs) {
     };
   })();
 
+function defaultBranchesFor(project, slug) {
+  const names = new Set();
+  for (const repo of Array.isArray(project && project.repos) ? project.repos : []) {
+    if (String(repo && repo.slug || "").trim().toLowerCase() !== String(slug).toLowerCase()) continue;
+    const branch = githubBranchName(repo && repo.baseBranch);
+    if (branch) names.add(branch);
+  }
+  if (!names.size) { names.add("main"); names.add("master"); }
+  return names;
+}
+
   // CI analytics counts only runs on branches or pull requests created by Swarm missions.
   const swarmRuns = [];
   let ciOk = 0;
@@ -804,12 +828,13 @@ async function buildAnalytics(project, deps, nowMs) {
     if (group.ok) ciOk += 1;
     if (group.stale) ciStale = true;
     const sources = swarmSources(rawMissions, project.id, slug);
-    const heads = new Set(sources.branches);
+    const defaults = defaultBranchesFor(project, slug);
+    const heads = new Set([...sources.branches].filter((b) => !defaults.has(b)));
     for (const p of repoData[i].pr.rows) {
-      if (sources.prNumbers.has(p.number) && p.headRefName) heads.add(p.headRefName);
+      if (sources.prNumbers.has(p.number) && p.headRefName && !defaults.has(p.headRefName)) heads.add(p.headRefName);
     }
     for (const r of group.rows) {
-      if (!r.headBranch || !heads.has(r.headBranch)) continue;
+      if (!r.headBranch || defaults.has(r.headBranch) || !heads.has(r.headBranch)) continue;
       const start = Date.parse(r.startedAt || "");
       const end = Date.parse(r.updatedAt || "");
       const completed = r.status === "completed";
@@ -867,9 +892,16 @@ function keepGoodSections(previous, next) {
 
 function refreshAnalytics(project, deps, nowMs, key, signature) {
   const pendingKey = key + ":" + signature + ":" + analyticsGeneration;
-  if (analyticsPending.has(pendingKey)) return analyticsPending.get(pendingKey);
+  const force = Boolean(deps.force);
+  const existing = analyticsPending.get(pendingKey);
+  if (existing) {
+    if (!force || existing.force) return existing.promise;
+    // A manual Refresh must not reuse an in-flight background refresh.
+    return existing.promise.catch(() => {}).then(() => refreshAnalytics(project, deps, nowMs, key, signature));
+  }
   const generation = analyticsGeneration;
   const previous = analyticsCache.get(key);
+  const entry = { force, promise: null };
   const promise = buildAnalytics(project, deps, nowMs).then((built) => {
     const value = keepGoodSections(previous && previous.signature === signature ? previous.value : null, built);
     if (generation === analyticsGeneration) {
@@ -878,8 +910,11 @@ function refreshAnalytics(project, deps, nowMs, key, signature) {
       persistAnalyticsCache();
     }
     return value;
-  }).finally(() => analyticsPending.delete(pendingKey));
-  analyticsPending.set(pendingKey, promise);
+  }).finally(() => {
+    if (analyticsPending.get(pendingKey) === entry) analyticsPending.delete(pendingKey);
+  });
+  entry.promise = promise;
+  analyticsPending.set(pendingKey, entry);
   return promise;
 }
 
