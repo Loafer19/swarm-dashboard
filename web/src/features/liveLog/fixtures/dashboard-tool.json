@@ -1,0 +1,33 @@
+[
+  {
+    "runId": "run_demo",
+    "seq": 1,
+    "type": "tool.execution.started",
+    "stream": "stdout",
+    "level": "info",
+    "at": "2026-04-01T12:00:00.000Z",
+    "message": "bash npm test -- --run live-log",
+    "payload": {
+      "toolName": "bash",
+      "toolCallId": "run_demo:bash:1",
+      "status": "started",
+      "command": "npm test -- --run live-log"
+    }
+  },
+  {
+    "runId": "run_demo",
+    "seq": 2,
+    "type": "tool",
+    "stream": "stderr",
+    "level": "error",
+    "at": "2026-04-01T12:00:01.250Z",
+    "message": "bash npm test -- --run live-log",
+    "payload": {
+      "tool": "bash",
+      "toolCallId": "run_demo:bash:1",
+      "status": "failed",
+      "command": "npm test -- --run live-log",
+      "exitCode": 1
+    }
+  }
+]

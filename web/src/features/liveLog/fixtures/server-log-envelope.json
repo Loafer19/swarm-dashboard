@@ -1,0 +1,90 @@
+[
+  {
+    "runId": "run_demo",
+    "agentId": "agt_1",
+    "seq": 1,
+    "stream": "stdout",
+    "level": "info",
+    "type": "tool_call",
+    "at": "2026-04-01T12:00:00.000Z",
+    "message": "{\"type\":\"tool_call\",\"subtype\":\"started\",\"call_id\":\"call_env\",\"tool_call\":{\"readToolCall\":{\"args\":{\"path\":\"web/src/logParse.js\",\"start_line\":34,\"end_line\":48}}}}",
+    "payload": {
+      "type": "tool_call",
+      "subtype": "started",
+      "call_id": "call_env",
+      "tool_call": {
+        "readToolCall": {
+          "args": { "path": "web/src/logParse.js", "start_line": 34, "end_line": 48 }
+        }
+      },
+      "session_id": "sess_demo"
+    }
+  },
+  {
+    "runId": "run_demo",
+    "agentId": "agt_1",
+    "seq": 2,
+    "stream": "stdout",
+    "level": "info",
+    "type": "tool_call",
+    "at": "2026-04-01T12:00:00.500Z",
+    "message": "{\"type\":\"tool_call\",\"subtype\":\"completed\",\"call_id\":\"call_env\"}",
+    "payload": {
+      "type": "tool_call",
+      "subtype": "completed",
+      "call_id": "call_env",
+      "tool_call": {
+        "readToolCall": {
+          "args": { "path": "web/src/logParse.js", "start_line": 34, "end_line": 48 },
+          "result": { "success": { "content": "function classify(obj) {" } }
+        }
+      },
+      "session_id": "sess_demo"
+    }
+  },
+  {
+    "runId": "run_demo",
+    "seq": 3,
+    "stream": "stderr",
+    "level": "error",
+    "type": "stderr",
+    "at": "2026-04-01T12:00:01.000Z",
+    "message": "STARTED"
+  },
+  {
+    "runId": "run_demo",
+    "seq": 4,
+    "stream": "stderr",
+    "level": "error",
+    "type": "stderr",
+    "at": "2026-04-01T12:00:01.100Z",
+    "message": "disk full"
+  },
+  {
+    "runId": "run_demo",
+    "seq": 5,
+    "stream": "stdout",
+    "level": "info",
+    "type": "stdout",
+    "at": "2026-04-01T12:00:02.000Z",
+    "message": "Waiting for the model"
+  },
+  {
+    "runId": "run_demo",
+    "seq": 6,
+    "stream": "stdout",
+    "level": "info",
+    "type": "assistant",
+    "at": "2026-04-01T12:00:03.000Z",
+    "message": "The logs route is already there.",
+    "payload": {
+      "type": "assistant",
+      "message": {
+        "id": "msg_env",
+        "role": "assistant",
+        "content": [{ "type": "text", "text": "The logs route is already there." }]
+      },
+      "session_id": "sess_demo"
+    }
+  }
+]

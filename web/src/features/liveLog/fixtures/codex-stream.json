@@ -1,0 +1,47 @@
+[
+  { "type": "thread.started", "thread_id": "thr_demo" },
+  { "type": "turn.started" },
+  {
+    "type": "item.started",
+    "item": { "id": "item_r", "type": "reasoning", "text": "Check the route." }
+  },
+  {
+    "type": "item.completed",
+    "item": { "id": "item_r", "type": "reasoning", "text": "Check the route." }
+  },
+  {
+    "type": "item.started",
+    "item": {
+      "id": "item_c",
+      "type": "command_execution",
+      "command": "sed -n 12,16p server/routes/read.js",
+      "aggregated_output": "",
+      "exit_code": null,
+      "status": "in_progress"
+    }
+  },
+  {
+    "type": "item.completed",
+    "item": {
+      "id": "item_c",
+      "type": "command_execution",
+      "command": "sed -n 12,16p server/routes/read.js",
+      "aggregated_output": "export function mountRead\n",
+      "exit_code": 0,
+      "status": "completed"
+    }
+  },
+  {
+    "type": "item.completed",
+    "item": {
+      "id": "item_m",
+      "type": "agent_message",
+      "text": "The route mounts read handlers."
+    }
+  },
+  { "type": "error", "message": "stream closed" },
+  {
+    "type": "turn.completed",
+    "usage": { "input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 5 }
+  }
+]

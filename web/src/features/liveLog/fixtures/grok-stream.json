@@ -1,0 +1,175 @@
+[
+  {
+    "type": "system",
+    "subtype": "init",
+    "apiKeySource": "env",
+    "cwd": "/repo",
+    "session_id": "sess_demo",
+    "model": "grok-4",
+    "permissionMode": "default"
+  },
+  {
+    "type": "user",
+    "message": {
+      "role": "user",
+      "content": [{ "type": "text", "text": "USER_PROMPT_HIDDEN" }]
+    },
+    "session_id": "sess_demo"
+  },
+  {
+    "type": "thinking",
+    "subtype": "delta",
+    "text": "Check the read route.",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000000000
+  },
+  {
+    "type": "thinking",
+    "subtype": "completed",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000000000
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "role": "assistant",
+      "content": [{ "type": "text", "text": "I'll open the read route." }]
+    },
+    "session_id": "sess_demo",
+    "model_call_id": "msg_open",
+    "timestamp_ms": 1700000000000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "started",
+    "call_id": "call_read_1",
+    "tool_call": {
+      "readToolCall": {
+        "args": { "path": "web/src/logParse.js", "offset": 34, "limit": 15 }
+      },
+      "startedAtMs": "1700000000000"
+    },
+    "model_call_id": "msg_open",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000000000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "completed",
+    "call_id": "call_read_1",
+    "tool_call": {
+      "readToolCall": {
+        "args": { "path": "web/src/logParse.js", "offset": 34, "limit": 15 },
+        "result": {
+          "success": {
+            "content": "export function mountRead() {",
+            "totalLines": 48,
+            "path": "web/src/logParse.js"
+          }
+        }
+      },
+      "startedAtMs": "1700000000000",
+      "completedAtMs": "1700000000250"
+    },
+    "model_call_id": "msg_open",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000000000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "started",
+    "call_id": "call_shell_1",
+    "tool_call": {
+      "shellToolCall": {
+        "args": { "command": "npm test -- --run live-log" }
+      },
+      "startedAtMs": "1700000001000"
+    },
+    "model_call_id": "msg_open",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000001000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "completed",
+    "call_id": "call_shell_1",
+    "tool_call": {
+      "shellToolCall": {
+        "args": { "command": "npm test -- --run live-log" },
+        "result": {
+          "failure": {
+            "command": "npm test -- --run live-log",
+            "exitCode": 1,
+            "stdout": "Error: 1 failed\n"
+          },
+          "isBackground": false
+        }
+      },
+      "startedAtMs": "1700000001000",
+      "completedAtMs": "1700000001800"
+    },
+    "model_call_id": "msg_open",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000001000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "started",
+    "call_id": "call_grep_1",
+    "tool_call": {
+      "function": {
+        "name": "grep",
+        "arguments": "{\"path\":\"server/routes/read.js\",\"pattern\":\"mountRead\"}"
+      },
+      "startedAtMs": "1700000002000"
+    },
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000002000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "completed",
+    "call_id": "call_grep_1",
+    "tool_call": {
+      "function": {
+        "name": "grep",
+        "arguments": "{\"path\":\"server/routes/read.js\",\"pattern\":\"mountRead\"}",
+        "result": { "success": "server/routes/read.js:12" }
+      },
+      "startedAtMs": "1700000002000",
+      "completedAtMs": "1700000002200"
+    },
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000002000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "started",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000003000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "completed",
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000003000
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "role": "assistant",
+      "content": [{ "type": "text", "text": "The route is in read.js." }]
+    },
+    "session_id": "sess_demo"
+  },
+  {
+    "type": "result",
+    "subtype": "success",
+    "duration_ms": 4242,
+    "duration_api_ms": 4242,
+    "is_error": false,
+    "result": "I'll open the read route.The route is in read.js.",
+    "session_id": "sess_demo",
+    "request_id": "req_demo"
+  }
+]

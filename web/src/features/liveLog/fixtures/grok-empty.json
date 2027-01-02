@@ -1,0 +1,12 @@
+[
+  { "type": "system", "subtype": "init", "session_id": "sess_demo" },
+  { "type": "tool_call", "subtype": "started", "session_id": "sess_demo", "timestamp_ms": 1 },
+  { "type": "tool_call", "subtype": "completed", "session_id": "sess_demo", "timestamp_ms": 2 },
+  { "type": "thinking", "subtype": "started", "session_id": "sess_demo" },
+  { "type": "thinking", "subtype": "completed", "session_id": "sess_demo", "timestamp_ms": 3 },
+  { "type": "assistant", "subtype": "started" },
+  { "type": "assistant", "subtype": "completed" },
+  { "type": "result", "subtype": "success", "is_error": false, "result": "", "duration_ms": 4 },
+  "STARTED",
+  "COMPLETED"
+]

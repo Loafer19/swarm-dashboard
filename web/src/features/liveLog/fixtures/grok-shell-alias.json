@@ -1,0 +1,28 @@
+[
+  {
+    "type": "tool_call",
+    "subtype": "started",
+    "call_id": "call_shell_alias",
+    "tool_call": {
+      "shell": { "args": { "command": "pwd" } },
+      "startedAtMs": "1700000004000"
+    },
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000004000
+  },
+  {
+    "type": "tool_call",
+    "subtype": "completed",
+    "call_id": "call_shell_alias",
+    "tool_call": {
+      "shell": {
+        "args": { "command": "pwd" },
+        "result": { "success": { "stdout": "/repo\n", "command": "pwd" } }
+      },
+      "startedAtMs": "1700000004000",
+      "completedAtMs": "1700000004100"
+    },
+    "session_id": "sess_demo",
+    "timestamp_ms": 1700000004000
+  }
+]
