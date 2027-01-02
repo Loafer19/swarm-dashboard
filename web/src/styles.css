@@ -6131,7 +6131,7 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 }
 .live-log-btn:hover {
   color: var(--text-primary);
-  border-color: var(--border-strong, var(--border-subtle));
+  border-color: var(--border-hover);
 }
 .live-log-btn.is-on {
   color: var(--accent);
@@ -6482,5 +6482,42 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
 @media (max-width: 768px) {
   [data-action="open-live-log"] {
     min-height: 44px;
+  }
+}
+
+.inspector-run-row {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  text-align: left;
+}
+.inspector-run-row:hover { background: var(--surface-2); color: var(--text-primary); }
+.inspector-run-row[aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+.inspector-run-duration { flex-shrink: 0; color: var(--text-secondary); }
+@media (max-width: 768px), (pointer: coarse) {
+  .inspector-run-row,
+  .live-log-bar .seg > button,
+  .live-log-btn,
+  .live-log-tool-head,
+  .live-log-think-head,
+  .live-log-jump,
+  .active-runs-row,
+  .active-runs-link,
+  [data-action="open-live-log"] {
+    min-height: var(--touch-min, 44px);
   }
 }

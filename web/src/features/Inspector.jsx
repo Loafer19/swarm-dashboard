@@ -301,12 +301,12 @@ export default function Inspector({ state, logs, selected, setSelected, onClose,
               key={r.id}
               type="button"
               onClick={() => setSelected({ kind: "run", id: r.id, tab: "console" })}
-              className={"w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-md mono text-[11px] hover:bg-white/5 min-w-0" + (diffRun?.id === r.id ? " bg-white/5" : "")}
+              className="inspector-run-row" aria-current={diffRun?.id === r.id ? "true" : undefined}
               data-run-row={r.id}
             >
               <span className="shrink-0" style={{ color: statusColor(r.status) }}>{r.status}{r.stuck ? " · STUCK" : ""}</span>
               <span className="truncate flex-1 min-w-0" title={(r.issueIdentifier || "") + " " + (r.issueTitle || "")}>{r.issueIdentifier || ""} {r.issueTitle || ""}</span>
-              <span className="shrink-0 text-white/45">{fmtDur(r.startedAt || r.createdAt, r.finishedAt)}</span>
+              <span className="shrink-0 inspector-run-duration">{fmtDur(r.startedAt || r.createdAt, r.finishedAt)}</span>
             </button>
           ))}
           {agentRuns.length === 0 && <div className="ui-state" role="status">No runs yet</div>}

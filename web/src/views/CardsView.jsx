@@ -59,8 +59,8 @@ export function useAction() {
 
 const TONE = { accent: "primary", danger: "danger", default: "secondary" };
 
-export function Btn({ children, onClick, tone = "default", disabled, title }) {
-  const btn = <Button variant={TONE[tone] || "secondary"} size="sm" disabled={disabled} onClick={onClick}>{children}</Button>;
+export function Btn({ children, onClick, tone = "default", disabled, title, "data-action": dataAction }) {
+  const btn = <Button variant={TONE[tone] || "secondary"} size="sm" disabled={disabled} onClick={onClick} data-action={dataAction}>{children}</Button>;
   return title ? <Hint content={title} side="top">{btn}</Hint> : btn;
 }
 
