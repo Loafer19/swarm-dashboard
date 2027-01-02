@@ -417,9 +417,11 @@ export function selectTarget(targetNode, allowedNodes = null) {
     return { error: "worker_draining" };
   }
   if (requested === "local") {
+    if (!permitted("local")) return selectTarget("auto", allowedNodes);
     if (skipDraining("local")) return { error: "worker_draining" };
     return { mode: "local", nodeId: "local" };
   }
+  if (!permitted(requested)) return selectTarget("auto", allowedNodes);
   const node = nodes.get(requested);
   if (!node || node.status !== "online" || !node.socket || node.socket.readyState !== 1) {
     return { error: "node_offline" };

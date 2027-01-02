@@ -4101,6 +4101,9 @@ button.kpi-tile:hover {
   color: var(--text-muted);
   background: transparent;
 }
+@media (max-width: 640px), (pointer: coarse) {
+  .proj-health-refresh.ui-btn { min-height: var(--touch-min); min-width: var(--touch-min); }
+}
 .proj-health-refresh.ui-btn:hover:not(:disabled) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 8%, transparent);
