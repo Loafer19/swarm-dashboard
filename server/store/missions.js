@@ -17,7 +17,7 @@ import {
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf, stripToolOutputLines } from "./run-preview.js";
 import { SUPERVISOR_PROMPT_CAP, fitSections } from "./prompt-cap.js";
-import { applyProjectRulesPrompt, projectLaunchViolation, projectRulesActive, renderProjectRulesBlock } from "./projects.js";
+import { applyProjectRulesPrompt, projectLaunchNode, projectLaunchViolation, projectRulesActive, renderProjectRulesBlock } from "./projects.js";
 import {
   workerSelfCheckBlock, reviewerSelfCheckBlock, nudgeMessage, parseSelfCheck, needsNudge, selfCheckApplies, fitSelfCheckPrompt, mergeSelfCheckOutput, mergeFollowUpSelfCheck,
 } from "./self-check.js";
@@ -4960,7 +4960,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       childMissionIds: [],
       requireIntegrationGate: payload.requireIntegrationGate !== false,
       repoPath: payload.repoPath ? String(payload.repoPath).trim().slice(0, 500) : (defaultProjectRepo?.path ? String(defaultProjectRepo.path).trim().slice(0, 500) : null),
-      targetNode: normalizeTargetNode(payload.targetNode),
+      targetNode: projectLaunchNode(launchRules, normalizeTargetNode(payload.targetNode)),
       buildCmd: payload.buildCmd ? String(payload.buildCmd).trim().slice(0, 300) : null,
       integrationGate: emptyIntegrationGate(payload.baseRef || "HEAD"),
       cycleMetrics: [],

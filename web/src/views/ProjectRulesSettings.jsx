@@ -126,7 +126,7 @@ export default function ProjectRulesSettings({ value, onChange, errors = {}, nod
               chips
               ariaLabel="Pull request draft"
               options={[
-                { value: "off", label: "Off", icon: GitPullRequest, tooltip: "Open pull requests ready for review", selected: value.prDraftByDefault !== true, onSelect: () => patch({ prDraftByDefault: false }) },
+                { value: "off", label: "Default", icon: GitPullRequest, tooltip: "Use the standard behavior: drafts unless the task asks for a ready pull request", selected: value.prDraftByDefault !== true, onSelect: () => patch({ prDraftByDefault: false }) },
                 { value: "draft", label: "Draft", icon: GitPullRequestDraft, tooltip: "Open pull requests as drafts", selected: value.prDraftByDefault === true, onSelect: () => patch({ prDraftByDefault: true }) },
               ]}
             />

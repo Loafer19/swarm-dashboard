@@ -338,7 +338,7 @@ check("auto node is not rejected and an allowed CLI launches", () => {
     supervisorAgentId: "agt-arch",
   });
   assert.equal(ok.budgetCapUsd, 12.5);
-  assert.equal(ok.targetNode, "auto");
+  assert.equal(ok.targetNode, "local", "auto launch uses an allowed node");
 });
 
 const ruled = missions.create({

@@ -351,6 +351,14 @@ export function applyProjectRulesPrompt(prompt, rules, cap) {
   return combined.length <= limit ? combined : base;
 }
 
+// An automatic launch must still respect a project's machine allow-list.
+export function projectLaunchNode(rules, targetNode) {
+  if (!rules || !projectRulesActive(rules)) return targetNode;
+  const allowed = Array.isArray(rules.allowedNodes) ? rules.allowedNodes : [];
+  if (!allowed.length || (targetNode && String(targetNode).toLowerCase() !== "auto")) return targetNode;
+  return allowed.find((id) => String(id).toLowerCase() === "local") || allowed[0];
+}
+
 // null when the launch is allowed. A concrete node or CLI outside a non-empty
 // allow-list is a rejection, matching the 400 used for an unknown topology or CLI.
 export function projectLaunchViolation(rules, { targetNode = "auto", clis = [] } = {}) {
