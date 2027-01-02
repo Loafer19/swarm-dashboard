@@ -258,6 +258,26 @@ try {
     assert.equal(latest(SHA_M).state, "pending");
   });
 
+  for (const [pr, oldSha, newSha, inflight] of [[15, "8".repeat(40), "9".repeat(40), false], [16, "ab".repeat(20), "cd".repeat(20), false], [17, "ef".repeat(20), "12".repeat(20), true]]) {
+    const oldId = "old" + pr;
+    mission(oldId, "running");
+    svc.record(trigger, { id: "run-old" + pr, status: "fired", missionId: oldId }, payload(pr, oldSha));
+    await settle();
+    const output = pr === 16 ? "Request changes\n\nBlockers:\n- a.js:1 bug" : "Approve\n\nOK";
+    Object.assign(missionsMap.get(oldId), { status: "done", workers: [{ role: "reviewer", status: "succeeded", output }] });
+    mission("new" + pr, "running");
+    const replace = () => svc.record(trigger, { id: "run-new" + pr, status: "fired", missionId: "new" + pr }, payload(pr, newSha));
+    if (inflight) onStatus = replace;
+    else replace();
+    await settle();
+    await settle();
+    check("finished review keeps its verdict on the original commit, PR " + pr, () => {
+      assert.equal(latest(oldSha).state, pr === 16 ? "failure" : "success");
+      assert.equal(latest(oldSha).description, pr === 16 ? "Changes requested: 1" : "Approved");
+      assert.equal(latest(newSha).state, "pending");
+    });
+  }
+
   check("Swarm review status is excluded from CI rollups", () => {
     const review = { context: "Swarm / review", state: "FAILURE" };
     const pendingReview = { context: "Swarm / review", state: "PENDING" };

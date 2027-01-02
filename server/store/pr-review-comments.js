@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { dataDir } from "./data-dir.js";
 import { extractReview } from "./review-report.js";
+import { workerBaseType } from "./roles.js";
 
 export const REVIEW_STATUS_CONTEXT = "Swarm / review";
 
@@ -221,7 +222,7 @@ export function renderComment(rec, mission, state, ctx = {}) {
       blockers = (mission.review.blockers || []).map((b) => red(b));
     }
     const actual = reviewerVerdict(mission);
-    if (actual.verdict && actual.verdict !== verdict) {
+    if ((actual.verdict || rec.headSha) && actual.verdict !== verdict) {
       verdict = actual.verdict;
       blockers = (actual.blockerTexts || []).map((b) => red(b));
     }
@@ -273,7 +274,7 @@ export function headShaOf(payload) {
 }
 
 const REVIEW_DONE = new Set(["succeeded", "completed", "done"]);
-const isReviewer = (w) => w && (w.baseType === "review" || /review/i.test(String(w.role || "")));
+const isReviewer = (w) => Boolean(w) && workerBaseType(w) === "review";
 
 // The status follows the reviewer's own text, not the recorded mission.review verdict,
 // which has differed from it before. No reviewer text or no explicit verdict -> unclear.
@@ -414,7 +415,7 @@ export function createPrReviewComments({
     const mayBePending = Boolean(prev?.statusMayBePending || String(prev?.statusPublished || "").startsWith("pending|"));
     // A replaced review that was still pending on another commit must not stay pending forever.
     if (prev?.headSha && mayBePending && prev.headSha !== headSha) {
-      close.push({ sha: prev.headSha, missionId: prev.missionId || null });
+      close.push({ sha: prev.headSha, missionId: prev.missionId || null, fixedState: prev.fixedState || null });
     }
     const same = prev?.headSha && prev.headSha === headSha;
     return {
@@ -757,9 +758,12 @@ export function createPrReviewComments({
       // A failed final write may leave the earlier pending status on GitHub.
       now.statusMayBePending = wanted.state === "pending" || (!after && Boolean(now.statusMayBePending)) || (!after && String(now.statusPublished || "").startsWith("pending|"));
       if (after && now.revision !== rec.revision) now.statusPublished = null;
+    } else if (after && wanted.state !== "pending") {
+      // The finished review reached GitHub; do not queue another close for it.
+      now.statusClose = (now.statusClose || []).filter((c) => !(c.sha === rec.headSha && c.missionId === (rec.missionId || null)));
     } else if (wanted.state === "pending") {
       const close = [...(now.statusClose || [])];
-      if (!close.some((c) => c.sha === rec.headSha)) close.push({ sha: rec.headSha, missionId: rec.missionId || null });
+      if (!close.some((c) => c.sha === rec.headSha)) close.push({ sha: rec.headSha, missionId: rec.missionId || null, fixedState: rec.fixedState || null });
       now.statusClose = close.slice(-10);
     } else {
       return;
@@ -781,7 +785,13 @@ export function createPrReviewComments({
       for (const c of close) {
         if (!c?.sha || c.sha === rec.headSha) continue;
         try {
-          await postStatus(rec, c.sha, { state: "error", description: "Review superseded by a newer review" }, c.missionId);
+          // Preserve a finished review's result if only its publication was still outstanding.
+          let closing = { state: "error", description: "Review superseded by a newer review" };
+          if (c.missionId || c.fixedState) {
+            const old = desired(c);
+            if (old.final) closing = reviewStatusFor(c, old);
+          }
+          await postStatus(rec, c.sha, closing, c.missionId);
         } catch (e) {
           if (e.status === 404 || e.status === 422) continue;
           left.push(c);
