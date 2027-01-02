@@ -138,7 +138,7 @@ export function ciSummary(ci) {
   }
   const base = runSignal(ci.baseRun);
   const prs = (Array.isArray(ci.openPrs) ? ci.openPrs : []).map((pr) => {
-    const signal = runSignal(textOf(pr?.status) || textOf(pr?.conclusion) || "unknown");
+    const signal = runSignal({ status: textOf(pr?.status) || textOf(pr?.conclusion) || "unknown", conclusion: textOf(pr?.conclusion) });
     return {
       number: prNumber(pr?.number),
       title: prTitle(pr?.title),

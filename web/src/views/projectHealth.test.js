@@ -194,3 +194,20 @@ test("overview errors stay short and never echo a dump", () => {
   assert.equal(overviewErrorText(new Error("x".repeat(200))), "Overview unavailable");
   assert.equal(overviewErrorText(""), "Overview unavailable");
 });
+
+test("open PR CI uses the conclusion returned by the overview API", () => {
+  const summary = ciSummary({
+    availability: "available",
+    openPrs: [
+      { number: 1, title: "Running", status: "in_progress", conclusion: null },
+      { number: 2, title: "Failing", status: "completed", conclusion: "failure" },
+      { number: 3, title: "Passing", status: "completed", conclusion: "success" },
+    ],
+  });
+  assert.deepEqual(summary.prs.map((p) => [p.status, p.tone]), [
+    ["in progress", "active"],
+    ["failure", "bad"],
+    ["success", "good"],
+  ]);
+  assert.equal(summary.worstTone, "bad");
+});

@@ -854,10 +854,11 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     }
   }
 
-  function overview(id) {
+  function overview(id, { force = false } = {}) {
     return getProjectOverview(id, {
       getProject: (pid) => get(pid),
-      checkHealth: (pid) => checkHealth(pid),
+      checkHealth: (pid) => checkHealth(pid, { force }),
+      force,
       listMissions: () => (missionsRef && typeof missionsRef.list === "function" ? missionsRef.list() : []),
       ttlMs: HEALTH_TTL_MS,
     });
