@@ -270,6 +270,27 @@ function normalizeTriggerInput(input = {}, existing = null) {
   return { name, kind, enabled, concurrency, cooldownSec, approval, cron, webhook, event, target };
 }
 
+// Optional stamps for project automation templates. Ordinary triggers omit them.
+// create() persists only the normalized trigger, so these three fields are copied
+// explicitly. update() keeps a stamp already stored because it copies the existing row.
+function templateStamp(input) {
+  if (!input || typeof input !== "object") return {};
+  const out = {};
+  if (input.origin != null) {
+    const origin = String(input.origin).trim().slice(0, 40);
+    if (origin) out.origin = origin;
+  }
+  if (input.templateKey != null) {
+    const templateKey = String(input.templateKey).trim().slice(0, 40);
+    if (templateKey) out.templateKey = templateKey;
+  }
+  if (input.projectId != null) {
+    const projectId = String(input.projectId).trim().slice(0, 80);
+    if (projectId) out.projectId = projectId;
+  }
+  return out;
+}
+
 export function createTriggers({ memory = {}, missions = null, playbooks = null, projects = null, tickMs = 15000 } = {}) {
   // Optional hooks set by app.js: attention refresh and Telegram cards for pending approvals.
   let onApprovalChange = null;
@@ -499,6 +520,7 @@ export function createTriggers({ memory = {}, missions = null, playbooks = null,
     const t = {
       id: uid("trg"),
       ...norm,
+      ...templateStamp(input),
       lastScheduledSlot: null,
       lastFiredAt: null,
       lastResult: null,

@@ -16,6 +16,7 @@ import { mountPlugins } from "./plugins.js";
 import { mountLocal } from "./local.js";
 import { mountWorkers } from "./workers.js";
 import { mountProjects } from "./projects.js";
+import { mountProjectAutomations } from "./projectAutomations.js";
 import { mountArtifacts } from "./artifacts.js";
 import { mountBackup } from "./backup.js";
 import { mountTriggerWebhooks, mountTriggersApi } from "./triggers.js";
@@ -63,6 +64,7 @@ export function mountRoutes(app, { memory, demoStore, runtime, control, playbook
   if (roles) mountRoles(app, roles);
   if (missions) mountArtifacts(app, missions);
   if (projects) mountProjects(app, projects);
+  if (projects && triggers) mountProjectAutomations(app, { projects, triggers });
   if (triggers) mountTriggersApi(app, triggers);
   mountBackup(app);
   mountStorage(app, { missions, playbooks });
