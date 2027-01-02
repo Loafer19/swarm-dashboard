@@ -287,18 +287,34 @@ export default function App() {
   const [taskOpen, setTaskOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [activePopoverOpen, setActivePopoverOpen] = useState(false);
+  const [activePopoverPos, setActivePopoverPos] = useState({ top: 112, left: 16 });
   const activePillRef = useRef(null);
   useEffect(() => {
     if (!activePopoverOpen) return undefined;
+    const place = () => {
+      const el = activePillRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - Math.min(360, window.innerWidth - 16) - 8);
+      setActivePopoverPos({
+        top: Math.round(rect.bottom + 6),
+        left: Math.round(Math.max(8, Math.min(rect.left, maxLeft))),
+      });
+    };
+    place();
     const onKey = (e) => { if (e.key === "Escape") setActivePopoverOpen(false); };
     const onClick = (e) => {
       if (activePillRef.current && !activePillRef.current.contains(e.target)) setActivePopoverOpen(false);
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onClick);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onClick);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
     };
   }, [activePopoverOpen]);
   const [inboxFilter, setInboxFilter] = useState("all");
@@ -969,7 +985,7 @@ export default function App() {
               </button>
             </Hint>
             {activePopoverOpen && (
-              <div className="active-runs-popover glass" role="dialog" aria-label="Active runs" data-active-runs-popover="1">
+              <div className="active-runs-popover glass" role="dialog" aria-label="Active runs" data-active-runs-popover="1" style={{ top: activePopoverPos.top, left: activePopoverPos.left }}>
                 <div className="active-runs-head mono">
                   <span>Active runs ({activeRunsList.length})</span>
                   <button type="button" className="active-runs-link" onClick={() => { setActivePopoverOpen(false); setMode("missions"); }}>Missions</button>

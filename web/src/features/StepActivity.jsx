@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Radio } from "lucide-react";
 import { api } from "../api.js";
+import { isWsLive, onWsMessage } from "../wsBus.js";
 import LiveLog from "./liveLog/LiveLog.jsx";
 
 const STEP_ACTIVE = new Set(["running", "waiting_approval", "queued", "starting"]);
@@ -53,32 +54,26 @@ export default function StepActivity({ run, stepIndex, stepId }) {
   }, [run?.id, resolved.ref, step?.status, step?.runId, isActive]);
 
   useEffect(() => {
-    if (!pcRunId) { setLive(false); return; }
-    let ws;
-    let alive = true;
-    try {
-      const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(proto + "//" + location.host + "/ws");
-      ws.onopen = () => { if (alive) setLive(true); };
-      ws.onclose = () => { if (alive) setLive(false); };
-      ws.onerror = () => { if (alive) setLive(false); };
-      ws.onmessage = (ev) => {
-        if (!alive) return;
-        let msg;
-        try { msg = JSON.parse(ev.data); } catch { return; }
-        if (msg.type !== "log" || !msg.line || msg.line.runId !== pcRunId) return;
-        const line = msg.line;
-        if (Number.isFinite(line.seq) && line.seq <= seqRef.current) return;
-        if (Number.isFinite(line.seq)) seqRef.current = line.seq;
-        setData((prev) => {
-          if (!prev) return prev;
-          const prevLogs = prev.logs || [];
-          if (prevLogs.some((l) => l.id === line.id)) return prev;
-          return { ...prev, logs: [...prevLogs, line].slice(-800) };
-        });
-      };
-    } catch { setLive(false); }
-    return () => { alive = false; try { ws && ws.close(); } catch {} };
+    if (!pcRunId) { setLive(false); return undefined; }
+    setLive(isWsLive());
+    return onWsMessage((msg) => {
+      if (!msg) return;
+      setLive(isWsLive());
+      if (msg.type !== "logs" || !Array.isArray(msg.logs)) return;
+      const incoming = msg.logs.filter((l) => l && l.runId === pcRunId && (!Number.isFinite(l.seq) || l.seq > seqRef.current));
+      if (!incoming.length) return;
+      for (const l of incoming) {
+        if (Number.isFinite(l.seq) && l.seq > seqRef.current) seqRef.current = l.seq;
+      }
+      setData((prev) => {
+        if (!prev) return prev;
+        const prevLogs = prev.logs || [];
+        const seen = new Set(prevLogs.map((l) => l.id));
+        const added = incoming.filter((l) => !seen.has(l.id));
+        if (!added.length) return prev;
+        return { ...prev, logs: [...prevLogs, ...added].slice(-800) };
+      });
+    });
   }, [pcRunId]);
 
   const logs = data?.logs || [];

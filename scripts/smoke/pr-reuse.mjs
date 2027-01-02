@@ -164,4 +164,18 @@ assert.equal(
   "reviewOnly mission targeting existing PR must be allowed",
 );
 
+
+// A PR created and merged DURING this mission on a custom branch (e.g. feat/...) MUST NOT be wiped.
+assert.equal(
+  isForeignOrStalePr(mission, {
+    url: "https://github.com/Loafer19/swarm-dashboard/pull/79",
+    state: "MERGED",
+    headRefName: "feat/live-log-unification",
+    createdAt: "2027-01-02T00:05:00.000Z",
+    mergedAt: "2027-01-02T00:25:00.000Z",
+  }),
+  false,
+  "mission's own PR merged during mission on custom branch must be allowed",
+);
+
 console.log("pr-reuse smoke: ok");

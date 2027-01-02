@@ -85,7 +85,13 @@ function tailsFromLogs(logs) {
   return { stdoutTail: out.slice(-200).join("\n"), stderrTail: err.slice(-200).join("\n") };
 }
 
-export function diffAbsentReason(summary, status) {
+export function diffAbsentReason(summaryOrOpts, statusArg) {
+  let summary = summaryOrOpts;
+  let status = statusArg;
+  if (statusArg === undefined && summaryOrOpts && typeof summaryOrOpts === "object" && ("summary" in summaryOrOpts || "status" in summaryOrOpts)) {
+    summary = summaryOrOpts.summary;
+    status = summaryOrOpts.status;
+  }
   if (summary && typeof summary === "object") {
     if (summary.cleanedUp || summary.worktreeRemoved || summary.removed) return "Worktree cleaned up";
     if (nonEmpty(summary.note)) return summary.note.trim();
@@ -219,11 +225,17 @@ export default function LiveRunPanel({
         setLive(msg.preview);
         if (onPreviewRef.current) onPreviewRef.current(msg.preview);
       }
-      if (!hasExternalLogs && msg.type === "log" && msg.line?.runId === runId) {
-        setFetchedLogs((prev) => {
-          const next = [...prev, msg.line];
-          return next.length > 800 ? next.slice(-800) : next;
-        });
+      if (!hasExternalLogs && msg.type === "logs" && Array.isArray(msg.logs)) {
+        const incoming = msg.logs.filter((l) => l && l.runId === runId);
+        if (incoming.length) {
+          setFetchedLogs((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            const added = incoming.filter((x) => !seen.has(x.id));
+            if (!added.length) return prev;
+            const next = [...prev, ...added];
+            return next.length > 800 ? next.slice(-800) : next;
+          });
+        }
       }
     });
     return () => {
@@ -233,18 +245,21 @@ export default function LiveRunPanel({
     };
   }, [runId, open, active, hasExternalLogs]);
 
-  // Fetch full structured log envelopes for this run when caller did not supply them.
+  // Fetch full structured log envelopes for this run when caller did not supply them,
+  // and poll while active as a fallback if WS frames are missed.
   useEffect(() => {
     if (!runId || !open || hasExternalLogs) return undefined;
     let alive = true;
-    api("/api/logs?runs=" + encodeURIComponent(runId))
+    const load = () => api("/api/logs?runs=" + encodeURIComponent(runId))
       .then((d) => {
         if (!alive) return;
         if (Array.isArray(d?.logs)) setFetchedLogs(d.logs);
       })
       .catch(() => {});
-    return () => { alive = false; };
-  }, [runId, open, hasExternalLogs]);
+    load();
+    const timer = active ? setInterval(load, isWsLive() ? 10000 : 3500) : null;
+    return () => { alive = false; if (timer) clearInterval(timer); };
+  }, [runId, open, active, hasExternalLogs]);
 
   const effectiveLogs = hasExternalLogs ? logs : fetchedLogs;
   const logTails = useMemo(() => tailsFromLogs(effectiveLogs), [effectiveLogs]);
@@ -256,10 +271,11 @@ export default function LiveRunPanel({
   const pull = readPr(live?.prUrl) || readPr(prUrl);
   const canSteer = Boolean(active && steerIssueId);
 
+  const panelSteerVisible = Boolean(canSteer && open);
   useEffect(() => {
-    if (onSteerReady) onSteerReady(canSteer);
+    if (onSteerReady) onSteerReady(panelSteerVisible);
     return () => { if (onSteerReady) onSteerReady(false); };
-  }, [canSteer, onSteerReady]);
+  }, [panelSteerVisible, onSteerReady]);
 
   const submitSteer = async (e) => {
     e.preventDefault();
@@ -269,7 +285,7 @@ export default function LiveRunPanel({
     try {
       await api("/api/control/issues/" + encodeURIComponent(steerIssueId) + "/steer", {
         method: "POST",
-        body: { body, agentId: steerAgentId || undefined },
+        body: JSON.stringify({ body, agentId: steerAgentId || undefined }),
       });
       setSteer("");
       pushToast({ ok: true, text: "Steer sent" });

@@ -1033,7 +1033,7 @@ export function isForeignOrStalePr(m, check, { otherMissionPrs = null } = {}) {
     if (Number.isFinite(missionCreatedMs) && Number.isFinite(prCreatedMs) && prCreatedMs < missionCreatedMs - 60_000 && !headMatchesWorker) {
       return true;
     }
-    if (head && workerBranches.size > 0 && !headMatchesWorker) {
+    if (!Number.isFinite(prCreatedMs) && !Number.isFinite(prMergedMs) && head && workerBranches.size > 0 && !headMatchesWorker) {
       return true;
     }
   }
