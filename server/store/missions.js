@@ -54,6 +54,24 @@ function normalizeTargetNode(value) {
 }
 
 // Explicit 0 is a real budget. Clamp still lifts 0 to 0.1 when no project rule would replace it.
+// Null, omitted, and non-numeric values are unrestricted. A finite 0 is not.
+function finiteBudgetCap(value) {
+  if (value == null || (typeof value === "string" && value.trim() === "")) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Child cap for spawnSubMission. Zero stays zero: no fallback to 15 and no 0.5 floor.
+// An unrestricted parent keeps the historical default of 15 and that floor.
+function subMissionBudgetRemaining(parent) {
+  const spentRaw = Number(parent?.costUsd || 0);
+  const spent = Number.isFinite(spentRaw) ? spentRaw : 0;
+  const cap = finiteBudgetCap(parent?.budgetCapUsd);
+  if (cap == null) return Math.max(0.5, Math.round((15 - spent) * 100) / 100);
+  if (cap === 0) return 0;
+  return Math.max(0.5, Math.round((cap - spent) * 100) / 100);
+}
+
 function resolveMissionBudget(explicit, rules) {
   const omitted = explicit == null || (typeof explicit === "string" && explicit.trim() === "");
   const ruleBudget = rules && typeof rules.budgetCapUsd === "number" && Number.isFinite(rules.budgetCapUsd)
@@ -2568,7 +2586,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const domain = String(act.domain || "sub").trim().slice(0, 60) || "sub";
     const title = String(act.title || (m.title + " · " + domain)).trim().slice(0, 100);
     const goal = String(act.goal || ("Complete " + domain + " workstream for: " + m.goal)).trim();
-    const remaining = Math.max(0.5, Math.round((Number(m.budgetCapUsd || 15) - Number(m.costUsd || 0)) * 100) / 100);
+    const remaining = subMissionBudgetRemaining(m);
+    const actCap = finiteBudgetCap(act.budgetCapUsd);
     let child;
     try {
       child = create({
@@ -2587,7 +2606,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         workerAgentIds: Array.isArray(act.workerAgentIds) ? act.workerAgentIds : m.workerAgentIds,
         maxCycles: act.maxCycles || Math.min(4, m.maxCycles || 8),
         maxWorkers: act.maxWorkers || Math.min(3, m.maxWorkers || 5),
-        budgetCapUsd: act.budgetCapUsd ? Math.min(remaining, Number(act.budgetCapUsd)) : remaining,
+        budgetCapUsd: actCap == null ? remaining : Math.min(remaining, actCap),
         maxTokens: m.maxTokens || null,
         supervisorMode: m.supervisorMode || "auto",
         autonomyPolicy: act.autonomyPolicy || policyOf(m),
@@ -2865,9 +2884,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       finishMission(m, "budget_stopped", { error: msg });
       return true;
     }
-    if (!m.budgetCapUsd || m.budgetCapUsd <= 0) return false;
-    if (m.costUsd <= m.budgetCapUsd) return false;
-    const msg = "Budget cap $" + Number(m.budgetCapUsd).toFixed(2) + " exceeded ($" + m.costUsd.toFixed(2) + ")";
+    const cap = finiteBudgetCap(m.budgetCapUsd);
+    if (cap == null || cap < 0) return false;
+    const spentRaw = Number(m.costUsd);
+    const spent = Number.isFinite(spentRaw) ? spentRaw : 0;
+    if (spent <= cap) return false;
+    const msg = "Budget cap $" + cap.toFixed(2) + " exceeded ($" + spent.toFixed(2) + ")";
     recordDecision(m, {
       action: "budget_stop",
       summary: msg,

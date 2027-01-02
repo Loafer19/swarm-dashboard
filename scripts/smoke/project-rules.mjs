@@ -21,6 +21,7 @@ const {
   createProjects,
 } = await import("../../server/store/projects.js");
 const { createMissions } = await import("../../server/store/missions.js");
+const { readJson, writeJson } = await import("../../server/store/data-dir.js");
 
 const CAP = 8000;
 let checks = 0;
@@ -433,6 +434,174 @@ check("spawn rejects a disallowed CLI and still starts an allowed one", async ()
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0].agentId, "agt-arch");
   assert.equal(spawned[0].status, "running");
+});
+
+await Promise.all(pending);
+
+check("a finite budget of zero stops spend and is what a child mission stores", async () => {
+  const zeroProject = projects.create({ name: "Enforce Zero", rules: { budgetCapUsd: 0 } });
+  const seed = missions.create({
+    goal: "Budget enforcement seed",
+    projectIds: [bare.id],
+    adapterMode: "demo",
+    targetNode: "auto",
+    supervisorAgentId: "agt-arch",
+    maxWorkers: 1,
+  });
+  await new Promise((r) => setTimeout(r, 80));
+  for (const row of missions.list({ includeArchived: true })) {
+    if (row.status === "running" || row.status === "waiting_human") {
+      try { missions.stop(row.id); } catch { /* already finished */ }
+    }
+  }
+  await new Promise((r) => setTimeout(r, 40));
+
+  const stored = readJson("missions.json", []);
+  const base = stored.find((m) => m.id === seed.id);
+  assert.ok(base, "seed mission was persisted");
+
+  // Tick and spawn read the engine cache. A second engine loads this snapshot,
+  // so the cases below hit checkBudget and spawnSubMission rather than a copy of the condition.
+  function budgetMission(id, budgetCapUsd, costUsd, extra = {}) {
+    const m = structuredClone(base);
+    m.id = id;
+    m.title = id;
+    m.goal = "Budget case " + id;
+    m.status = "running";
+    m.finishedAt = null;
+    m.error = null;
+    m.summary = "";
+    m.result = null;
+    m.cycle = 2;
+    m.maxCycles = 8;
+    m.maxWorkers = 5;
+    m.adapterMode = "demo";
+    m.targetNode = "auto";
+    m.supervisorAgentId = "agt-arch";
+    m.projectIds = [bare.id];
+    m.decisions = [];
+    m.workers = costUsd > 0 ? [{
+      id: id + "_w",
+      title: "Spend",
+      role: "coder",
+      status: "succeeded",
+      costUsd,
+      tokens: 1,
+      cachedTokens: 0,
+    }] : [];
+    m.costUsd = costUsd;
+    m.tokens = 1;
+    m.cachedTokens = 0;
+    m.maxTokens = null;
+    m._supervisorCostUsd = 0;
+    m._unattachedCostUsd = 0;
+    m._supervisorTokens = 0;
+    m._unattachedTokens = 0;
+    m._supervisorCachedTokens = 0;
+    m._unattachedCachedTokens = 0;
+    m.childMissionIds = [];
+    m.parentMissionId = null;
+    m.subMission = false;
+    m.followUp = false;
+    m.rollupParent = false;
+    m.escalation = null;
+    if (budgetCapUsd === undefined) delete m.budgetCapUsd;
+    else m.budgetCapUsd = budgetCapUsd;
+    return Object.assign(m, extra);
+  }
+
+  const rows = [
+    budgetMission("msn_cap0_over", 0, 0.87),
+    budgetMission("msn_cap0_none", 0, 0),
+    budgetMission("msn_cap_missing", undefined, 0.87),
+    budgetMission("msn_cap_null", null, 0.87),
+    budgetMission("msn_cap010_over", 0.1, 0.87),
+    budgetMission("msn_cap010_under", 0.1, 0.05),
+    budgetMission("msn_cap010_equal", 0.1, 0.1),
+    budgetMission("msn_parent_zero", 0, 0, { projectIds: [zeroProject.id], costUsd: 0, workers: [] }),
+    budgetMission("msn_parent_zero_spent", 0, 0.87, { projectIds: [zeroProject.id] }),
+    budgetMission("msn_parent_missing", undefined, 0, { costUsd: 0, workers: [] }),
+    budgetMission("msn_parent_missing_spent", undefined, 14.8),
+    budgetMission("msn_parent_positive", 10, 0, { costUsd: 0, workers: [] }),
+    budgetMission("msn_parent_positive_spent", 10, 9.8),
+    budgetMission("msn_parent_act_zero", 10, 0, { projectIds: [zeroProject.id], costUsd: 0, workers: [] }),
+  ];
+  writeJson("missions.json", rows);
+  const eng = createMissions({
+    memory: { state: { agents }, sendAll() {} },
+    refresh() {},
+    projects,
+  });
+
+  async function spawn(parentId, act) {
+    const res = await eng.applyAction(parentId, {
+      type: "spawn_sub_mission",
+      domain: "backend",
+      title: "Child of " + parentId,
+      goal: "Child of " + parentId,
+      ...act,
+    });
+    const childId = res.mission.childMissionIds.at(-1);
+    assert.ok(childId, parentId + " spawned a child");
+    return eng.get(childId);
+  }
+
+  const zeroChild = await spawn("msn_parent_zero");
+  const zeroSpentChild = await spawn("msn_parent_zero_spent");
+  const missingChild = await spawn("msn_parent_missing");
+  const missingSpentChild = await spawn("msn_parent_missing_spent");
+  const positiveChild = await spawn("msn_parent_positive");
+  const positiveSpentChild = await spawn("msn_parent_positive_spent");
+  const actZeroChild = await spawn("msn_parent_act_zero", { budgetCapUsd: 0 });
+
+  await eng.tick();
+
+  const over = eng.get("msn_cap0_over");
+  assert.equal(over.status, "budget_stopped");
+  assert.ok(over.costUsd > 0, "zero cap saw spend, got " + over.costUsd);
+  assert.ok(over.decisions.some((d) => d.action === "budget_stop"));
+  assert.match(over.error || "", /Budget cap \$0\.00 exceeded/);
+
+  const quiet = eng.get("msn_cap0_none");
+  assert.equal(quiet.status, "running");
+  assert.equal(quiet.costUsd, 0);
+  assert.ok(!quiet.decisions.some((d) => d.action === "budget_stop"));
+
+  for (const id of ["msn_cap_missing", "msn_cap_null"]) {
+    const open = eng.get(id);
+    assert.equal(open.status, "running", id);
+    assert.ok(open.costUsd > 0, id);
+    assert.ok(!open.decisions.some((d) => d.action === "budget_stop"), id);
+  }
+
+  const smallOver = eng.get("msn_cap010_over");
+  assert.equal(smallOver.status, "budget_stopped");
+  assert.ok(smallOver.costUsd > 0.1);
+  assert.match(smallOver.error || "", /Budget cap \$0\.10 exceeded/);
+
+  for (const id of ["msn_cap010_under", "msn_cap010_equal"]) {
+    const open = eng.get(id);
+    assert.equal(open.status, "running", id);
+    assert.ok(!open.decisions.some((d) => d.action === "budget_stop"), id);
+  }
+
+  assert.equal(zeroChild.budgetCapUsd, 0);
+  assert.equal(zeroSpentChild.budgetCapUsd, 0);
+  assert.equal(missingChild.budgetCapUsd, 15);
+  assert.equal(missingSpentChild.budgetCapUsd, 0.5);
+  assert.equal(positiveChild.budgetCapUsd, 10);
+  assert.equal(positiveSpentChild.budgetCapUsd, 0.5);
+  assert.equal(actZeroChild.budgetCapUsd, 0);
+
+  const stoppedParent = eng.get("msn_parent_zero_spent");
+  assert.equal(stoppedParent.status, "budget_stopped");
+  assert.equal(eng.get("msn_parent_missing_spent").status, "running");
+
+  for (const row of eng.list({ includeArchived: true })) {
+    if (row.status === "running" || row.status === "waiting_human") {
+      try { eng.stop(row.id); } catch { /* already finished */ }
+    }
+  }
 });
 
 await Promise.all(pending);
