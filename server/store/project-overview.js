@@ -5,6 +5,7 @@
 // section. Tokens, external ids, response bodies and gh stderr stay here.
 import { execFile } from "node:child_process";
 import { buildAgentEnv } from "./agent-env.js";
+import { readJson, writeJson } from "./data-dir.js";
 
 const DAY_MS = 86_400_000;
 const DEFAULT_TTL_MS = 30_000;
@@ -31,6 +32,8 @@ export function clearProjectOverviewCache(id) {
   if (id == null) { overviewCache.clear(); analyticsCache.clear(); }
   else { overviewCache.delete(String(id)); analyticsCache.delete(String(id)); }
   analyticsGeneration += 1;
+  overviewGeneration += 1;
+  persistAnalyticsCache();
 }
 
 function cleanText(value, max = 200) {
@@ -429,6 +432,27 @@ async function buildUncached(project, deps, nowMs) {
   };
 }
 
+const overviewPending = new Map();
+let overviewGeneration = 0;
+
+function overviewSignature(project) {
+  return JSON.stringify([project.repos || [], (project.environments || []).map((e) => [e?.provider, e?.externalId, e?.healthzUrl, e?.url])]);
+}
+
+function refreshOverview(project, deps, nowMs, key, signature) {
+  const pendingKey = key + ":" + signature + ":" + overviewGeneration;
+  if (overviewPending.has(pendingKey)) return overviewPending.get(pendingKey);
+  const generation = overviewGeneration;
+  const promise = buildUncached(project, deps, nowMs).then((value) => {
+    if (generation === overviewGeneration) {
+      overviewCache.set(key, { at: nowMs, signature, value });
+    }
+    return value;
+  }).finally(() => overviewPending.delete(pendingKey));
+  overviewPending.set(pendingKey, promise);
+  return promise;
+}
+
 export async function getProjectOverview(id, deps = {}) {
   if (typeof deps.getProject !== "function" || typeof deps.checkHealth !== "function") {
     const error = new Error("project not found");
@@ -444,11 +468,24 @@ export async function getProjectOverview(id, deps = {}) {
   const nowFn = typeof deps.now === "function" ? deps.now : () => Date.now();
   const ttl = Number.isFinite(Number(deps.ttlMs)) ? Number(deps.ttlMs) : DEFAULT_TTL_MS;
   const nowMs = nowFn();
-  const hit = overviewCache.get(String(project.id));
-  if (!deps.force && hit && nowMs - hit.at < ttl) return clone(hit.value);
-  const value = await buildUncached(project, deps, nowMs);
-  overviewCache.set(String(project.id), { at: nowMs, value });
-  return clone(value);
+  const key = String(project.id);
+  const signature = overviewSignature(project);
+  const hit = overviewCache.get(key);
+  const usable = hit && (hit.signature == null || hit.signature === signature);
+  if (!deps.force && usable && nowMs - hit.at < ttl) return clone(hit.value);
+  if (!deps.force && usable) {
+    // Stale: answer now and refresh once in the background.
+    refreshOverview(project, deps, nowMs, key, signature).catch(() => {});
+    return { ...clone(hit.value), stale: true, refreshing: true };
+  }
+  if (deps.force && usable) {
+    try {
+      return clone(await refreshOverview(project, { ...deps, force: true }, nowMs, key, signature));
+    } catch (error) {
+      return { ...clone(hit.value), stale: true, refreshing: false };
+    }
+  }
+  return clone(await refreshOverview(project, deps, nowMs, key, signature));
 }
 
 
@@ -471,6 +508,224 @@ function numberOrZero(v) {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
+const GH_STORE = "project-github-cache.json";
+const ANALYTICS_STORE = "project-analytics-cache.json";
+const RECENT_OVERLAP_MS = 2 * DAY_MS;
+let githubStore = null;
+let analyticsLoaded = false;
+
+function loadGithubStore() {
+  if (githubStore) return githubStore;
+  try {
+    const raw = readJson(GH_STORE, null);
+    githubStore = raw && typeof raw === "object" && raw.repos && typeof raw.repos === "object" ? raw : { repos: {} };
+  } catch {
+    githubStore = { repos: {} };
+  }
+  return githubStore;
+}
+
+function saveGithubStore() {
+  try { writeJson(GH_STORE, loadGithubStore()); } catch { /* cache only */ }
+}
+
+function loadAnalyticsCache() {
+  if (analyticsLoaded) return;
+  analyticsLoaded = true;
+  try {
+    const raw = readJson(ANALYTICS_STORE, null);
+    const projects = raw && typeof raw === "object" ? raw.projects : null;
+    if (!projects || typeof projects !== "object") return;
+    for (const [key, hit] of Object.entries(projects)) {
+      if (!hit || typeof hit !== "object" || !hit.value || typeof hit.signature !== "string") continue;
+      if (!analyticsCache.has(key)) analyticsCache.set(key, { at: Number(hit.at) || 0, signature: hit.signature, value: hit.value });
+    }
+  } catch { /* start cold */ }
+}
+
+function persistAnalyticsCache() {
+  loadAnalyticsCache();
+  try {
+    const projects = {};
+    for (const [key, hit] of analyticsCache) projects[key] = { at: hit.at, signature: hit.signature, value: hit.value };
+    writeJson(ANALYTICS_STORE, { projects });
+  } catch { /* cache only */ }
+}
+
+function isReviewMission(m) {
+  return m?.reviewOnly === true || /^PR review\b/i.test(String(m?.title || ""));
+}
+
+const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/i;
+
+// Branches and pull requests created by this project's code missions.
+// PR review missions only look at pull requests, so they do not make a PR Swarm's.
+function swarmSources(missions, projectId, slug) {
+  const branches = new Set();
+  const prNumbers = new Set();
+  for (const m of missionList(missions)) {
+    if (!m || !belongsToProject(m, projectId) || isReviewMission(m)) continue;
+    const urls = [m.prUrl, m.integration?.prUrl, ...(Array.isArray(m.workers) ? m.workers.map((w) => w?.prUrl) : [])];
+    for (const url of urls) {
+      const match = PR_URL_RE.exec(String(url || "").trim());
+      if (match && match[1].toLowerCase() === slug.toLowerCase()) prNumbers.add(Number(match[2]));
+    }
+    for (const w of Array.isArray(m.workers) ? m.workers : []) {
+      const b = String(w?.branch || "").trim();
+      if (b) branches.add(b);
+    }
+    const ib = String(m.integration?.branch || "").trim();
+    if (ib) branches.add(ib);
+  }
+  return { branches, prNumbers };
+}
+
+function normalizeRun(run) {
+  if (!run || typeof run !== "object") return null;
+  const id = Number(run.id ?? run.databaseId);
+  const createdAt = isoOrNull(run.createdAt || run.created_at);
+  if (!createdAt) return null;
+  return {
+    id: Number.isFinite(id) ? id : null,
+    status: safeToken(run.status),
+    conclusion: safeToken(run.conclusion),
+    createdAt,
+    startedAt: isoOrNull(run.startedAt || run.run_started_at),
+    updatedAt: isoOrNull(run.updatedAt || run.updated_at),
+    headBranch: typeof (run.headBranch ?? run.head_branch) === "string" ? String(run.headBranch ?? run.head_branch) : null,
+    event: safeToken(run.event),
+  };
+}
+
+function normalizePull(p) {
+  if (!p || typeof p !== "object") return null;
+  const number = Number(p.number);
+  if (!Number.isInteger(number) || number <= 0) return null;
+  return {
+    number,
+    state: ["OPEN", "MERGED", "CLOSED"].includes(String(p.state || "").toUpperCase()) ? String(p.state).toLowerCase() : "unknown",
+    createdAt: isoOrNull(p.createdAt || p.created_at),
+    mergedAt: isoOrNull(p.mergedAt || p.merged_at),
+    closedAt: isoOrNull(p.closedAt || p.closed_at),
+    headRefName: typeof (p.headRefName ?? p.head?.ref) === "string" ? String(p.headRefName ?? p.head.ref) : null,
+  };
+}
+
+function parseRunsPage(text) {
+  const value = JSON.parse(String(text || "{}"));
+  if (Array.isArray(value)) return { total: value.length, rows: value };
+  if (value && Array.isArray(value.workflow_runs)) return { total: Number(value.total_count) || value.workflow_runs.length, rows: value.workflow_runs };
+  throw new Error("gh_failed");
+}
+
+function runKey(run) {
+  return run.id != null ? "id:" + run.id : "t:" + run.createdAt + ":" + (run.headBranch || "");
+}
+
+async function fetchRunsFull(execGh, slug, since) {
+  const base = "repos/" + slug + "/actions/runs?per_page=100&created=" + encodeURIComponent(">=" + since) + "&exclude_pull_requests=true";
+  try {
+    const first = parseRunsPage(await execGh(["api", base + "&page=1"]));
+    const pages = Math.min(Math.ceil(Math.min(first.total, RUN_LIMIT) / 100), Math.ceil(RUN_LIMIT / 100));
+    const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) =>
+      execGh(["api", base + "&page=" + (i + 2)]).then(parseRunsPage)));
+    const rows = [first, ...rest].flatMap((page) => page.rows).map(normalizeRun).filter(Boolean);
+    return { rows: rows.slice(0, RUN_LIMIT), truncated: first.total > RUN_LIMIT };
+  } catch {
+    const rows = parseJsonArray(await execGh(["run", "list", "--repo", slug, "--created", ">=" + since, "--limit", String(RUN_LIMIT), "--json", "databaseId,status,conclusion,createdAt,startedAt,updatedAt,headBranch,event"]))
+      .map(normalizeRun).filter(Boolean);
+    return { rows, truncated: rows.length >= RUN_LIMIT };
+  }
+}
+
+async function fetchRunsSince(execGh, slug, since) {
+  const rows = parseJsonArray(await execGh(["run", "list", "--repo", slug, "--created", ">=" + since, "--limit", String(RUN_LIMIT), "--json", "databaseId,status,conclusion,createdAt,startedAt,updatedAt,headBranch,event"]))
+    .map(normalizeRun).filter(Boolean);
+  return rows;
+}
+
+async function fetchRunById(execGh, slug, id) {
+  const value = JSON.parse(String(await execGh(["api", "repos/" + slug + "/actions/runs/" + id]) || "null"));
+  return normalizeRun(value);
+}
+
+async function fetchPulls(execGh, slug, search) {
+  const rows = parseJsonArray(await execGh(["pr", "list", "--repo", slug, "--state", "all", "--search", search, "--limit", String(PR_LIMIT), "--json", "number,state,createdAt,mergedAt,closedAt,headRefName"]))
+    .map(normalizePull).filter(Boolean);
+  return rows;
+}
+
+// Incremental GitHub history per repository. The first load fetches the whole
+// window (CI pages in parallel); later loads fetch only recent runs and pull
+// requests, re-check unfinished runs, and merge by id.
+async function syncRepo(execGh, slug, since, nowMs, force) {
+  const store = loadGithubStore();
+  const prev = store.repos[slug] && typeof store.repos[slug] === "object" ? store.repos[slug] : null;
+  const cutoff = Date.parse(since + "T00:00:00Z");
+  const full = force || !prev || !Array.isArray(prev.runs) || !prev.since || prev.since > since || prev.schema !== 2;
+  const result = { pr: { ok: true, rows: [] }, ci: { ok: true, rows: [], truncated: false } };
+  let runs = Array.isArray(prev?.runs) ? prev.runs : [];
+  let pulls = Array.isArray(prev?.pulls) ? prev.pulls : [];
+  let runsOk = true;
+  let pullsOk = true;
+  let truncated = Boolean(prev?.truncated);
+  const next = { ...(prev || {}) };
+
+  if (full) {
+    const [ci, pr] = await Promise.all([
+      fetchRunsFull(execGh, slug, since).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
+      fetchPulls(execGh, slug, "created:>=" + since).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
+    ]);
+    if (ci.ok) { runs = ci.v.rows; truncated = ci.v.truncated; next.runsSyncedAt = nowMs; next.since = since; }
+    else runsOk = runs.length > 0 && !force ? true : false;
+    if (pr.ok) { pulls = pr.v; next.pullsSyncedAt = nowMs; next.since = since; }
+    else pullsOk = pulls.length > 0 && !force ? true : false;
+    if (!ci.ok && runs.length) result.ci.stale = true;
+    if (!pr.ok && pulls.length) result.pr.stale = true;
+  } else {
+    const runsSince = new Date(Math.max(cutoff, (Number(prev.runsSyncedAt) || nowMs) - RECENT_OVERLAP_MS)).toISOString().slice(0, 10);
+    const pullsSince = new Date(Math.max(cutoff, (Number(prev.pullsSyncedAt) || nowMs) - RECENT_OVERLAP_MS)).toISOString().slice(0, 10);
+    const [ci, pr] = await Promise.all([
+      fetchRunsSince(execGh, slug, runsSince).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
+      fetchPulls(execGh, slug, "updated:>=" + pullsSince).then((v) => ({ ok: true, v })).catch(() => ({ ok: false })),
+    ]);
+    if (ci.ok) {
+      const merged = new Map(runs.map((r) => [runKey(r), r]));
+      for (const r of ci.v) merged.set(runKey(r), r);
+      const unfinished = [...merged.values()].filter((r) => r.id != null && r.status !== "completed" && !ci.v.some((n) => n.id === r.id)).slice(0, 20);
+      const refreshed = await Promise.all(unfinished.map((r) => fetchRunById(execGh, slug, r.id).catch(() => null)));
+      for (const r of refreshed) if (r) merged.set(runKey(r), r);
+      runs = [...merged.values()];
+      next.runsSyncedAt = nowMs;
+    } else {
+      runsOk = runs.length > 0;
+      result.ci.stale = runs.length > 0;
+    }
+    if (pr.ok) {
+      const merged = new Map(pulls.map((p) => [p.number, p]));
+      for (const p of pr.v) merged.set(p.number, p);
+      pulls = [...merged.values()];
+      next.pullsSyncedAt = nowMs;
+    } else {
+      pullsOk = pulls.length > 0;
+      result.pr.stale = pulls.length > 0;
+    }
+  }
+
+  runs = runs.filter((r) => r && Date.parse(r.createdAt) >= cutoff);
+  pulls = pulls.filter((p) => p && p.createdAt && Date.parse(p.createdAt) >= cutoff);
+  next.runs = runs;
+  next.pulls = pulls;
+  next.schema = 2;
+  next.truncated = truncated;
+  if (next.since == null || next.since > since) next.since = since;
+  store.repos[slug] = next;
+  saveGithubStore();
+  result.ci = { ...result.ci, ok: runsOk, rows: runs, truncated };
+  result.pr = { ...result.pr, ok: pullsOk, rows: pulls };
+  return result;
+}
+
 async function buildAnalytics(project, deps, nowMs) {
   const execGh = deps.execGh || defaultExecGh;
   const today = analyticsDay(nowMs);
@@ -485,15 +740,7 @@ async function buildAnalytics(project, deps, nowMs) {
   const selected = repos.slice(0, 5);
 
   const missionsPromise = Promise.resolve().then(() => (deps.listMissions ? deps.listMissions() : []));
-  const repoPromise = Promise.all(selected.map(async (slug) => {
-    const [pr, ci] = await Promise.all([
-      Promise.resolve().then(() => execGh(["pr", "list", "--repo", slug, "--state", "all", "--search", "created:>=" + since, "--limit", String(PR_LIMIT), "--json", "number,state,createdAt,mergedAt,closedAt"]))
-        .then(parseJsonArray).then((rows) => ({ ok: true, rows })).catch(() => ({ ok: false, rows: [] })),
-      Promise.resolve().then(() => execGh(["run", "list", "--repo", slug, "--created", ">=" + since, "--limit", String(RUN_LIMIT), "--json", "status,conclusion,createdAt,startedAt,updatedAt"]))
-        .then(parseJsonArray).then((rows) => ({ ok: true, rows })).catch(() => ({ ok: false, rows: [] })),
-    ]);
-    return { pr, ci };
-  }));
+  const repoPromise = Promise.all(selected.map((slug) => syncRepo(execGh, slug, since, nowMs, Boolean(deps.force))));
   const readDeploy = deps.readDeployHistory || ((externalId) => readDokployDeployment(externalId, {
     env: deps.env || process.env,
     fetchImpl: deps.fetchImpl,
@@ -525,40 +772,65 @@ async function buildAnalytics(project, deps, nowMs) {
     const end = Date.parse(m.finishedAt || "");
     missions.push({
       at,
-      type: m.reviewOnly === true || /^PR review\b/i.test(String(m.title || "")) ? "review" : "code",
+      type: isReviewMission(m) ? "review" : "code",
       status: safeToken(m.status) || "unknown",
       tokens: numberOrZero(m.tokens),
       durationSec: Number.isFinite(start) && Number.isFinite(end) && end >= start ? Math.round((end - start) / 1000) : null,
     });
   }
 
-  function collect(kind, limit, map) {
+  const pulls = (() => {
     if (!selected.length) return { availability: "no_repo", items: [], truncated: false };
-    const groups = repoData.map((r) => r[kind]);
+    const groups = repoData.map((r) => r.pr);
     const succeeded = groups.filter((g) => g.ok).length;
     return {
       availability: succeeded === groups.length ? "ok" : succeeded ? "partial" : "unavailable",
-      items: groups.flatMap((g) => g.rows.map(map).filter((x) => x && x.at)),
-      truncated: repos.length > selected.length || groups.some((g) => g.rows.length >= limit),
+      items: groups.flatMap((g) => g.rows.map((p) => ({
+        at: isoOrNull(p?.createdAt),
+        state: ["open", "merged", "closed"].includes(p?.state) ? p.state : "unknown",
+        mergedAt: isoOrNull(p?.mergedAt),
+        closedAt: isoOrNull(p?.closedAt),
+      })).filter((x) => x && x.at)),
+      truncated: repos.length > selected.length || groups.some((g) => g.rows.length >= PR_LIMIT),
     };
-  }
-  const pulls = collect("pr", PR_LIMIT, (p) => ({
-    at: isoOrNull(p?.createdAt),
-    state: ["OPEN", "MERGED", "CLOSED"].includes(String(p?.state || "").toUpperCase()) ? String(p.state).toLowerCase() : "unknown",
-    mergedAt: isoOrNull(p?.mergedAt),
-    closedAt: isoOrNull(p?.closedAt),
-  }));
-  const runs = collect("ci", RUN_LIMIT, (r) => {
-    const start = Date.parse(r?.startedAt || "");
-    const end = Date.parse(r?.updatedAt || "");
-    const completed = safeToken(r?.status) === "completed";
-    return {
-      at: isoOrNull(r?.createdAt),
-      status: safeToken(r?.status) || "unknown",
-      conclusion: safeToken(r?.conclusion),
-      durationSec: completed && Number.isFinite(start) && Number.isFinite(end) && end >= start ? Math.round((end - start) / 1000) : null,
-    };
+  })();
+
+  // CI analytics counts only runs on branches or pull requests created by Swarm missions.
+  const swarmRuns = [];
+  let ciOk = 0;
+  let ciStale = false;
+  selected.forEach((slug, i) => {
+    const group = repoData[i].ci;
+    if (group.ok) ciOk += 1;
+    if (group.stale) ciStale = true;
+    const sources = swarmSources(rawMissions, project.id, slug);
+    const heads = new Set(sources.branches);
+    for (const p of repoData[i].pr.rows) {
+      if (sources.prNumbers.has(p.number) && p.headRefName) heads.add(p.headRefName);
+    }
+    for (const r of group.rows) {
+      if (!r.headBranch || !heads.has(r.headBranch)) continue;
+      const start = Date.parse(r.startedAt || "");
+      const end = Date.parse(r.updatedAt || "");
+      const completed = r.status === "completed";
+      swarmRuns.push({
+        at: r.createdAt,
+        status: r.status || "unknown",
+        conclusion: r.conclusion,
+        durationSec: completed && Number.isFinite(start) && Number.isFinite(end) && end >= start ? Math.round((end - start) / 1000) : null,
+      });
+    }
   });
+  const runs = !selected.length
+    ? { availability: "no_repo", items: [], truncated: false, scope: "swarm" }
+    : {
+      availability: ciOk === selected.length ? "ok" : ciOk ? "partial" : "unavailable",
+      items: swarmRuns,
+      truncated: repos.length > selected.length || repoData.some((r) => r.ci.truncated),
+      scope: "swarm",
+      stale: ciStale,
+    };
+
   const deployOk = deploys.filter((d) => d.ok).length;
   return {
     generatedAt: new Date(nowMs).toISOString(),
@@ -574,6 +846,43 @@ async function buildAnalytics(project, deps, nowMs) {
 }
 
 let analyticsGeneration = 0;
+
+function sectionGood(section) {
+  return section && (section.availability === "ok" || section.availability === "partial" || section.availability === "no_repo" || section.availability === "not_configured");
+}
+
+// A failed GitHub or Dokploy read must not replace data that was loaded before.
+function keepGoodSections(previous, next) {
+  if (!previous) return next;
+  const out = { ...next };
+  for (const key of ["pulls", "runs", "deploys"]) {
+    const before = previous[key];
+    const after = next[key];
+    if (before && after && sectionGood(before) && (!sectionGood(after) || after.stale)) {
+      out[key] = before;
+    }
+  }
+  return out;
+}
+
+function refreshAnalytics(project, deps, nowMs, key, signature) {
+  const pendingKey = key + ":" + signature + ":" + analyticsGeneration;
+  if (analyticsPending.has(pendingKey)) return analyticsPending.get(pendingKey);
+  const generation = analyticsGeneration;
+  const previous = analyticsCache.get(key);
+  const promise = buildAnalytics(project, deps, nowMs).then((built) => {
+    const value = keepGoodSections(previous && previous.signature === signature ? previous.value : null, built);
+    if (generation === analyticsGeneration) {
+      if (analyticsCache.size >= 100) analyticsCache.delete(analyticsCache.keys().next().value);
+      analyticsCache.set(key, { at: nowMs, signature, value });
+      persistAnalyticsCache();
+    }
+    return value;
+  }).finally(() => analyticsPending.delete(pendingKey));
+  analyticsPending.set(pendingKey, promise);
+  return promise;
+}
+
 export async function getProjectAnalytics(id, deps = {}) {
   const project = typeof deps.getProject === "function" ? deps.getProject(id) : null;
   if (!project || typeof project !== "object" || !project.id) {
@@ -581,21 +890,27 @@ export async function getProjectAnalytics(id, deps = {}) {
     error.status = 404;
     throw error;
   }
+  loadAnalyticsCache();
   const key = String(project.id);
   const nowMs = typeof deps.now === "function" ? deps.now() : Date.now();
   const signature = JSON.stringify([project.repos || [], (project.environments || []).map((e) => [e?.provider, e?.externalId])]);
   const hit = analyticsCache.get(key);
-  if (!deps.force && hit && hit.signature === signature && nowMs - hit.at < DEFAULT_TTL_MS) return clone(hit.value);
-  const pendingKey = key + ":" + signature + ":" + analyticsGeneration;
-  if (analyticsPending.has(pendingKey)) return clone(await analyticsPending.get(pendingKey));
-  const generation = analyticsGeneration;
-  const promise = buildAnalytics(project, deps, nowMs).then((value) => {
-    if (generation === analyticsGeneration) {
-      if (analyticsCache.size >= 100) analyticsCache.delete(analyticsCache.keys().next().value);
-      analyticsCache.set(key, { at: nowMs, signature, value });
+  const usable = hit && hit.signature === signature;
+  if (!deps.force && usable && nowMs - hit.at < DEFAULT_TTL_MS) return clone(hit.value);
+  if (!deps.force && usable) {
+    refreshAnalytics(project, deps, nowMs, key, signature).catch(() => {});
+    return { ...clone(hit.value), stale: true, refreshing: true };
+  }
+  if (deps.force && usable) {
+    try {
+      return clone(await refreshAnalytics(project, deps, nowMs, key, signature));
+    } catch {
+      return { ...clone(hit.value), stale: true, refreshing: false };
     }
-    return value;
-  }).finally(() => analyticsPending.delete(pendingKey));
-  analyticsPending.set(pendingKey, promise);
-  return clone(await promise);
+  }
+  if (deps.force) {
+    const pendingKey = key + ":" + signature + ":" + analyticsGeneration;
+    if (analyticsPending.has(pendingKey)) return clone(await analyticsPending.get(pendingKey));
+  }
+  return clone(await refreshAnalytics(project, deps, nowMs, key, signature));
 }

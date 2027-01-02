@@ -855,12 +855,19 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     }
   }
 
+  function listProjectMissions() {
+    if (!missionsRef) return [];
+    if (typeof missionsRef.listProjectStats === "function") return missionsRef.listProjectStats();
+    if (typeof missionsRef.listSummary === "function") return missionsRef.listSummary({ includeArchived: true });
+    return typeof missionsRef.list === "function" ? missionsRef.list() : [];
+  }
+
   function overview(id, { force = false } = {}) {
     return getProjectOverview(id, {
       getProject: (pid) => get(pid),
       checkHealth: (pid) => checkHealth(pid, { force }),
       force,
-      listMissions: () => (missionsRef && typeof missionsRef.list === "function" ? missionsRef.list() : []),
+      listMissions: () => listProjectMissions(),
       ttlMs: HEALTH_TTL_MS,
     });
   }
@@ -869,7 +876,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     return getProjectAnalytics(id, {
       getProject: (pid) => get(pid),
       force,
-      listMissions: () => (missionsRef && typeof missionsRef.list === "function" ? missionsRef.list() : []),
+      listMissions: () => listProjectMissions(),
     });
   }
 

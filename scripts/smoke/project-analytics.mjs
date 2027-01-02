@@ -11,13 +11,13 @@ const project = {
   environments: [{ provider: "Dokploy", externalId: "external-secret-id" }],
 };
 const missions = [
-  { projectIds: ["p1"], title: "Build feature", createdAt: "2027-01-01T22:30:00Z", startedAt: "2027-01-01T22:30:00Z", finishedAt: "2027-01-01T22:40:00Z", status: "done", tokens: 120 },
+  { projectIds: ["p1"], title: "Build feature", prUrl: "https://github.com/owner/repo/pull/1", createdAt: "2027-01-01T22:30:00Z", startedAt: "2027-01-01T22:30:00Z", finishedAt: "2027-01-01T22:40:00Z", status: "done", tokens: 120 },
   { projectIds: ["p1"], title: "PR review #2", createdAt: "2027-01-02T10:00:00Z", status: "running", tokens: 30 },
   { projectIds: ["other"], title: "Other", createdAt: "2027-01-02T10:00:00Z", tokens: 999 },
 ];
 const execGh = async (args) => {
-  if (args[0] === "pr") return JSON.stringify([{ number: 1, state: "MERGED", createdAt: "2027-01-01T10:00:00Z", mergedAt: "2027-01-01T11:00:00Z", closedAt: "2027-01-01T11:00:00Z" }]);
-  if (args[0] === "run") return JSON.stringify([{ status: "completed", conclusion: "success", createdAt: "2027-01-01T10:00:00Z", startedAt: "2027-01-01T10:00:00Z", updatedAt: "2027-01-01T10:02:00Z" }]);
+  if (args[0] === "pr") return JSON.stringify([{ number: 1, headRefName: "feat/build", state: "MERGED", createdAt: "2027-01-01T10:00:00Z", mergedAt: "2027-01-01T11:00:00Z", closedAt: "2027-01-01T11:00:00Z" }]);
+  if (args[0] === "run") return JSON.stringify([{ databaseId: 7, headBranch: "feat/build", status: "completed", conclusion: "success", createdAt: "2027-01-01T10:00:00Z", startedAt: "2027-01-01T10:00:00Z", updatedAt: "2027-01-01T10:02:00Z" }]);
   throw new Error("unexpected command");
 };
 const deployments = async () => ({
@@ -58,11 +58,24 @@ try {
   const response = await fetch(base + "/api/projects/p1/analytics");
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.pulls.availability, "unavailable");
-  assert.equal(body.runs.availability, "unavailable");
+  // GitHub failed on refresh: the previously loaded data stays.
+  assert.equal(body.pulls.availability, "ok");
+  assert.equal(body.runs.availability, "ok");
+  assert.equal(body.runs.items.length, 1);
   assert.doesNotMatch(JSON.stringify(body), /secret|stderr/);
   assert.equal((await fetch(base + "/api/projects/missing/analytics")).status, 404);
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }
+clearProjectOverviewCache();
+{
+  const failed = await getProjectAnalytics("p2", {
+    ...deps,
+    getProject: (id) => id === "p2" ? { ...project, id: "p2", repos: [{ slug: "owner/other", isDefault: true }] } : null,
+    execGh: async () => { throw new Error("gh down"); },
+  });
+  assert.equal(failed.pulls.availability, "unavailable");
+  assert.equal(failed.runs.availability, "unavailable");
+}
+
 console.log("project analytics aggregation: ok");

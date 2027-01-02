@@ -5,7 +5,7 @@ import {
   Pencil, Sparkles, Trash2, Workflow, X,
 } from "lucide-react";
 import {
-  api, createProject, deleteProject, getProjectOverview, listProjects, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,
+  api, createProject, deleteProject, getProjectOverview, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,
 } from "../api.js";
 import { ago, fmtCost, fmtNum } from "../App.jsx";
 import { pushToast } from "../toast.js";
@@ -20,6 +20,7 @@ import { overviewErrorText } from "./projectHealth.js";
 import ProjectAutomations from "./ProjectAutomations.jsx";
 import ProjectRulesSettings from "./ProjectRulesSettings.jsx";
 import { rulesFieldErrors, rulesFromProject, rulesPayload } from "./projectRules.js";
+import { invalidateProjectsShared, listProjectsShared, takePrefetched } from "../projectPrefetch.js";
 
 const COLORS = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
 
@@ -37,6 +38,34 @@ function ProjectArtifactFiles({ missions, onOpenMission }) {
       <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Reports &amp; Files ({items.length})</div>
       <ArtifactList artifacts={items} onOpenMission={onOpenMission} showMission empty="No mission reports or uploaded files yet." />
     </section>
+  );
+}
+
+function ProjectPullRequests({ prs, onOpenMission }) {
+  const pullStates = usePullStates(useMemo(() => prs.map((p) => p.url), [prs]));
+  return (
+    <section className="glass p-4 space-y-2.5">
+            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Pull Requests ({prs.length})</div>
+            {prs.length === 0 ? (
+              <div className="text-xs text-white/40">No pull requests linked from missions yet.</div>
+            ) : (
+              <div className="divide-y divide-white/[0.06]">
+                {prs.map((pr) => (
+                  <div key={pr.url} className="py-2 flex items-center justify-between gap-2">
+                    <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-xs text-white/90 hover:text-accent inline-flex items-center gap-1.5 min-w-0">
+                      <GitPullRequest size={13} className="text-accent shrink-0" />
+                      <span className="truncate font-medium">{pr.label} · {pr.missionTitle}</span>
+                      <ExternalLink size={11} className="shrink-0 opacity-60" />
+                    </a>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button type="button" onClick={() => onOpenMission?.(pr.missionId)} className="mono text-[10px] text-white/45 hover:text-white">Mission →</button>
+                      <PullStateBadge info={pullStates[pr.url]} fallback={pr.status} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
   );
 }
 
@@ -730,19 +759,15 @@ export default function ProjectsView({
 
   const loadAll = useCallback(async () => {
     try {
-      const [pRes, mRes, sRes, tRes, wRes] = await Promise.all([
-        listProjects(),
+      const [pRes, mRes, tRes] = await Promise.all([
+        listProjectsShared(),
         api(MISSIONS_LIST_PATH).catch(() => ({ missions: [] })),
-        api("/api/memory-scopes").catch(() => ({ scopes: [] })),
         api("/api/topologies").catch(() => ({ topologies: [] })),
-        listWorkers().catch(() => ({ nodes: [] })),
       ]);
       const pList = pRes.projects || [];
       setProjects(pList);
       setMissions(mRes.missions || []);
-      setScopes(sRes.scopes || []);
       setTopologies(tRes.topologies || []);
-      setWorkers(wRes.nodes || []);
       onProjectsChanged?.(pList);
       setLoadError("");
     } catch (err) {
@@ -753,6 +778,32 @@ export default function ProjectsView({
   }, [onProjectsChanged]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  // Memory scopes and machines are only shown on some tabs, the project list and the new-project dialog.
+  const scopesWanted = subView === "all" || newOpen || tab === "memory" || tab === "settings";
+  const workersWanted = newOpen || tab === "repos" || tab === "settings";
+  const [scopesLoaded, setScopesLoaded] = useState(false);
+  const [workersLoaded, setWorkersLoaded] = useState(false);
+  const loadScopes = useCallback(() => api("/api/memory-scopes").then((r) => { setScopes(r.scopes || []); setScopesLoaded(true); }).catch(() => {}), []);
+  const loadWorkers = useCallback(() => listWorkers().then((r) => { setWorkers(r.nodes || []); setWorkersLoaded(true); }).catch(() => {}), []);
+  useEffect(() => { if (scopesWanted && !scopesLoaded) loadScopes(); }, [scopesWanted, scopesLoaded, loadScopes]);
+  useEffect(() => { if (workersWanted && !workersLoaded) loadWorkers(); }, [workersWanted, workersLoaded, loadWorkers]);
+  useEffect(() => {
+    let timer = null;
+    const off = onWsMessage((m) => {
+      const ent = m?.entity;
+      const memory = (m?.type === "sync" || m?.type === "sync_replay") && ent === "memory";
+      const workersHit = m?.type === "workers" || ((m?.type === "sync" || m?.type === "sync_replay") && ent === "workers");
+      if (m?.type !== "sync_reset" && !memory && !workersHit) return;
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (scopesLoaded && (memory || m?.type === "sync_reset")) loadScopes();
+        if (workersLoaded && (workersHit || m?.type === "sync_reset")) loadWorkers();
+      }, 800);
+    });
+    return () => { off(); if (timer) clearTimeout(timer); };
+  }, [scopesLoaded, workersLoaded, loadScopes, loadWorkers]);
   // Projects, missions and memory arrive as sync events; reload coalesced.
   useEffect(() => {
     let timer = null;
@@ -761,7 +812,7 @@ export default function ProjectsView({
       const hit = m?.type === "sync_reset" || ["mission", "mission_deleted", "missions_cleared"].includes(m?.type)
         || ((m?.type === "sync" || m?.type === "sync_replay") && ["project", "mission", "memory", "artifact"].includes(ent));
       if (!hit || timer) return;
-      timer = setTimeout(() => { timer = null; loadAll(); }, 800);
+      timer = setTimeout(() => { timer = null; invalidateProjectsShared(); loadAll(); }, 800);
     });
     return () => { off(); if (timer) clearTimeout(timer); };
   }, [loadAll]);
@@ -775,12 +826,14 @@ export default function ProjectsView({
     return projects[0] || null;
   }, [subView, selectedProjectId, projects]);
 
-  const fetchOverview = useCallback(async (projectId, force = false) => {
+  const overviewPollRef = useRef(null);
+  const fetchOverview = useCallback(async (projectId, force = false, attempt = 0) => {
     if (!projectId) return;
     const token = ++overviewSeq.current;
-    setOverviewBusy(true);
+    if (attempt === 0) setOverviewBusy(true);
     try {
-      const res = await getProjectOverview(projectId, force);
+      const prefetched = force ? null : takePrefetched(projectId, "overview");
+      const res = await (prefetched || getProjectOverview(projectId, force));
       if (token !== overviewSeq.current) return;
       if (!res || typeof res !== "object" || Array.isArray(res) || (res.error && res.environments == null && res.ci == null && res.missions == null)) {
         setOverview(null);
@@ -789,11 +842,15 @@ export default function ProjectsView({
       }
       setOverview(res);
       setOverviewError("");
+      if (res.refreshing && attempt < 20) {
+        clearTimeout(overviewPollRef.current);
+        overviewPollRef.current = setTimeout(() => { if (token === overviewSeq.current) fetchOverview(projectId, false, attempt + 1); }, 1500);
+      }
     } catch (err) {
       if (token !== overviewSeq.current) return;
       setOverviewError(overviewErrorText(err));
     } finally {
-      if (token === overviewSeq.current) setOverviewBusy(false);
+      if (token === overviewSeq.current && attempt === 0) setOverviewBusy(false);
     }
   }, []);
 
@@ -831,7 +888,15 @@ export default function ProjectsView({
   };
 
   // === ALL PROJECTS LIST ===
-  const pullStates = usePullStates(useMemo(() => collectArtifacts(missions.filter((m) => activeProject && (m.projectIds || []).includes(activeProject.id))).prs.map((p) => p.url), [missions, activeProject]));
+  if (subView !== "all" && !activeProject && loading) {
+    return (
+      <div className="pb-view scroll-thin page-shell" data-projects-view="loading">
+        <div className="pb-view-inner page-shell-inner">
+          <div className="glass p-6 text-xs text-white/45 mono">Loading project…</div>
+        </div>
+      </div>
+    );
+  }
   if (subView === "all" || !activeProject) {
     return (
       <div className="pb-view scroll-thin page-shell" data-projects-view="list">
@@ -1067,7 +1132,7 @@ export default function ProjectsView({
         <ProjectReposTab
           project={activeProject}
           workers={workers}
-          onSaved={() => loadAll()}
+          onSaved={() => { invalidateProjectsShared(); loadAll(); }}
         />
       )}
 
@@ -1086,28 +1151,7 @@ export default function ProjectsView({
       {tab === "artifacts" && (
         <div className="space-y-4">
           <ProjectArtifactFiles missions={pMissions} onOpenMission={onOpenMission} />
-          <section className="glass p-4 space-y-2.5">
-            <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Pull Requests ({prs.length})</div>
-            {prs.length === 0 ? (
-              <div className="text-xs text-white/40">No pull requests linked from missions yet.</div>
-            ) : (
-              <div className="divide-y divide-white/[0.06]">
-                {prs.map((pr) => (
-                  <div key={pr.url} className="py-2 flex items-center justify-between gap-2">
-                    <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-xs text-white/90 hover:text-accent inline-flex items-center gap-1.5 min-w-0">
-                      <GitPullRequest size={13} className="text-accent shrink-0" />
-                      <span className="truncate font-medium">{pr.label} · {pr.missionTitle}</span>
-                      <ExternalLink size={11} className="shrink-0 opacity-60" />
-                    </a>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button type="button" onClick={() => onOpenMission?.(pr.missionId)} className="mono text-[10px] text-white/45 hover:text-white">Mission →</button>
-                      <PullStateBadge info={pullStates[pr.url]} fallback={pr.status} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+          <ProjectPullRequests prs={prs} onOpenMission={onOpenMission} />
 
           <section className="glass p-4 space-y-2.5">
             <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Branches ({branches.length})</div>
@@ -1234,7 +1278,7 @@ export default function ProjectsView({
           scopes={scopes}
           topologies={topologies}
           nodes={workers}
-          onSaved={() => loadAll()}
+          onSaved={() => { invalidateProjectsShared(); loadAll(); }}
           onDeleted={() => { loadAll(); onSubView?.("all"); }}
           onMerged={(targetProj) => {
             loadAll();
