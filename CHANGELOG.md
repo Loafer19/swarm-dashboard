@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Project rules** on a project's Settings tab: a default mission budget, allowed machines and CLIs (Grok, Claude, Codex), branch base rules, commit author, draft pull requests, and conventions. Projects without rules keep the current behaviour.
 - **Sub-mission rollup**: sub-missions work on branches and never open a PR; when they finish, the server spawns an integrator worker in the parent that merges their branches into `swarm/<parent-id>-integration` and opens ONE draft PR, with server verification and retries back to the integrator. The mission page shows sub-mission branches and integration status.
 - Unified **LiveLog** viewer across Missions, Run/Agent Inspector, and Playbook step activity, backed by a pure stream-json parser for grok, claude, and codex tool calls, thinking, messages, and errors.
 - Quick access to live logs via a **Live** button on running agent cards and a clickable active-runs popover on the top status strip.

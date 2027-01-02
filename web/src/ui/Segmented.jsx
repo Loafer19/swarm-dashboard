@@ -35,7 +35,7 @@ export function Segmented({ ariaLabel, options, toggles = false, chips = false, 
             aria-pressed={toggles ? Boolean(o.selected) : undefined}
             tabIndex={toggles || i === focusable ? 0 : -1}
             className={(o.selected ? "on" : "") + (chips ? " rounded-[4px]" : "")}
-            onClick={() => { if (!chips || !o.selected) o.onSelect(); }}
+            onClick={() => { if (toggles || !chips || !o.selected) o.onSelect(); }}
             onKeyDown={(e) => onKeyDown(e, i)}
             data-value={o.value}
             data-model-tier={chips && !row ? o.value : undefined}

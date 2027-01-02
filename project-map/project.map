@@ -7,6 +7,25 @@ object project
   action: update | PUT /api/projects/:id -> project changed | /api/projects/:id
   action: delete | DELETE /api/projects/:id -> project removed | /api/projects/:id
   action: merge | POST /api/projects/:id/merge -> projects merged | /api/projects/:id/merge
+  action: rules | PUT /api/projects/:id -> project rules saved | web/src/views/ProjectRulesSettings.jsx
+
+part web/src/views/ProjectRulesSettings.jsx
+  does: Settings controls for a project's budget, machines, CLIs, branch rules, author, draft pull requests and conventions
+
+part web/src/views/projectRules.js
+  does: client shape for project rules sent with the project save
+
+part web/src/views/project-rules.css
+  does: layout, touch height and theme colours for project rules settings
+
+flow project-rules
+  given: a project is open on Settings
+  when: the user sets a budget, CLIs, machines, branch rules, author, draft pull requests and conventions, then saves
+  then: those rules are stored on the project and an empty rules form stays unrestricted
+  steps: project.rules
+  via: web/src/views/ProjectRulesSettings.jsx web/src/views/projectRules.js web/src/views/project-rules.css web/src/views/ProjectsView.jsx web/src/ui/Segmented.jsx
+  effects: writes projects.json
+  check: node --test web/src/views/projectRules.test.js # "empty project rules stay unrestricted"
 
 flow project-manage
   when: GET /api/projects, POST /api/projects, GET /api/projects/:id, PUT /api/projects/:id, DELETE /api/projects/:id, POST /api/projects/:id/merge, GET /api/projects/:id/health or GET /api/github/pulls
