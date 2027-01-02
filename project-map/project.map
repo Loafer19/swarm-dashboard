@@ -2,11 +2,12 @@
 
 object project
   does: a repository project with environment health
-  via: server/store/projects.js
+  via: server/store/projects.js server/store/project-overview.js
   action: create | POST /api/projects -> project saved | /api/projects
   action: update | PUT /api/projects/:id -> project changed | /api/projects/:id
   action: delete | DELETE /api/projects/:id -> project removed | /api/projects/:id
   action: merge | POST /api/projects/:id/merge -> projects merged | /api/projects/:id/merge
+  action: overview | GET /api/projects/:id/overview -> project health overview returned | /api/projects/:id/overview
 
 flow project-manage
   when: GET /api/projects, POST /api/projects, GET /api/projects/:id, PUT /api/projects/:id, DELETE /api/projects/:id, POST /api/projects/:id/merge, GET /api/projects/:id/health or GET /api/github/pulls
@@ -15,3 +16,15 @@ flow project-manage
   via: server/routes/projects.js server/store/projects.js server/store/github-prs.js
   effects: writes projects.json
   check: unchecked no dedicated smoke covers the project CRUD routes
+
+rule project-overview-degrade
+  rule: GitHub and Dokploy failures stay inside a 200 project overview and do not reveal secrets
+  where: server/store/project-overview.js flow:project-overview
+
+flow project-overview
+  when: GET /api/projects/:id/overview
+  then: a project health overview is returned with environment health, CI, deploy status and mission success and spend
+  never: tokens, external ids, authorization headers or gh error text are returned
+  steps: project.overview
+  via: server/routes/projects.js server/store/project-overview.js server/store/projects.js
+  check: node scripts/smoke/project-overview.mjs # "project overview aggregation"

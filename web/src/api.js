@@ -11,7 +11,8 @@ const SNAPSHOT_PATH = /^\/api\/(?:state|issues|missions|playbooks|playbook-runs|
 function isSnapshotRequest(path, opts) {
   if (typeof path !== "string" || String(opts.method || "GET").toUpperCase() !== "GET") return false;
   const p = path.split("?")[0];
-  return SNAPSHOT_PATH.test(p) && !/^\/api\/projects\/[^/]+\/health$/.test(p) && !p.endsWith("/download");
+  // Health and overview are live probes, not snapshot documents.
+  return SNAPSHOT_PATH.test(p) && !/^\/api\/projects\/[^/]+\/(?:health|overview)$/.test(p) && !p.endsWith("/download");
 }
 
 export async function api(path, opts = {}) {
@@ -125,6 +126,7 @@ export const updateProject = (id, body) => api("/api/projects/" + encodeURICompo
 export const deleteProject = (id) => api("/api/projects/" + encodeURIComponent(id), { method: "DELETE" });
 export const mergeProject = (sourceId, targetId) => api("/api/projects/" + encodeURIComponent(sourceId) + "/merge", { method: "POST", body: JSON.stringify({ targetId }) });
 export const getProjectHealth = (id, force = false) => api("/api/projects/" + encodeURIComponent(id) + "/health" + (force ? "?force=1" : ""));
+export const getProjectOverview = (id, force = false) => api("/api/projects/" + encodeURIComponent(id) + "/overview" + (force ? "?force=1" : ""));
 
 // List includes archived missions. The UI may filter them; it does not cap the list.
 export const MISSIONS_LIST_PATH = "/api/missions?includeArchived=1";
