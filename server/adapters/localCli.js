@@ -1501,7 +1501,11 @@ async function prepareWorkspace(agent, runId) {
     }
     if (!id) fail(400, "no agent to steer");
     const agent = mustAgent(id);
-    const latest = newestRun(id);
+    // Steer the run of this issue. The agent's newest run may belong to another mission.
+    const latest = opts.issueId
+      ? (state.runs.filter((r) => r.issueId === opts.issueId)
+          .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0] || null)
+      : newestRun(id);
     let prompt = text;
     if (latest && ACTIVE.has(latest.status)) {
       prompt = (latest.instruction ? latest.instruction + "\n\nFollow-up instruction:\n" : "") + text;

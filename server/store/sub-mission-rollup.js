@@ -16,6 +16,24 @@ export function integrationBranchFor(parentId) {
   return "swarm/" + id + "-integration";
 }
 
+function deliveredBranches(c) {
+  if (Array.isArray(c.deliveredBranches) && c.deliveredBranches.length) return [...new Set(c.deliveredBranches.filter(Boolean))];
+  // Only the sub-mission's own completion summary; worker transcripts mention unrelated branches.
+  const text = String(c.summary || "");
+  const found = [];
+  const re = /(?:origin\/)?\b((?:feat|feature|fix|integration)\/[A-Za-z0-9._\/-]+)/g;
+  let mm;
+  while ((mm = re.exec(text))) {
+    const b = mm[1].replace(/[.,;:)\]'"]+$/, "");
+    if (b && !found.includes(b)) found.push(b);
+  }
+  const domain = String(c.domain || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (!domain) return [];
+  // "automations" also matches "feat/project-automation-templates".
+  const stem = domain.length > 4 && domain.endsWith("s") ? domain.slice(0, -1) : domain;
+  return found.filter((b) => b.toLowerCase().split(/[^a-z0-9]+/).some((t) => t === domain || t === stem));
+}
+
 function branchesOfMission(c) {
   const out = [];
   const seen = new Set();
@@ -34,13 +52,21 @@ function branchesOfMission(c) {
       deletions: Number(ds?.deletions || 0),
     });
   };
-  for (const w of c.workers || []) {
-    if (w.role === "reviewer" || w.role === "researcher") continue;
-    add(w.branch || w.diffSummary?.branch || null, w);
-  }
   // A nested parent integrates its own children; its integration branch supersedes the raw ones.
   if (c.integration?.branch && c.integration?.status === "verified") {
     return [{ branch: c.integration.branch, workerId: c.integration.workerId || null, role: "integrator", agentName: null, status: "done", changedFiles: [], insertions: 0, deletions: 0 }];
+  }
+  // Workers often push finished work to a separate branch (for example feat/project-rules).
+  // Prefer a branch named for this domain in the completion summary over swarm/* worktree branches.
+  const delivered = deliveredBranches(c);
+  if (delivered.length) {
+    for (const b of delivered) add(b, (c.workers || []).find((w) => w.branch === b) || null);
+    return out;
+  }
+  for (const w of c.workers || []) {
+    if (w.role === "reviewer" || w.role === "researcher") continue;
+    if (w.status === "cancelled") continue;
+    add(w.branch || w.diffSummary?.branch || null, w);
   }
   return out;
 }

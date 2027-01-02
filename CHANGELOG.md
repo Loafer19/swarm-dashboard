@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Quick access to live logs via a **Live** button on running agent cards and a clickable active-runs popover on the top status strip.
 
 ### Fixed
+- Rollup parents no longer report no progress while sub-missions are running; approving such an escalation keeps the parent active until integration finishes.
 - Prevented missions and local CLI runs from adopting unrelated, already-merged, or closed PRs mentioned in tool-call file reads (such as `CHANGELOG.md`) or owned by other missions.
 
 ### Added
