@@ -17,7 +17,8 @@ import OnboardingModal, { GettingStartedCard, onboardingDismissed, setOnboarding
 import AttentionInbox from "./features/AttentionInbox.jsx";
 import SettingsDrawer from "./features/SettingsDrawer.jsx";
 import SandboxMenu from "./features/SandboxMenu.jsx";
-import { api, listProjects, listWorkers, pollEtag } from "./api.js";
+import { api, listWorkers, pollEtag } from "./api.js";
+import { listProjectsShared, prefetchProjectOverview, projectIdFromLocation } from "./projectPrefetch.js";
 import { pushToast, subscribeToast } from "./toast.js";
 import { emitWsMessage, isWsLive, onWsMessage, setWsLive } from "./wsBus.js";
 import { noteWsMessage } from "./sync.js";
@@ -368,6 +369,12 @@ export default function App() {
     })();
     return () => { alive = false; clearTimeout(timer); controller.abort(); };
   }, [sessionAttempt]);
+  // Project Overview: start analytics and overview right after the session check,
+  // without waiting for the WebSocket state that mounts the Projects view.
+  useEffect(() => {
+    if (!session?.authed) return;
+    prefetchProjectOverview(projectIdFromLocation());
+  }, [session?.authed]);
   // First visit: open the onboarding guide unless it was completed on the server or dismissed in this browser.
   useEffect(() => {
     if (!session?.authed || onboardingDismissed()) return;
@@ -399,7 +406,7 @@ export default function App() {
   useEffect(() => { localStorage.setItem("swarm.mode", mode); }, [mode]);
   useEffect(() => {
     if (!session?.authed) return;
-    listProjects().then((r) => {
+    listProjectsShared().then((r) => {
       const list = r.projects || [];
       setStoreProjects(list);
       setProject((cur) => (cur !== "all" && list.length > 0 && !list.some((p) => p.id === cur) ? "all" : cur));

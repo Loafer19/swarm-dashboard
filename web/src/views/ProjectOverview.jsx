@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { Activity, CalendarDays, CalendarRange, ChevronRight, Clock3, GitBranch, GitPullRequest, RefreshCw, Rocket, Zap } from "lucide-react";
 import { Button, Hint, PageToolbar, Segmented } from "../ui/index.js";
 import { getProjectAnalytics } from "../api.js";
+import { takePrefetched } from "../projectPrefetch.js";
 import { environmentsTooltip, healthTone, latestDeploy, ciSummary } from "./projectHealth.js";
 import {
   PERIODS, addDays, aggregateAnalytics, formatDay, formatDuration, formatTokens,
@@ -263,19 +264,26 @@ export default function ProjectOverview({ projectId, overview, error, busy, onRe
   const [loading, setLoading] = useState(true);
   const seq = useRef(0);
 
-  const load = useCallback(async (force = false) => {
+  const pollRef = useRef(null);
+  const load = useCallback(async (force = false, attempt = 0) => {
     const token = ++seq.current;
-    setLoading(true);
+    if (attempt === 0) setLoading(true);
     try {
-      const result = await getProjectAnalytics(projectId, force);
+      const prefetched = !force && attempt === 0 ? takePrefetched(projectId, "analytics") : null;
+      const result = await (prefetched || getProjectAnalytics(projectId, force));
       if (token !== seq.current) return;
       if (!result || !Array.isArray(result.missions)) throw new Error("Analytics unavailable");
       setData(result);
       setAnalyticsError("");
+      // The server answered with cached data and is refreshing it in the background.
+      if (result.refreshing && attempt < 20) {
+        clearTimeout(pollRef.current);
+        pollRef.current = setTimeout(() => { if (token === seq.current) load(false, attempt + 1); }, 1500);
+      }
     } catch {
       if (token === seq.current) setAnalyticsError("Project analytics unavailable");
     } finally {
-      if (token === seq.current) setLoading(false);
+      if (token === seq.current && attempt === 0) setLoading(false);
     }
   }, [projectId]);
 
@@ -283,7 +291,7 @@ export default function ProjectOverview({ projectId, overview, error, busy, onRe
     setData(null);
     setAnalyticsError("");
     load(false);
-    return () => { seq.current += 1; };
+    return () => { seq.current += 1; clearTimeout(pollRef.current); };
   }, [load]);
 
   const model = useMemo(() => aggregateAnalytics(data, mode, data?.generatedAt ? Date.parse(data.generatedAt) : Date.now()), [data, mode]);
@@ -347,11 +355,12 @@ export default function ProjectOverview({ projectId, overview, error, busy, onRe
           <Spark values={model.trend.map((d) => d.pulls)} color="var(--log-agent-3)" label="Pull requests opened" />
         </Stage>
 
-        <Stage id="ci" icon={GitBranch} title="CI"
+        <Stage id="ci" icon={GitBranch} title="Swarm CI"
           health={{ "data-health-card": "ci", "data-health-tone": ci.baseTone }}
-          footer={<><span>{overview ? (ci.unavailable ? "CI unavailable" : (ci.baseBranch || "Base") + " · " + ci.baseLabel) : dash}</span><span>{ciOk ? model.ci.total + " runs" + (model.ci.avgDuration != null ? " · " + formatDuration(model.ci.avgDuration) + " avg" : "") : unavailableText(data?.runs, loading && !data)}</span></>}>
-          <Value unit="passed">{ciOk ? percent(model.ci.rate) : dash}</Value>
-          <Spark values={model.trend.map((d) => d.runs)} color="var(--log-agent-1)" label="CI workflow runs" />
+          tooltip="Pass rate of CI runs on branches and pull requests created by Swarm missions. The footer shows the latest CI status of the default branch."
+          footer={<><span title="Latest CI run on the default branch">{overview ? (ci.unavailable ? "CI unavailable" : (ci.baseBranch || "Base") + " · " + ci.baseLabel) : dash}</span><span>{ciOk ? (model.ci.total ? "Swarm · " + model.ci.total + " runs" + (model.ci.avgDuration != null ? " · " + formatDuration(model.ci.avgDuration) + " avg" : "") : "No Swarm CI runs") : unavailableText(data?.runs, loading && !data)}</span></>}>
+          <Value unit="passed">{ciOk && model.ci.total ? percent(model.ci.rate) : dash}</Value>
+          <Spark values={model.trend.map((d) => d.runs)} color="var(--log-agent-1)" label="Swarm CI workflow runs" />
         </Stage>
 
         <Stage id="deploy" icon={Rocket} title="Deploy" last

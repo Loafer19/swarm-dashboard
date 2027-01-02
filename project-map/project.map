@@ -75,3 +75,10 @@ flow project-automations
   via: server/routes/projectAutomations.js server/store/automationTemplates.js server/store/triggers.js
   effects: writes table:triggers
   check: node scripts/smoke/automation-templates.mjs
+
+flow project-analytics-cache
+  when: GET /api/projects/:id/analytics refreshes a project's analytics
+  then: the analytics result and the GitHub pull request and CI run history are cached on disk so a restart does not start cold
+  via: server/store/project-overview.js
+  effects: writes project-analytics-cache.json and project-github-cache.json
+  check: node scripts/smoke/project-analytics.mjs # "project analytics aggregation"

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Project Overview loads faster: stale analytics and overview are returned immediately and refreshed in the background, analytics is kept across restarts, GitHub CI runs and pull requests are cached and updated incrementally, and analytics and overview requests start right after the session check. Duplicate project, worker and onboarding requests are removed, and GitHub pull request states, memory scopes and machines load only on the tabs that show them.
+- Project Overview CI analytics counts only CI runs on branches and pull requests created by Swarm missions. The card is labelled Swarm CI, and the default-branch CI status stays in its footer.
+
+
 ### Added
 - **Swarm review status on GitHub**: a PR review trigger with GitHub comments also publishes a `Swarm / review` commit status on the commit the review was requested for: pending while it waits for approval, runs, or waits for a decision; success when the reviewer approved; failure when the reviewer requested changes; error when the review was rejected, expired, skipped, stopped, deleted, failed, or ended without a clear verdict. The status follows the reviewer's own text and links to the mission. A new commit never inherits an earlier result. The "review started" comment is no longer posted; the final review comment stays. Swarm's CI indicators ignore this status.
 - **Project overview analytics**: a Mission → PR → CI → Deploy pipeline, an activity heatmap, token usage and duration charts, controlled by one Hour / Day / Week switch in Kyiv time.
