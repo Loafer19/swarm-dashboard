@@ -2296,12 +2296,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       role: integratorRole(),
       agentId: pickIntegratorAgent(m),
       prompt: prompt.slice(0, 4000),
+      integrator: true,
+      integratorPrompt: prompt,
       allowDuplicate: true,
       reason: feedback ? "Integration verification failed; retrying" : "All sub-missions finished; integrating their branches",
     });
     if (!w) return null;
-    w.integrator = true;
-    w.integratorPrompt = prompt.slice(0, 12000);
     m.integration = {
       ...(m.integration || {}),
       status: "running",
@@ -2378,7 +2378,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         if ((gate.conflicts && gate.conflicts.length) || gate.status === "failed") {
           problems.push("Integration gate " + gate.status + ": " + gate.summary
             + ((gate.conflicts || []).length ? " | " + gate.conflicts.map((c) => c.branch + ": " + (c.files || []).join(", ")).join(" | ") : ""));
-        } else if (gate.status === "skipped" && /repository path not found|not a git repository/i.test(String(gate.reason || ""))) {
+        } else if (gate.status === "skipped") {
           problems.push("Integration gate could not verify: " + gate.summary);
         }
       }
@@ -2422,6 +2422,8 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       w.error = null;
       w.finishedAt = null;
       w.prUrl = null;
+      // Drop the finished run so the observer follows the new run, not the previous result.
+      if (w.runId) w.runId = null;
       w.lastActivityAt = nowIso();
       w.integratorPrompt = integratorPrompt({ parent: m, records, baseRef, branch: integ.branch, feedback, openPr: wantsPr }).slice(0, 12000);
       w.prompt = w.integratorPrompt.slice(0, 4000);
@@ -2941,6 +2943,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       iteration: Math.max(1, Math.round(Number(spec.iteration) || 1)),
       parentWorkerId: spec.parentWorkerId || null,
       prompt: String(spec.prompt || m.goal).slice(0, 4000),
+      ...(spec.integrator ? { integrator: true, integratorPrompt: String(spec.integratorPrompt || spec.prompt || "").slice(0, 12000) } : {}),
       topologyNodeId: spec.nodeId || spec.topologyNodeId || modelCfg.nodeId || null,
       modelTier,
       model,
@@ -3451,7 +3454,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       '- Record agreed decisions, contracts, locked files and findings via { "type": "update_blackboard", "decisions": [], "contracts": [], "lockedFiles": [], "findings": [] }.',
       '- Send peer-to-peer messages with { "type": "send_peer_message", "from": "<role|workerId>", "to": "<role|workerId>", "message": "..." } (requires a peer edge in topology).',
       '- Delegate a domain branch to a sub-supervisor with { "type": "spawn_sub_mission", "domain": "backend|frontend|...", "title": "...", "goal": "..." }.',
-      ...(isSubMission(m) ? ["- " + CHILD_NO_PR_RULE.replace(/\n/g, " ")] : [PARENT_FLOW_RULE]),
+      ...(isSubMission(m) ? ["- " + CHILD_NO_PR_RULE.replace(/\n/g, " ")] : (m.rollupParent ? [PARENT_FLOW_RULE] : [])),
       ...(m._gateFeedback ? ['- INTEGRATION GATE BLOCKED PREVIOUS COMPLETE: resolve these merge conflicts before completing: ' + JSON.stringify(m._gateFeedback.conflicts || [])] : []),
       ...((m.fileLockConflicts || []).length ? ['- FILE LOCK CONFLICTS DETECTED: resolve or coordinate these locked-file edits before completing: ' + JSON.stringify(m.fileLockConflicts.slice(-5))] : []),
       ...MEMORY_LESSON_GUIDANCE.map((line) => "- " + line),

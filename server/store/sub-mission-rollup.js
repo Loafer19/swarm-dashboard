@@ -133,7 +133,9 @@ export function integratorPrompt({ parent, records, baseRef, branch, feedback = 
     ...childBranchLines(records),
     "",
     "CHECKLIST:",
-    "1. git fetch origin. Create (or reset, only if you created it earlier) the integration branch " + branch + " from " + base + ": `git checkout -B " + branch + " " + base + "`.",
+    feedback
+      ? "1. git fetch origin. Continue on the existing integration branch " + branch + " (`git checkout " + branch + "`); do NOT reset it to " + base + ", keep the merges already done."
+      : "1. git fetch origin. Create the integration branch " + branch + " from " + base + ": `git checkout -B " + branch + " " + base + "`.",
     "2. Merge each sub-mission branch listed above, one at a time (`git merge --no-ff <branch>`; if a branch exists only on origin use `origin/<branch>`).",
     "3. When a merge conflicts, read both sides and the sub-mission summaries, resolve the conflict so that BOTH sides' intent is kept, then commit the merge. Never drop one side's work silently.",
     "4. Run the build and light checks (e.g. `npm run build`, `node --check` on changed files, `node scripts/ui-lint.mjs`, `node scripts/map.mjs check` where they exist). Fix integration breakage.",
@@ -200,7 +202,8 @@ export async function verifyIntegrationBranch({ repoPath, baseRef, branch, integ
     if (!anc.ok) missing.push(cb);
   }
   if (missing.length) problems.push("These sub-mission branches are not merged into " + used + ": " + missing.join(", "));
-  return { ok: problems.length === 0, branch: used, ref, problems };
+  // Return the ref that was actually resolved (may be origin/<branch>) so the gate checks the same commit.
+  return { ok: problems.length === 0, branch: ref, name: used, ref, problems };
 }
 
 // Default build command when the mission has none: the repo's own build script, if any.

@@ -706,22 +706,22 @@ function MissionLineage({ mission, onOpenMission }) {
       )}
       {mission.integration && (
         <div className="flex items-center gap-1.5 flex-wrap" data-mission-integration={mission.integration.status || ""}>
-          <GitMerge size={12} className="text-white/45" />
-          <span className="text-white/55">Integration</span>
+          <GitMerge size={12} className="msn-lineage-muted" />
+          <span className="msn-lineage-muted">Integration</span>
           <span className={"msn-integration-pill is-" + (mission.integration.status || "waiting")} data-integration-status={mission.integration.status || ""}>
             {INTEGRATION_LABEL[mission.integration.status] || mission.integration.status}
           </span>
-          {mission.integration.branch && <span className="mono text-[10px] text-white/55" data-integration-branch="1"><GitBranch size={11} /> {mission.integration.branch}</span>}
+          {mission.integration.branch && <span className="mono msn-lineage-branch" data-integration-branch="1"><GitBranch size={11} /> {mission.integration.branch}</span>}
           {mission.integration.prUrl && (
-            <a className="mono text-[10px] text-accent hover:underline" href={mission.integration.prUrl} target="_blank" rel="noreferrer" data-integration-pr="1">
+            <a className="mono msn-lineage-branch text-accent hover:underline" href={mission.integration.prUrl} target="_blank" rel="noreferrer" data-integration-pr="1">
               <GitPullRequest size={11} /> PR
             </a>
           )}
-          {mission.integration.attempts > 1 && <span className="mono text-[10px] text-white/45">attempt {mission.integration.attempts}</span>}
+          {mission.integration.attempts > 1 && <span className="mono msn-lineage-branch">attempt {mission.integration.attempts}</span>}
         </div>
       )}
       {mission.integration?.lastError && mission.integration.status !== "verified" && (
-        <div className="mono text-[10px] text-amber-300/90 whitespace-pre-wrap" data-integration-error="1">{String(mission.integration.lastError).slice(0, 400)}</div>
+        <div className="mono msn-integration-error whitespace-pre-wrap" data-integration-error="1">{String(mission.integration.lastError).slice(0, 400)}</div>
       )}
     </div>
   );
