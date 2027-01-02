@@ -19,6 +19,8 @@ import MemoryManager from "../features/MemoryManager.jsx";
 import { ProjectHealthCards } from "./ProjectHealthCards.jsx";
 import { overviewErrorText } from "./projectHealth.js";
 import ProjectAutomations from "./ProjectAutomations.jsx";
+import ProjectRulesSettings from "./ProjectRulesSettings.jsx";
+import { rulesFieldErrors, rulesFromProject, rulesPayload } from "./projectRules.js";
 
 const COLORS = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
 
@@ -410,7 +412,7 @@ function ProjectReposTab({ project, workers = [], onSaved }) {
   );
 }
 
-function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scopes, topologies, onSaved, onDeleted, onMerged }) {
+function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scopes, topologies, nodes = [], onSaved, onDeleted, onMerged }) {
   const [name, setName] = useState(project.name || "");
   const [description, setDescription] = useState(project.description || "");
   const [color, setColor] = useState(project.color || COLORS[0]);
@@ -420,6 +422,8 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   const [selfCheck, setSelfCheck] = useState(project.selfCheck !== false);
   const [envs, setEnvs] = useState(() => (project.environments || []).map((e) => ({ ...e })));
   const [agentEnvRows, setAgentEnvRows] = useState(() => Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
+  const [rules, setRules] = useState(() => rulesFromProject(project));
+  const [rulesErrors, setRulesErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [delErr, setDelErr] = useState("");
@@ -439,6 +443,8 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
     setSelfCheck(project.selfCheck !== false);
     setEnvs((project.environments || []).map((e) => ({ ...e })));
     setAgentEnvRows(Object.entries(project.agentEnv || {}).map(([key, value]) => ({ key, value: String(value ?? "") })));
+    setRules(rulesFromProject(project));
+    setRulesErrors({});
     setErr("");
     setDelErr("");
     setMergeConfirm(false);
@@ -456,6 +462,12 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   const removeAgentEnv = (idx) => setAgentEnvRows((xs) => xs.filter((_, i) => i !== idx));
 
   const save = async () => {
+    const nextRulesErrors = rulesFieldErrors(rules);
+    setRulesErrors(nextRulesErrors);
+    if (Object.keys(nextRulesErrors).length) {
+      setErr("Check the rules");
+      return;
+    }
     setBusy(true);
     setErr("");
     try {
@@ -469,6 +481,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
         selfCheck,
         environments: envs,
         agentEnv: Object.fromEntries(agentEnvRows.map((r) => [String(r.key || "").trim(), String(r.value ?? "")]).filter(([k]) => k)),
+        rules: rulesPayload(rules),
       });
       pushToast({ ok: true, text: "Project settings saved" });
       onSaved?.(res.project);
@@ -493,7 +506,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
   };
 
   return (
-    <div className="space-y-4 max-w-4xl">
+    <div className="space-y-4">
       <section className="glass p-4 space-y-3">
         <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">General</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -562,6 +575,12 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
         <div className="mono text-[10px] text-white/40">Saved with “Save changes”. Default: On.</div>
       </section>
 
+      <ProjectRulesSettings
+        value={rules}
+        errors={rulesErrors}
+        nodes={nodes}
+        onChange={(next) => { setRules(next); setRulesErrors({}); if (err === "Check the rules") setErr(""); }}
+      />
 
       <section className="glass p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1369,6 +1388,7 @@ export default function ProjectsView({
           missionCount={pMissions.length}
           scopes={scopes}
           topologies={topologies}
+          nodes={workers}
           onSaved={() => loadAll()}
           onDeleted={() => { loadAll(); onSubView?.("all"); }}
           onMerged={(targetProj) => {

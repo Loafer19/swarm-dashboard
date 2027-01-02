@@ -1,0 +1,243 @@
+.project-rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.project-rules-kicker {
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.22em;
+  color: var(--accent);
+}
+
+.project-rules-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.project-rules-idle,
+.project-rules-static {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.project-rules-static {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  box-sizing: border-box;
+}
+
+.project-rules .ui-field-label {
+  width: 100%;
+}
+
+.project-rules .topo-seg.sw-chips {
+  width: 100%;
+  align-self: stretch;
+  padding: 0;
+  gap: 0;
+  box-sizing: border-box;
+}
+
+.project-rules .topo-seg.sw-chips button + button {
+  box-shadow: inset 1px 0 0 var(--border);
+}
+
+.project-rules-cols-1 .topo-seg.sw-chips { grid-template-columns: minmax(0, 1fr); }
+.project-rules-cols-2 .topo-seg.sw-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.project-rules-cols-3 .topo-seg.sw-chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.project-rules-cols-n .topo-seg.sw-chips { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+
+.project-rules .topo-seg.sw-chips button {
+  overflow: hidden;
+}
+
+.project-rules .topo-seg.sw-chips button:not(.on) {
+  background: transparent;
+}
+
+.project-rules .topo-seg.sw-chips button:hover:not(.on) {
+  background: color-mix(in srgb, var(--text) 6%, var(--surface-1));
+  color: var(--text);
+}
+
+.project-rules .topo-seg.sw-chips button.on,
+.project-rules .topo-seg.sw-chips button.on:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 400;
+}
+
+.project-rules .topo-seg.sw-chips button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-rules-branches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.project-rules-branch {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.project-rules-branch-remove {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.project-rules .project-rules-icon-btn {
+  width: var(--control-h);
+  padding: 0;
+}
+
+.project-rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.project-rules-picker {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.project-rules-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.project-rules-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-h);
+  min-width: 0;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.project-rules-menu button + button {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+
+.project-rules-menu button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.project-rules-menu button svg { flex-shrink: 0; }
+
+.project-rules-menu button:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.project-rules-menu button.on,
+.project-rules-menu button.on:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 400;
+}
+
+[data-theme="anime"] .project-rules .topo-seg.sw-chips button.on,
+[data-theme="paper"] .project-rules .topo-seg.sw-chips button.on,
+[data-theme="anime"] .project-rules .topo-seg.sw-chips button.on:hover,
+[data-theme="paper"] .project-rules .topo-seg.sw-chips button.on:hover,
+[data-theme="anime"] .project-rules-menu button.on,
+[data-theme="paper"] .project-rules-menu button.on,
+[data-theme="anime"] .project-rules-menu button.on:hover,
+[data-theme="paper"] .project-rules-menu button.on:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-1));
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 400;
+}
+
+[data-theme="anime"] .project-rules .topo-seg.sw-chips button + button.on,
+[data-theme="paper"] .project-rules .topo-seg.sw-chips button + button.on,
+[data-theme="anime"] .project-rules .topo-seg.sw-chips button + button.on:hover,
+[data-theme="paper"] .project-rules .topo-seg.sw-chips button + button.on:hover {
+  box-shadow: inset 1px 0 0 var(--border), inset 0 0 0 1px var(--accent);
+}
+
+@media (min-width: 721px) and (pointer: fine) {
+  .project-rules .ui-input:not(.ui-textarea),
+  .project-rules .topo-seg.sw-chips,
+  .project-rules-picker,
+  .project-rules-static,
+  .project-rules .project-rules-icon-btn {
+    height: var(--control-h);
+    min-height: var(--control-h);
+  }
+  .project-rules .topo-seg.sw-chips button {
+    min-height: 0;
+    height: 100%;
+  }
+}
+
+@media (max-width: 639px) {
+  .project-rules { padding: var(--space-3); }
+  .project-rules-branch { grid-template-columns: minmax(0, 1fr); }
+  .project-rules-branch-remove .project-rules-label-spacer { display: none; }
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  .project-rules .ui-input,
+  .project-rules .topo-seg.sw-chips button,
+  .project-rules .ui-btn,
+  .project-rules-picker,
+  .project-rules-static,
+  .project-rules-menu button,
+  .project-rules .project-rules-icon-btn {
+    min-height: var(--touch-min);
+  }
+  .project-rules .ui-input:not(.ui-textarea),
+  .project-rules-picker,
+  .project-rules-static,
+  .project-rules .project-rules-icon-btn {
+    height: var(--touch-min);
+  }
+  .project-rules .topo-seg.sw-chips button {
+    height: auto;
+  }
+  .project-rules .project-rules-icon-btn { width: var(--touch-min); }
+}
