@@ -241,3 +241,19 @@
   }
   .project-rules .project-rules-icon-btn { width: var(--touch-min); }
 }
+
+/* Selected rule options use theme text on a tinted background in every theme. */
+.project-rules .topo-seg.sw-chips button.on,
+.project-rules .topo-seg.sw-chips button.on:hover,
+.project-rules-menu button.on,
+.project-rules-menu button.on:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-1));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.project-rules .topo-seg.sw-chips button.on span,
+.project-rules .topo-seg.sw-chips button.on svg,
+.project-rules-menu button.on span {
+  color: inherit;
+}
