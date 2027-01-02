@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Project overview analytics**: a Mission → PR → CI → Deploy pipeline, an activity heatmap, token usage and duration charts, controlled by one Hour / Day / Week switch in Kyiv time.
 - **Project health**: a project's Overview shows environment status and latency, default-branch CI, the latest deploy, and mission success with spend for the last 7 and 30 days.
 - **Project automations**: on a project, turn on PR review or a weekly audit for that project's default repository. A trigger that already covers the repository stays as it is, and only a template-created trigger can be turned off.
 - **Project rules** on a project's Settings tab: a default mission budget, allowed machines and CLIs (Grok, Claude, Codex), branch base rules, commit author, draft pull requests, and conventions. Projects without rules keep the current behaviour.
@@ -23,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Trigger option **Require approval before launch**: cron, webhook and event fires wait as `waiting_approval` in the Attention Inbox and in Telegram with Approve / Reject, expire after a configurable time (default 24 hours), and launch once when approved.
 
 ### Changed
+- Project Overview no longer repeats mission and artifact lists; environments and project setup are in Settings. All projects no longer shows the bottom recent missions and environments cards.
 - Missions and playbooks open pull requests as drafts by default (`gh pr create --draft`); mark a PR ready for review to start the Swarm review.
 - The Release workflow titles each GitHub Release "vX.Y.Z — <summary>" from the first line under the version heading in this changelog.
 

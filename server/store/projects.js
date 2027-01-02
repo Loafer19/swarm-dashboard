@@ -6,7 +6,7 @@ import { openDatabase, readMissionArchive } from "./db.js";
 import { sanitizeAgentEnvMap } from "./agent-env.js";
 import { healthChecksAllowPrivate, probeHealthUrl } from "../runtime/health-url.js";
 import { normalizeCiGate } from "./ci-gate.js";
-import { clearProjectOverviewCache, getProjectOverview } from "./project-overview.js";
+import { clearProjectOverviewCache, getProjectAnalytics, getProjectOverview } from "./project-overview.js";
 
 // Worker self-check before review: on unless explicitly disabled.
 export function normalizeSelfCheck(value) {
@@ -865,6 +865,14 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     });
   }
 
+  function analytics(id, { force = false } = {}) {
+    return getProjectAnalytics(id, {
+      getProject: (pid) => get(pid),
+      force,
+      listMissions: () => (missionsRef && typeof missionsRef.list === "function" ? missionsRef.list() : []),
+    });
+  }
+
   async function checkHealth(id, { force = false } = {}) {
     const project = get(id);
     const envs = project.environments || [];
@@ -892,6 +900,7 @@ export function createProjects({ memoryScopes = null, topologies = null, mission
     remove,
     merge,
     overview,
+    analytics,
     checkHealth,
     inferProjectIdsForMission,
     setMissions,

@@ -1,22 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, CheckCircle2, Database, ExternalLink, Folder, FolderGit2,
+  ArrowLeft, ArrowRight, Database, ExternalLink, Folder, FolderGit2,
   GitBranch, GitPullRequest, Globe, LayoutGrid, Plus, Server, Settings,
-  Pencil, Sparkles, Trash2, Workflow, X, XCircle, AlertCircle,
+  Pencil, Sparkles, Trash2, Workflow, X,
 } from "lucide-react";
 import {
-  api, createProject, deleteProject, getProjectHealth, getProjectOverview, listProjects, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,
+  api, createProject, deleteProject, getProjectOverview, listProjects, listWorkers, mergeProject, missionIsArchived, MISSIONS_LIST_PATH, updateProject,
 } from "../api.js";
 import { ago, fmtCost, fmtNum } from "../App.jsx";
 import { pushToast } from "../toast.js";
 import { Badge, Button, ConfirmDeleteButton, CopyButton, EmptyState, Input, Modal, PageHeader, DetailHeader, DetailBack, Select, Textarea } from "../ui/index.js";
-import WorkGrid from "../features/WorkGrid.jsx";
 import { LoadError } from "../ui/LoadError.jsx";
 import { ArtifactList } from "../ui/ArtifactList.jsx";
 import { onWsMessage } from "../wsBus.js";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
-import { ProjectHealthCards } from "./ProjectHealthCards.jsx";
+import ProjectOverview from "./ProjectOverview.jsx";
 import { overviewErrorText } from "./projectHealth.js";
 import ProjectAutomations from "./ProjectAutomations.jsx";
 import ProjectRulesSettings from "./ProjectRulesSettings.jsx";
@@ -93,24 +92,6 @@ function missionStatusTone(st) {
   if (st === "waiting_human") return "stuck";
   if (st === "failed") return "error";
   return "paused";
-}
-
-function HealthPill({ check }) {
-  if (!check || check.status === "unknown") {
-    return <Badge variant="paused"><AlertCircle size={10} strokeWidth={1.75} /> unknown</Badge>;
-  }
-  if (check.status === "ok") {
-    return (
-      <Badge variant="idle">
-        <CheckCircle2 size={10} strokeWidth={1.75} /> LIVE{check.latencyMs != null ? " · " + check.latencyMs + "ms" : ""}
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="error">
-      <XCircle size={10} strokeWidth={1.75} /> DOWN{check.error ? " · " + check.error : ""}
-    </Badge>
-  );
 }
 
 function NewProjectModal({ scopes, topologies, onClose, onCreated }) {
@@ -582,7 +563,7 @@ function ProjectSettingsTab({ project, allProjects = [], missionCount = 0, scope
         onChange={(next) => { setRules(next); setRulesErrors({}); if (err === "Check the rules") setErr(""); }}
       />
 
-      <section className="glass p-4 space-y-3">
+      <section className="glass p-4 space-y-3" data-project-environments="1">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="mono text-[10px] uppercase tracking-[0.22em] text-accent">Environments</div>
@@ -742,17 +723,6 @@ export default function ProjectsView({
   const [overviewError, setOverviewError] = useState("");
   const [overviewBusy, setOverviewBusy] = useState(false);
   const overviewSeq = useRef(0);
-  const [listHealth, setListHealth] = useState({});
-  const envProjectKey = projects.filter((p) => (p.environments || []).length).map((p) => p.id).join(",");
-  useEffect(() => {
-    if (subView !== "all" || !envProjectKey) return undefined;
-    let cancelled = false;
-    const load = () => Promise.all(envProjectKey.split(",").map((id) => getProjectHealth(id, false).then((r) => [id, r]).catch(() => [id, null])))
-      .then((rows) => { if (!cancelled) setListHealth(Object.fromEntries(rows)); });
-    load();
-    const t = setInterval(load, 60000);
-    return () => { cancelled = true; clearInterval(t); };
-  }, [subView, envProjectKey]);
   const [noteKey, setNoteKey] = useState("");
   const [noteText, setNoteText] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
@@ -947,50 +917,6 @@ export default function ProjectsView({
           })}
         </div>
 
-        {!loading && !loadError && (missions.length > 0 || projects.some((p) => (p.environments || []).length > 0)) && (
-          <div className="proj-recent" data-projects-recent="1">
-            <section className="glass p-4">
-              <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Recent missions · all projects</div>
-              {missions.length === 0 ? <div className="text-xs text-white/40 py-2">No missions yet.</div> : (
-                <div>
-                  {[...missions].sort((a, b) => new Date(b.finishedAt || b.startedAt || b.createdAt || 0) - new Date(a.finishedAt || a.startedAt || a.createdAt || 0)).slice(0, 8).map((m) => {
-                    const names = (m.projectIds || []).map((id) => projects.find((p) => p.id === id)?.name).filter(Boolean);
-                    return (
-                      <button key={m.id} type="button" className="proj-recent-row" onClick={() => onOpenMission?.(m.id)} data-recent-mission={m.id} data-mission-archived={missionIsArchived(m) ? "1" : "0"}>
-                        <span className="min-w-0">
-                          <span className="block text-xs font-medium truncate">{m.title}</span>
-                          <span className="mono text-[10px] text-white/45">{names.length ? names.join(" · ") : "Unassigned"} · {(m.workers || []).length} workers</span>
-                        </span>
-                        <span className="mono text-[10px] text-white/40">{ago(m.finishedAt || m.startedAt || m.createdAt)}</span>
-                        <Badge variant={missionStatusTone(m.status)}>{m.status}</Badge>
-                        {missionIsArchived(m) && <Badge variant="paused">Archived</Badge>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-            <section className="glass p-4">
-              <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45 mb-2">Environments</div>
-              {projects.every((p) => !(p.environments || []).length) ? <div className="text-xs text-white/40 py-2">No environments configured.</div> : (
-                <div className="divide-y divide-white/[0.06]">
-                  {projects.flatMap((p) => (p.environments || []).map((env) => {
-                    const chk = (listHealth[p.id]?.environments || []).find((c) => c.envId === env.id);
-                    return (
-                      <div key={p.id + env.id} className="py-2 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium truncate">{p.name} · {env.name}</div>
-                          {env.url && <a href={env.url} target="_blank" rel="noopener noreferrer" className="mono text-[10px] text-white/45 hover:text-accent truncate block">{env.url}</a>}
-                        </div>
-                        <HealthPill check={chk} />
-                      </div>
-                    );
-                  }))}
-                </div>
-              )}
-            </section>
-          </div>
-        )}
 
         {newOpen && (
           <NewProjectModal
@@ -1088,172 +1014,15 @@ export default function ProjectsView({
 
       {/* === OVERVIEW TAB === */}
       {tab === "overview" && (
-        <div className="space-y-4">
-          <ProjectHealthCards
-            overview={overview}
-            error={overviewError}
-            busy={overviewBusy}
-            onRefresh={() => fetchOverview(activeProject.id, true)}
-          />
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* Left column */}
-            <div className="lg:col-span-7 space-y-4 min-w-0">
-              <section className="glass p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Missions</div>
-                  <button type="button" onClick={() => setTab("missions")} className="mono text-[11px] text-accent hover:underline inline-flex items-center gap-1">
-                    View all {pMissions.length} <ArrowRight size={11} />
-                  </button>
-                </div>
-                {pMissions.length === 0 ? (
-                  <div className="text-xs text-white/40 py-2">No missions linked to this project yet.</div>
-                ) : (
-                  <div className="divide-y divide-white/[0.06]">
-                    {pMissions.slice(0, 5).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onOpenMission?.(m.id)}
-                        className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-white/[0.03] px-1.5 -mx-1.5 rounded transition"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-white/90 truncate">{m.title}</div>
-                          <div className="mono text-[10px] text-white/40 mt-0.5">
-                            {m.topologyName || "Default"} · cycle {m.cycle || 0}/{m.maxCycles || 0} · {ago(m.startedAt || m.createdAt)}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <Badge variant={missionStatusTone(m.status)}>{m.status}</Badge>
-                          {missionIsArchived(m) && <Badge variant="paused">Archived</Badge>}
-                          {m.prUrl && <Badge variant="running">{prLabel(m.prUrl)}</Badge>}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section className="glass p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Artifacts · Auto-linked from missions</div>
-                  <button type="button" onClick={() => setTab("artifacts")} className="mono text-[11px] text-accent hover:underline inline-flex items-center gap-1">
-                    View all <ArrowRight size={11} />
-                  </button>
-                </div>
-                {prs.length === 0 && branches.length === 0 ? (
-                  <div className="text-xs text-white/40 py-2">Pull requests and branches created by missions will appear here automatically.</div>
-                ) : (
-                  <div className="divide-y divide-white/[0.06]">
-                    {prs.slice(0, 5).map((pr) => (
-                      <div key={pr.url} className="py-2 flex items-center justify-between gap-2">
-                        <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-xs text-white/90 hover:text-accent inline-flex items-center gap-1.5 min-w-0">
-                          <GitPullRequest size={13} className="text-accent shrink-0" />
-                          <span className="truncate font-medium">{pr.label} · {pr.missionTitle}</span>
-                          <ExternalLink size={11} className="shrink-0 opacity-60" />
-                        </a>
-                        <PullStateBadge info={pullStates[pr.url]} fallback={pr.status} />
-                      </div>
-                    ))}
-                    {branches.slice(0, 3).map((b) => (
-                      <div key={b.branch} className="py-2 flex items-center justify-between gap-2">
-                        <div className="text-xs text-white/75 inline-flex items-center gap-1.5 min-w-0">
-                          <GitBranch size={13} className="text-white/45 shrink-0" />
-                          <span className="mono truncate">{b.branch}</span>
-                        </div>
-                        <span className="mono text-[10px] text-white/40 shrink-0">{b.agentName}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <WorkGrid
-                missions={pMissions}
-                projects={[activeProject]}
-                state={state}
-                compact
-              />
-            </div>
-
-            {/* Right column */}
-            <div className="lg:col-span-5 space-y-4 min-w-0">
-              <section className="glass p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Environments</div>
-                  <button type="button" onClick={() => setTab("settings")} className="mono text-[11px] text-accent hover:underline">+ Edit</button>
-                </div>
-                {(activeProject.environments || []).length === 0 ? (
-                  <div className="text-xs text-white/40">No environments configured. Add production/staging URLs in Settings.</div>
-                ) : (
-                  <div className="space-y-2">
-                    {(activeProject.environments || []).map((env) => (
-                      <div key={env.id} className="p-2.5 rounded border border-[var(--border)] bg-[var(--surface-1)] space-y-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <Globe size={13} className="text-accent shrink-0" />
-                          <span className="text-xs font-semibold text-[var(--text)] truncate">{env.name}</span>
-                          {env.provider && <span className="mono text-[10px] text-[var(--text-muted)] border border-[var(--border)] rounded px-1">{env.provider}</span>}
-                        </div>
-                        <div className="mono text-[10px] text-[var(--text-muted)]">
-                          {env.url ? (
-                            <a href={env.url} target="_blank" rel="noopener noreferrer" className="hover:text-accent truncate inline-flex items-center gap-1">
-                              <span className="truncate">{env.url}</span>
-                              <ExternalLink size={10} className="shrink-0" />
-                            </a>
-                          ) : <span>No URL</span>}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              <section className="glass p-3.5 space-y-3" data-overview-summary="1">
-                <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Project Setup</div>
-
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="text-white/55">Repositories</div>
-                    <div className="text-white/90 font-medium truncate mt-0.5">
-                      {(activeProject.repos || []).length === 0
-                        ? "None linked"
-                        : ((activeProject.repos.find((r) => r.isDefault) || activeProject.repos[0]).slug
-                          || (activeProject.repos.find((r) => r.isDefault) || activeProject.repos[0]).path)
-                          + ((activeProject.repos || []).length > 1 ? " +" + ((activeProject.repos || []).length - 1) : "")}
-                    </div>
-                  </div>
-                  <button type="button" onClick={() => setTab("repos")} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
-                    Manage <ArrowRight size={11} />
-                  </button>
-                </div>
-
-                <div className="border-t border-white/[0.06] pt-2.5 flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="text-white/55">Memory</div>
-                    <div className="mono text-[11px] text-white/85 mt-0.5">
-                      Project: <span className="text-accent">{linkedScope?.items?.length || 0}</span> · Global: {globalScope?.items?.length || 0} · Domains: {domainScopes.length}
-                    </div>
-                  </div>
-                  <button type="button" onClick={() => setTab("memory")} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
-                    Open <ArrowRight size={11} />
-                  </button>
-                </div>
-
-                <div className="border-t border-white/[0.06] pt-2.5 flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="text-white/55">Default Topology</div>
-                    <div className="text-white/90 font-medium truncate mt-0.5">
-                      {topo ? topo.name : "Not set"}
-                    </div>
-                  </div>
-                  <button type="button" onClick={() => onOpenTopology?.(topo?.id)} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
-                    Studio <ArrowRight size={11} />
-                  </button>
-                </div>
-              </section>
-            </div>
-          </div>
-        </div>
+        <ProjectOverview
+          key={activeProject.id}
+          projectId={activeProject.id}
+          overview={overview}
+          error={overviewError}
+          busy={overviewBusy}
+          onRefresh={() => fetchOverview(activeProject.id, true)}
+          onOpenSettings={() => setTab("settings")}
+        />
       )}
 
       {/* === MISSIONS TAB === */}
@@ -1382,6 +1151,82 @@ export default function ProjectsView({
 
       {/* === SETTINGS TAB === */}
       {tab === "settings" && (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <section className="glass p-3.5 space-y-2.5" data-settings-environment="1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Environments</div>
+                  <button type="button" onClick={() => document.querySelector("[data-project-environments]")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="mono text-[11px] text-accent hover:underline">Edit</button>
+                </div>
+                {(activeProject.environments || []).length === 0 ? (
+                  <div className="text-xs text-white/40">No environments configured. Add production/staging URLs in Settings.</div>
+                ) : (
+                  <div className="space-y-2">
+                    {(activeProject.environments || []).map((env) => (
+                      <div key={env.id} className="p-2.5 rounded border border-[var(--border)] bg-[var(--surface-1)] space-y-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Globe size={13} className="text-accent shrink-0" />
+                          <span className="text-xs font-semibold text-[var(--text)] truncate">{env.name}</span>
+                          {env.provider && <span className="mono text-[10px] text-[var(--text-muted)] border border-[var(--border)] rounded px-1">{env.provider}</span>}
+                        </div>
+                        <div className="mono text-[10px] text-[var(--text-muted)]">
+                          {env.url ? (
+                            <a href={env.url} target="_blank" rel="noopener noreferrer" className="hover:text-accent truncate inline-flex items-center gap-1">
+                              <span className="truncate">{env.url}</span>
+                              <ExternalLink size={10} className="shrink-0" />
+                            </a>
+                          ) : <span>No URL</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="glass p-3.5 space-y-3" data-overview-summary="1">
+                <div className="mono text-[10px] uppercase tracking-[0.22em] text-white/45">Project Setup</div>
+
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-white/55">Repositories</div>
+                    <div className="text-white/90 font-medium truncate mt-0.5">
+                      {(activeProject.repos || []).length === 0
+                        ? "None linked"
+                        : ((activeProject.repos.find((r) => r.isDefault) || activeProject.repos[0]).slug
+                          || (activeProject.repos.find((r) => r.isDefault) || activeProject.repos[0]).path)
+                          + ((activeProject.repos || []).length > 1 ? " +" + ((activeProject.repos || []).length - 1) : "")}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setTab("repos")} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
+                    Manage <ArrowRight size={11} />
+                  </button>
+                </div>
+
+                <div className="border-t border-white/[0.06] pt-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-white/55">Memory</div>
+                    <div className="mono text-[11px] text-white/85 mt-0.5">
+                      Project: <span className="text-accent">{linkedScope?.items?.length || 0}</span> · Global: {globalScope?.items?.length || 0} · Domains: {domainScopes.length}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setTab("memory")} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
+                    Open <ArrowRight size={11} />
+                  </button>
+                </div>
+
+                <div className="border-t border-white/[0.06] pt-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-white/55">Default Topology</div>
+                    <div className="text-white/90 font-medium truncate mt-0.5">
+                      {topo ? topo.name : "Not set"}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => onOpenTopology?.(topo?.id)} className="mono text-[11px] text-accent hover:underline shrink-0 inline-flex items-center gap-1">
+                    Studio <ArrowRight size={11} />
+                  </button>
+                </div>
+              </section>
+        </div>
         <ProjectSettingsTab
           project={activeProject}
           allProjects={projects}
@@ -1402,6 +1247,7 @@ export default function ProjectsView({
             }
           }}
         />
+      </div>
       )}
       {newOpen && (
         <NewProjectModal
