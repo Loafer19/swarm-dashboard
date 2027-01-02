@@ -690,8 +690,8 @@ function MissionLineage({ mission, onOpenMission }) {
       )}
       {children.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap" data-lineage-children="1">
-          <ArrowRight size={12} className="text-white/45" />
-          <span className="text-white/55">{children.some((c) => c.followUp) ? "Follow-up missions:" : "Sub-missions:"}</span>
+          <ArrowRight size={12} className="msn-lineage-muted" />
+          <span className="msn-lineage-muted">{children.some((c) => c.followUp) ? "Follow-up missions:" : "Sub-missions:"}</span>
           {children.map((c) => (
             <button key={c.id} type="button" className="msn-result-worker mono" onClick={() => onOpenMission(c.id)} data-lineage-child={c.id} title={(c.branches || []).join(", ")}>
               {c.title} <span className={"msn-lineage-status is-" + c.status}>· {c.status}</span>

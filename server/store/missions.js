@@ -12,7 +12,7 @@ import { runIntegrationGate } from "./integration-gate.js";
 import {
   isSubMission, integrationBranchFor, subMissionDescendants, collectChildBranchRecords, childrenState,
   integratorPrompt, CHILD_NO_PR_RULE, PARENT_FLOW_RULE, MAX_INTEGRATOR_ATTEMPTS, TERMINAL_MISSION,
-  verifyIntegrationBranch, defaultBuildCmd,
+  verifyIntegrationBranch,
 } from "./sub-mission-rollup.js";
 import { getActiveAdapter } from "../adapters/registry.js";
 import { diffStatOf, stripToolOutputLines } from "./run-preview.js";
@@ -1804,7 +1804,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       ...(m.repoPath ? ["Repository: " + m.repoPath + (m.integrationGate?.baseRef ? " (baseRef: " + m.integrationGate.baseRef + ")" : "")] : []),
       "Worker role: " + w.role + " (iteration #" + w.iteration + ") · " + tierLine,
       "",
-      w.prompt,
+      w.integrator ? "Follow the INTEGRATOR instructions at the end of this prompt." : w.prompt,
       ...(mailBlock ? ["", mailBlock] : []),
       ...(lockDirective ? ["", lockDirective] : []),
       "",
@@ -2365,13 +2365,13 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     } else {
       const v = await verifyIntegrationBranch({ repoPath, baseRef, branch: integ.branch, integratorBranch: w.branch || null, childBranches });
       problems = v.problems;
-      if (v.branch) branch = v.branch;
+      if (v.name) branch = v.name;
       if (v.ok && m.requireIntegrationGate !== false) {
         const gate = await runIntegrationGate({
           repoPath,
           baseRef,
           branches: [branch],
-          buildCmd: defaultBuildCmd(repoPath, m.buildCmd || null),
+          buildCmd: m.buildCmd || null,
           adapterMode: m.adapterMode,
         });
         m.integrationGate = gate;
@@ -2458,8 +2458,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       m.integration = { ...m.integration, status: "verifying", updatedAt: nowIso() };
       verifyIntegration(m, w).catch((e) => {
         recordDecision(m, { action: "integration_failed", summary: "Integration verification error: " + String(e.message || e).slice(0, 200) });
+        m.integration = { ...(m.integration || {}), status: "failed", lastError: "Verification error: " + String(e.message || e).slice(0, 300), updatedAt: nowIso() };
         m._needsDecision = true;
         save();
+        broadcast(m);
+        if (m.status === "running") escalateToHuman(m, "Integration verification errored: " + String(e.message || e).slice(0, 300) + ". Nudge to retry the integrator.", "Sub-mission integration verification error");
       });
     } else if (FAIL_WORKER.has(w.status) || w.status === "cancelled" || w.status === "failed") {
       const attempts = Number(m.integration.attempts || 1);
@@ -4930,6 +4933,17 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!ACTIVE_MISSION.has(m.status)) { const e = new Error("mission is not active"); e.status = 409; throw e; }
     m.pendingNudges = m.pendingNudges || [];
     m.pendingNudges.push({ message: text.slice(0, 1000), via, at: nowIso() });
+    if (m.rollupParent && m.integration && ["failed", "children_failed"].includes(m.integration.status) && ACTIVE_MISSION.has(m.status)) {
+      const feedback = "Owner nudge: " + text.slice(0, 800) + (m.integration.lastError ? "\n\nLast verification error:\n" + String(m.integration.lastError).slice(0, 1500) : "");
+      m.integration = { ...m.integration, status: "retrying", attempts: 0 };
+      try {
+        if (spawnIntegrator(m, { feedback })) recordDecision(m, { action: "retry_integrator", summary: "Owner nudge restarted the integrator" });
+        else m.integration.status = "failed";
+      } catch (e) {
+        m.integration.status = "failed";
+        recordDecision(m, { action: "error", summary: "Integrator restart failed: " + String(e.message || e).slice(0, 200) });
+      }
+    }
     // Keep supervisor control after a human intervention, even after the nudge is delivered.
     if (isReportOnlyAudit(m)) m.auditNudged = true;
     recordDecision(m, {
