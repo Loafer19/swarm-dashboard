@@ -6522,3 +6522,16 @@ table.tm-matrix { border-collapse: separate; border-spacing: 0; width: auto; }
     min-height: var(--touch-min, 44px);
   }
 }
+
+/* Sub-mission rollup: child branches and integration status */
+.msn-lineage-muted { color: var(--text-muted); }
+.msn-lineage-branch { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; color: var(--text-muted); font-size: var(--font-size-2xs); }
+.msn-lineage-status { margin-left: 2px; color: var(--text-muted); }
+.msn-lineage-status.is-done { color: var(--accent); }
+.msn-lineage-status.is-running { color: var(--text); }
+.msn-integration-pill { display: inline-flex; align-items: center; min-height: 20px; padding: 0 var(--space-2); border-radius: var(--radius-md); font-family: var(--font-mono, monospace); font-size: var(--font-size-2xs); border: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent); color: var(--text-muted); }
+.msn-integration-pill.is-running, .msn-integration-pill.is-verifying, .msn-integration-pill.is-retrying { color: var(--text); border-color: color-mix(in srgb, var(--text) 45%, transparent); }
+.msn-integration-pill.is-verified { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.msn-integration-pill.is-failed, .msn-integration-pill.is-children_failed { color: var(--status-error); border-color: var(--status-error); }
+.msn-integration-error { color: var(--status-warn); font-size: var(--font-size-2xs); }
+[data-mission-integration] a, [data-mission-integration] span { display: inline-flex; align-items: center; gap: 3px; }

@@ -656,6 +656,16 @@ function NewMissionModal({
   );
 }
 
+const INTEGRATION_LABEL = {
+  waiting_children: "waiting for sub-missions",
+  children_failed: "sub-mission failed",
+  running: "integrator working",
+  verifying: "verifying",
+  retrying: "retrying",
+  verified: "verified",
+  failed: "failed",
+};
+
 function MissionLineage({ mission, onOpenMission }) {
   const parent = mission.parentMissionId ? (mission.parentMission || { id: mission.parentMissionId }) : null;
   const children = Array.isArray(mission.childMissions) ? mission.childMissions : [];
@@ -680,14 +690,38 @@ function MissionLineage({ mission, onOpenMission }) {
       )}
       {children.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap" data-lineage-children="1">
-          <ArrowRight size={12} className="text-white/45" />
-          <span className="text-white/55">{children.some((c) => c.followUp) ? "Follow-up missions:" : "Child missions:"}</span>
+          <ArrowRight size={12} className="msn-lineage-muted" />
+          <span className="msn-lineage-muted">{children.some((c) => c.followUp) ? "Follow-up missions:" : "Sub-missions:"}</span>
           {children.map((c) => (
-            <button key={c.id} type="button" className="msn-result-worker mono" onClick={() => onOpenMission(c.id)} data-lineage-child={c.id}>
-              {c.title} <span className="text-white/40">· {c.status}</span>
+            <button key={c.id} type="button" className="msn-result-worker mono" onClick={() => onOpenMission(c.id)} data-lineage-child={c.id} title={(c.branches || []).join(", ")}>
+              {c.title} <span className={"msn-lineage-status is-" + c.status}>· {c.status}</span>
+              {(c.branches || []).length > 0 && (
+                <span className="msn-lineage-branch" data-lineage-child-branch={c.id}>
+                  <GitBranch size={11} /> {(c.branches || []).length === 1 ? c.branches[0] : (c.branches || []).length + " branches"}
+                </span>
+              )}
             </button>
           ))}
         </div>
+      )}
+      {mission.integration && (
+        <div className="flex items-center gap-1.5 flex-wrap" data-mission-integration={mission.integration.status || ""}>
+          <GitMerge size={12} className="msn-lineage-muted" />
+          <span className="msn-lineage-muted">Integration</span>
+          <span className={"msn-integration-pill is-" + (mission.integration.status || "waiting")} data-integration-status={mission.integration.status || ""}>
+            {INTEGRATION_LABEL[mission.integration.status] || mission.integration.status}
+          </span>
+          {mission.integration.branch && <span className="mono msn-lineage-branch" data-integration-branch="1"><GitBranch size={11} /> {mission.integration.branch}</span>}
+          {mission.integration.prUrl && (
+            <a className="mono msn-lineage-branch text-accent hover:underline" href={mission.integration.prUrl} target="_blank" rel="noreferrer" data-integration-pr="1">
+              <GitPullRequest size={11} /> PR
+            </a>
+          )}
+          {mission.integration.attempts > 1 && <span className="mono msn-lineage-branch">attempt {mission.integration.attempts}</span>}
+        </div>
+      )}
+      {mission.integration?.lastError && mission.integration.status !== "verified" && (
+        <div className="mono msn-integration-error whitespace-pre-wrap" data-integration-error="1">{String(mission.integration.lastError).slice(0, 400)}</div>
       )}
     </div>
   );
