@@ -1137,7 +1137,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return map;
   }
 
-  function overlayPreviews(view, previews) {
+  function overlayPreviews(view, previews, rejectedPrUrls = []) {
     if (!view?.workers) return view;
     view.workers = view.workers.map((w) => {
       const run = w.runId && previews ? previews.get(String(w.runId)) : null;
@@ -1159,7 +1159,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return {
         ...w,
         branch: w.branch || run.branch || null,
-        prUrl: w.prUrl || (run.prUrl && !(m._rejectedPrUrls || []).includes(String(run.prUrl).toLowerCase()) ? run.prUrl : null),
+        prUrl: w.prUrl || (run.prUrl && !rejectedPrUrls.includes(String(run.prUrl).toLowerCase()) ? run.prUrl : null),
         stdoutTail: typeof run.stdoutTail === "string" ? run.stdoutTail : "",
         stderrTail: typeof run.stderrTail === "string" ? run.stderrTail : "",
         diffSummary,
