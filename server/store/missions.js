@@ -1805,7 +1805,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       ...(m.repoPath ? ["Repository: " + m.repoPath + (m.integrationGate?.baseRef ? " (baseRef: " + m.integrationGate.baseRef + ")" : "")] : []),
       "Worker role: " + w.role + " (iteration #" + w.iteration + ") · " + tierLine,
       "",
-      w.integrator ? "Follow the INTEGRATOR instructions at the end of this prompt." : w.prompt,
+      w.integrator ? "Follow the INTEGRATOR instructions at the top of this prompt." : w.prompt,
       ...(mailBlock ? ["", mailBlock] : []),
       ...(lockDirective ? ["", lockDirective] : []),
       "",
@@ -2400,6 +2400,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         }
       }
     }
+    if (m.integration?.workerId !== w.id || m.integration?.status !== "verifying") return;
     const wantsPr = !isSubMission(m);
     const prUrl = wantsPr ? (w.prUrl || null) : null;
     if (wantsPr && !prUrl && m.adapterMode !== "demo") problems.push("No draft PR from the integration branch was found in the integrator output. Push " + integ.branch + " and open ONE draft PR with `gh pr create --draft`.");
@@ -2488,7 +2489,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     } else if (FAIL_WORKER.has(w.status) || w.status === "cancelled" || w.status === "failed") {
       const attempts = Number(m.integration.attempts || 1);
       if (attempts < MAX_INTEGRATOR_ATTEMPTS && m.status === "running") {
-        spawnIntegrator(m, { feedback: "The previous integrator run " + w.status + ": " + String(w.error || "").slice(0, 300) + ". Continue the integration on " + m.integration.branch + " if it exists." });
+        let respawned = null;
+        try { respawned = spawnIntegrator(m, { feedback: "The previous integrator run " + w.status + ": " + String(w.error || "").slice(0, 300) + ". Continue the integration on " + m.integration.branch + " if it exists." }); } catch {}
+        if (!respawned) {
+          m.integration = { ...m.integration, status: "failed", lastError: "Integrator run " + w.status + " and a replacement integrator could not be spawned", updatedAt: nowIso() };
+          escalateToHuman(m, "Integrator run " + w.status + " and a replacement could not be spawned (worker limit or role rejected). Nudge to retry the integrator.", "Integrator respawn failed");
+        }
       } else if (m.status === "running") {
         m.integration = { ...m.integration, status: "failed", lastError: String(w.error || w.status), updatedAt: nowIso() };
         escalateToHuman(m, "Integrator failed " + attempts + " times: " + String(w.error || w.status).slice(0, 300), "Integrator worker failed");
@@ -4961,7 +4967,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!ACTIVE_MISSION.has(m.status)) { const e = new Error("mission is not active"); e.status = 409; throw e; }
     m.pendingNudges = m.pendingNudges || [];
     m.pendingNudges.push({ message: text.slice(0, 1000), via, at: nowIso() });
-    if (m.rollupParent && m.integration && ["failed", "children_failed", "verifying"].includes(m.integration.status) && ACTIVE_MISSION.has(m.status)) {
+    if (m.rollupParent && m.integration && (["failed", "children_failed"].includes(m.integration.status) || (m.integration.status === "verifying" && !integrationVerifying.has(m.id))) && ACTIVE_MISSION.has(m.status)) {
       const feedback = "Owner nudge: " + text.slice(0, 800) + (m.integration.lastError ? "\n\nLast verification error:\n" + String(m.integration.lastError).slice(0, 1500) : "");
       if (m.integration.status === "children_failed") m._allowPartialRollup = true;
       m.integration = { ...m.integration, status: "retrying", attempts: 0 };

@@ -129,14 +129,11 @@ export function integratorPrompt({ parent, records, baseRef, branch, feedback = 
     "Base ref: " + base,
     "Integration branch: " + branch,
     "",
-    "SUB-MISSION BRANCHES:",
-    ...childBranchLines(records),
-    "",
     "CHECKLIST:",
     feedback
       ? "1. git fetch origin. Continue on the existing integration branch " + branch + " (`git checkout " + branch + "`); do NOT reset it to " + base + ", keep the merges already done."
       : "1. git fetch origin. Create the integration branch " + branch + " from " + base + ": `git checkout -B " + branch + " " + base + "`.",
-    "2. Merge each sub-mission branch listed above, one at a time (`git merge --no-ff <branch>`; if a branch exists only on origin use `origin/<branch>`).",
+    "2. Merge each sub-mission branch listed below, one at a time (`git merge --no-ff <branch>`; if a branch exists only on origin use `origin/<branch>`).",
     "3. When a merge conflicts, read both sides and the sub-mission summaries, resolve the conflict so that BOTH sides' intent is kept, then commit the merge. Never drop one side's work silently.",
     "4. Run the build and light checks (e.g. `npm run build`, `node --check` on changed files, `node scripts/ui-lint.mjs`, `node scripts/map.mjs check` where they exist). Fix integration breakage.",
     "5. Push the integration branch: `git push -u origin " + branch + "` (never force-push).",
@@ -147,9 +144,13 @@ export function integratorPrompt({ parent, records, baseRef, branch, feedback = 
       ? "7. Finish with the PR URL, the integration branch and a short summary of how conflicts were resolved."
       : "7. Finish with the integration branch and a short summary of how conflicts were resolved.",
     "Commits: keep the repository's commit author rules from the goal. Do not merge the PR.",
+    "",
+    "SUB-MISSION BRANCHES:",
+    ...childBranchLines(records),
   ];
   if (feedback) {
-    lines.push("", "PREVIOUS INTEGRATION FAILED VERIFICATION. Fix this on the integration branch, then push and make sure the draft PR is updated:", String(feedback).slice(0, 2500));
+    const bi = lines.indexOf("SUB-MISSION BRANCHES:");
+    lines.splice(bi, 0, "PREVIOUS INTEGRATION FAILED VERIFICATION. Fix this on the integration branch, then push and make sure the draft PR is updated:", String(feedback).slice(0, 2500), "");
   }
   return lines.join("\n");
 }
