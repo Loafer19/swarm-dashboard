@@ -230,8 +230,9 @@ function normalizeTriggerInput(input = {}, existing = null) {
   let target;
   if (targetType === "mission") {
     const mt = rawTarget.missionTemplate || {};
-    const goal = String(mt.goal || "").trim().slice(0, 4000);
+    const goal = String(mt.goal || "").trim();
     if (!goal) throw bad("mission goal is required");
+    if (goal.length > 20000) throw bad("mission goal is too long (" + goal.length + " characters, limit 20000)");
     const policy = ["co_pilot", "guardrailed", "full_auto"].includes(mt.autonomyPolicy) ? mt.autonomyPolicy : "guardrailed";
     target = {
       type: "mission",

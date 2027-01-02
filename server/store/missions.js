@@ -102,6 +102,8 @@ const BLACKBOARD_KEYS = ["decisions", "contracts", "lockedFiles", "findings"];
 const BLACKBOARD_MAX_ITEMS = 40;
 const SUPERVISOR_OUTPUT_TAIL_CHARS = 700;
 const TITLE_SIMILARITY_THRESHOLD = 0.7;
+const MISSION_GOAL_LIMIT = 20000;
+const MISSION_NUDGE_LIMIT = 8000;
 const REPETITION_CYCLE_LIMIT = Math.max(2, Number(process.env.SWARM_MISSION_REPETITION_CYCLES) || 3);
 const PR_CHECK_TTL_MS = 60000;
 const SUPERVISOR_BLACKBOARD_CAP = 2400;
@@ -1853,7 +1855,12 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const bbBlock = blackboardText(m);
     const hasBbInInjected = injected && injected.includes("BLACKBOARD");
     const lockedFiles = Array.isArray(bb.lockedFiles) ? bb.lockedFiles : [];
-    const lockDirective = lockedFiles.length
+    const lockDirective = w.integrator && lockedFiles.length
+      ? [
+          "FILE LOCKS (listed for context only): you are the integrator and may edit any of these files to combine the sub-mission branches.",
+          ...lockedFiles.map((f) => "  - " + f),
+        ].join("\n")
+      : lockedFiles.length
       ? [
           "FILE LOCKS (STRICT — DO NOT EDIT files locked by another active worker):",
           ...lockedFiles.map((f) => "  - " + f),
@@ -1903,6 +1910,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const bb = ensureBlackboard(m);
     const files = Array.isArray(changedFiles) ? changedFiles.filter(Boolean) : [];
     if (!files.length || !Array.isArray(bb.lockedFiles) || !bb.lockedFiles.length) return [];
+    if (worker?.integrator) return [];
     const locks = bb.lockedFiles.map(parseLockEntry).filter(Boolean);
     if (!locks.length) return [];
     const otherActive = (m.workers || []).some((x) => x.id !== worker.id && (ACTIVE_WORKER.has(x.status) || x.status === "stuck"));
@@ -2407,6 +2415,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   // Called on parent ticks and when a child finishes.
   function maybeStartIntegration(m) {
     if (!m.rollupParent || m.status !== "running" || m.reviewOnly === true) return false;
+    if (m.integration && m.integration.status === "children_failed") {
+      const now = childrenState(m, rollupMissions());
+      if (now.allDone) {
+        m.integration = { ...m.integration, status: "waiting_children", updatedAt: nowIso() };
+        m._allowPartialRollup = false;
+        recordDecision(m, { action: "sub_missions_recovered", summary: "Previously failed sub-mission(s) finished successfully; integration can start" });
+      }
+    }
     if (m.integration && m.integration.status !== "waiting_children") return false;
     const kids = rollupChildren(m);
     if (!kids.length) return false;
@@ -2585,8 +2601,16 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function spawnSubMission(m, act = {}) {
     const domain = String(act.domain || "sub").trim().slice(0, 60) || "sub";
     const title = String(act.title || (m.title + " · " + domain)).trim().slice(0, 100);
-    const goal = String(act.goal || ("Complete " + domain + " workstream for: " + m.goal)).trim();
-    const remaining = subMissionBudgetRemaining(m);
+    let goal = String(act.goal || ("Complete " + domain + " workstream for: " + m.goal)).trim();
+    if (!act.goal && goal.length > MISSION_GOAL_LIMIT) goal = goal.slice(0, MISSION_GOAL_LIMIT);
+    const kidsBefore = rollupChildren(m).map((k) => k.mission || k);
+    const childSpend = kidsBefore.reduce((sum, k) => sum + Number(k.costUsd || 0), 0);
+    // Zero stays zero (no fallback to 15); otherwise subtract what existing sub-missions spent.
+    let remaining = subMissionBudgetRemaining(m);
+    if (remaining > 0) remaining = Math.max(0, Math.round((remaining - childSpend) * 100) / 100);
+    const activeKids = kidsBefore.filter((k) => !TERMINAL_MISSION.has(k.status)).length;
+    // Split what is left between the sub-missions still running and this new one.
+    const share = Math.round((remaining / (activeKids + 1)) * 100) / 100;
     const actCap = finiteBudgetCap(act.budgetCapUsd);
     let child;
     try {
@@ -2604,9 +2628,9 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         projectScopeId: act.projectScopeId || m.projectScopeId || null,
         supervisorAgentId: act.supervisorAgentId || m.supervisorAgentId || null,
         workerAgentIds: Array.isArray(act.workerAgentIds) ? act.workerAgentIds : m.workerAgentIds,
-        maxCycles: act.maxCycles || Math.min(4, m.maxCycles || 8),
+        maxCycles: act.maxCycles || m.maxCycles || 8,
         maxWorkers: act.maxWorkers || Math.min(3, m.maxWorkers || 5),
-        budgetCapUsd: actCap == null ? remaining : Math.min(remaining, actCap),
+        budgetCapUsd: actCap == null ? share : Math.min(remaining, actCap),
         maxTokens: m.maxTokens || null,
         supervisorMode: m.supervisorMode || "auto",
         autonomyPolicy: act.autonomyPolicy || policyOf(m),
@@ -2624,6 +2648,17 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       return null;
     }
     m.rollupParent = true;
+    if (actCap == null) {
+      // Earlier sub-missions may have been given a larger share before this one existed.
+      const live = rollupChildren(m).map((k) => k.mission || k).filter((k) => !TERMINAL_MISSION.has(k.status));
+      if (live.length > 1) {
+        const even = Math.round((remaining / live.length) * 100) / 100;
+        for (const k of live) {
+          // A 0 cap is a real zero budget here, so lowering to 0 is safe.
+          if (Number(k.budgetCapUsd || 0) > even) k.budgetCapUsd = even;
+        }
+      }
+    }
     if (!m.integration) m.integration = { status: "waiting_children", branch: integrationBranchFor(m.id), attempts: 0, updatedAt: nowIso() };
     recordDecision(m, {
       action: "spawn_sub_mission",
@@ -2658,6 +2693,37 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (ACTIVE_MISSION.has(parent.status)) parent._needsDecision = true;
     save();
     broadcast(parent);
+    if (parent.rollupParent && isSubMission(child)) {
+      // Start integration as soon as the last sub-mission finishes.
+      setTimeout(() => {
+        try {
+          const current = load().find((x) => x.id === parent.id);
+          if (!current) return;
+          if (current.status === "waiting_human" && current.escalation?.kind === "no_progress" && !current.escalation.resolvedAt) {
+            const st = childrenState(current, rollupMissions());
+            if (st.total && st.allFinished) {
+              current.escalation.resolvedAt = nowIso();
+              current.escalation.decision = "superseded";
+              current._pendingCompleteSummary = null;
+              current._repetition = null;
+              current.status = "running";
+            }
+          }
+          maybeStartIntegration(current);
+          save();
+          broadcast(current);
+          ensureTimer();
+        } catch (e) {
+          const current = load().find((x) => x.id === parent.id);
+          if (current) {
+            recordDecision(current, { action: "error", summary: "Integrator spawn failed: " + String(e.message || e).slice(0, 200) });
+            save();
+            broadcast(current);
+            ensureTimer();
+          }
+        }
+      }, 0);
+    }
   }
 
   async function cancelAdapterRun(mode, runId) {
@@ -3071,7 +3137,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       cycleSpawned: m.cycle || 1,
       iteration: Math.max(1, Math.round(Number(spec.iteration) || 1)),
       parentWorkerId: spec.parentWorkerId || null,
-      prompt: String(spec.prompt || m.goal).slice(0, 4000),
+      prompt: String(spec.prompt || m.goal).slice(0, MISSION_GOAL_LIMIT),
       ...(spec.integrator ? { integrator: true, integratorPrompt: String(spec.integratorPrompt || spec.prompt || "").slice(0, 12000) } : {}),
       topologyNodeId: spec.nodeId || spec.topologyNodeId || modelCfg.nodeId || null,
       modelTier,
@@ -3229,7 +3295,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     prev.error = null;
     prev.finishedAt = null;
     prev.lastActivityAt = nowIso();
-    prev.prompt = String(prompt || prev.prompt).slice(0, 4000);
+    prev.prompt = String(prompt || prev.prompt).slice(0, MISSION_GOAL_LIMIT);
     dispatchLiveWorker(m, prev).catch((e) => {
       prev.status = "failed";
       prev.error = String(e.message || e).slice(0, 300);
@@ -3837,6 +3903,15 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     return true;
   }
 
+  // A rollup parent waiting on sub-missions or on its integration is not stalled.
+  function rollupWaitingOnWork(m) {
+    if (!m.rollupParent) return false;
+    const st = childrenState(m, rollupMissions());
+    if (st.total && !st.allFinished) return true;
+    const status = m.integration?.status;
+    return ["running", "retrying", "verifying"].includes(status);
+  }
+
   // Count consecutive supervisor cycles without new workers, status changes, commits or PR changes.
   function updateRepetition(m) {
     const sig = progressSignature(m);
@@ -3850,6 +3925,10 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
 
   function maybeEscalateRepetition(m) {
     const rep = m._repetition;
+    if (rollupWaitingOnWork(m)) {
+      if (rep) rep.stagnantCycles = 0;
+      return false;
+    }
     if (!rep || rep.stagnantCycles < REPETITION_CYCLE_LIMIT) return false;
     if ((m.workers || []).some(isActiveWorker)) return false;
     if ((m.pendingNudges || []).length) return false;
@@ -4434,7 +4513,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     w.lastActivityAt = nowIso();
     const note = "[Watchdog respawn #" + w.respawnCount + " into fresh clean worktree after repeated stalls. Continue from current Blackboard and avoid repeating the stalled step.]";
     if (!String(w.prompt || "").includes("[Watchdog respawn #")) {
-      w.prompt = (note + "\n\n" + String(w.prompt || m.goal)).slice(0, 4000);
+      w.prompt = (note + "\n\n" + String(w.prompt || m.goal)).slice(0, MISSION_GOAL_LIMIT + 2000);
     }
     recordDecision(m, {
       action: "watchdog_respawn",
@@ -4855,6 +4934,11 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
   function create(payload = {}) {
     const goal = String(payload.goal || "").trim();
     if (!goal) { const e = new Error("goal is required"); e.status = 400; throw e; }
+    if (goal.length > MISSION_GOAL_LIMIT) {
+      const e = new Error("goal is too long (" + goal.length + " characters, limit " + MISSION_GOAL_LIMIT + ")");
+      e.status = 400;
+      throw e;
+    }
     const title = String(payload.title || goal.split(/\r?\n/)[0] || "Supervisor Mission").trim().slice(0, 100);
     let adapterMode = payload.adapterMode || null;
     if (!adapterMode) {
@@ -4904,7 +4988,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     const m = {
       id: uid("msn"),
       title,
-      goal: goal.slice(0, 4000),
+      goal,
       status: "running",
       adapterMode,
       supervisorAgentId: supAgent?.id || payload.supervisorAgentId || null,
@@ -5031,6 +5115,32 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
         reason: "Approved via " + via,
       });
     }
+    const rollupBlock = m.rollupParent ? rollupCompletionBlock(m) : null;
+    if (rollupBlock && (m._pendingCompleteSummary || ["no_progress", "supervisor_output"].includes(m.escalation?.kind))) {
+      m._pendingCompleteSummary = null;
+      m._repetition = null;
+      m._repetitionEscalatedSig = null;
+      m.status = "running";
+      recordDecision(m, {
+        action: "complete_blocked",
+        summary: "Approval kept the parent running: " + oneLine(rollupBlock, 220),
+        reason: rollupBlock,
+      });
+      if (note) m.pendingNudges.push({ message: "Human approved with note: " + String(note), via, at: nowIso() });
+      try {
+        maybeStartIntegration(m);
+        settleIntegrators(m);
+      } catch (e) {
+        recordDecision(m, { action: "error", summary: "Integrator spawn failed: " + String(e.message || e).slice(0, 200) });
+      }
+      // The Approve button sends no note; still wake the supervisor unless the integrator just started.
+      m._needsDecision = Boolean(note) || !["running", "retrying", "verifying", "verified"].includes(m.integration?.status);
+      save();
+      broadcast(m);
+      ensureTimer();
+      setTimeout(() => refresh?.(true), 60);
+      return present(m);
+    }
     if (!wasMaxCycles && m.escalation?.kind === "supervisor_output" && !hasPendingWork) {
       finishMission(m, "done", { summary: m.lastSupervisorOutput || m.summary || "Human approved supervisor output." });
       return present(m);
@@ -5041,7 +5151,7 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
       finishMission(m, "done", { summary });
       return present(m);
     }
-    if (!wasMaxCycles && m.adapterMode === "demo" && !hasPendingWork) {
+    if (!wasMaxCycles && m.adapterMode === "demo" && !hasPendingWork && !rollupBlock) {
       finishMission(m, "done", { summary: "Human approved. Completed across " + (m.workers || []).length + " workers in " + m.cycle + " cycles." });
       return present(m);
     }
@@ -5080,9 +5190,14 @@ export function createMissions({ memory, refresh, topologies = null, memoryScope
     if (!m) { const e = new Error("mission not found"); e.status = 404; throw e; }
     const text = String(message || "").trim();
     if (!text) { const e = new Error("message is required"); e.status = 400; throw e; }
+    if (text.length > MISSION_NUDGE_LIMIT) {
+      const e = new Error("nudge is too long (" + text.length + " characters, limit " + MISSION_NUDGE_LIMIT + ")");
+      e.status = 400;
+      throw e;
+    }
     if (!ACTIVE_MISSION.has(m.status)) { const e = new Error("mission is not active"); e.status = 409; throw e; }
     m.pendingNudges = m.pendingNudges || [];
-    m.pendingNudges.push({ message: text.slice(0, 1000), via, at: nowIso() });
+    m.pendingNudges.push({ message: text, via, at: nowIso() });
     if (m.rollupParent && m.integration && (["failed", "children_failed"].includes(m.integration.status) || (m.integration.status === "verifying" && !integrationVerifying.has(m.id))) && ACTIVE_MISSION.has(m.status)) {
       const feedback = "Owner nudge: " + text.slice(0, 800) + (m.integration.lastError ? "\n\nLast verification error:\n" + String(m.integration.lastError).slice(0, 1500) : "");
       if (m.integration.status === "children_failed") m._allowPartialRollup = true;

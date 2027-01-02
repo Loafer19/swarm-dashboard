@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - Project automations stay on screen when a project has no repository slug or base branch: both switches remain off, with a note, instead of a load error.
+- Rollup parents no longer report no progress while sub-missions are running; approving such an escalation keeps the parent active until integration finishes.
 - Prevented missions and local CLI runs from adopting unrelated, already-merged, or closed PRs mentioned in tool-call file reads (such as `CHANGELOG.md`) or owned by other missions.
 
 ### Added
