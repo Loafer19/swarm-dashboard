@@ -16,6 +16,7 @@ import { ArtifactList } from "../ui/ArtifactList.jsx";
 import { onWsMessage } from "../wsBus.js";
 import { usePullStates, PullStateBadge } from "../ui/PullState.jsx";
 import MemoryManager from "../features/MemoryManager.jsx";
+import ProjectAutomations from "./ProjectAutomations.jsx";
 
 const COLORS = ["#ff5500", "#38bdf8", "#a78bfa", "#3ddc97", "#f5c542", "#f472b6"];
 
@@ -1001,6 +1002,7 @@ export default function ProjectsView({
     { id: "repos", label: "Repos", icon: FolderGit2, count: (activeProject.repos || []).length },
     { id: "memory", label: "Memory", icon: Database, count: linkedScope?.items?.length || 0 },
     { id: "artifacts", label: "Artifacts", icon: GitPullRequest, count: prs.length + branches.length },
+    { id: "automations", label: "Automations", icon: Workflow },
     { id: "settings", label: "Settings", icon: Settings },
   ];
 
@@ -1364,6 +1366,11 @@ export default function ProjectsView({
             )}
           </section>
         </div>
+      )}
+
+      {/* === AUTOMATIONS TAB === */}
+      {tab === "automations" && (
+        <ProjectAutomations projectId={activeProject.id} />
       )}
 
       {/* === SETTINGS TAB === */}

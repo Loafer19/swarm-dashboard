@@ -4043,6 +4043,22 @@ button.kpi-tile:hover {
   border-bottom-color: var(--accent);
   font-weight: 400;
 }
+.automation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent);
+  text-decoration: none;
+}
+.automation-link:hover { color: var(--text); }
+.automation-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-project-automations] .ui-switch:disabled { pointer-events: none; }
+@media (max-width: 720px), (pointer: coarse) {
+  [data-project-automations] .ui-switch-row,
+  [data-project-automations] .automation-link {
+    min-height: var(--touch-min);
+  }
+}
 .proj-tab-count {
   font-size: 10px;
   opacity: 0.6;
